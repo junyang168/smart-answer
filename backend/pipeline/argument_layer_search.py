@@ -210,12 +210,15 @@ def _strip_diacritics(token: str) -> str:
     return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
 _STOP_BIGRAMS = frozenset(
     {
-        "教授", "什麼", "怎麼", "如何", "為什", "什麼", "意思", "這個", "那個",
+        "教授", "什麼", "怎麼", "如何", "為什", "意思", "這個", "那個",
         "我們", "他們", "自己", "可以", "不是", "沒有", "就是", "因為", "所以",
         "關於", "問題", "解釋", "釋經", "聖經", "講道", "福音", "馬太", "太福",
         "裡面", "這裡", "那裡", "一個", "這些", "那些", "是否", "有沒有", "哪些",
-        "以及", "還是", "或者", "應該", "應當", "怎麼", "怎樣", "看待", "理解",
-        "馬太", "福音", "經文", "系列", "三個", "綜合", "地位", "具體", "前提",
+        "以及", "還是", "或者", "應該", "應當", "怎樣", "看待", "理解",
+        "經文", "系列", "三個", "綜合", "地位", "具體", "前提",
+        "今天", "現在", "當時", "以後", "以前", "時候", "地方", "這樣", "那樣",
+        "如果", "雖然", "但是", "因此", "不過", "其實", "而且", "有些", "很多",
+        "非常", "比較", "必須", "已經", "一直", "一定", "可能", "好像", "是不是",
     }
 )
 
@@ -229,9 +232,11 @@ def tokenize_for_bm25(text: str) -> list[str]:
         tok = _strip_diacritics(m.group(0))
         if len(tok) >= 2:
             tokens.append(tok)
+    # Strip inline quotation marks so 「神」字 / 「天」 still form CJK bigrams with neighbors
+    cjk_norm = re.sub(r"[「」『』\"'“”‘’]", "", norm)
     # Contiguous CJK runs -> overlapping bigrams (and single char if length 1)
     run: list[str] = []
-    for ch in norm:
+    for ch in cjk_norm:
         if _CJK_RE.match(ch):
             run.append(ch)
         else:
@@ -664,12 +669,23 @@ class ArgumentLayerSearchEngine:
         *,
         top_units: int = 4,
         rrf_k: int = 60,
-        min_bm25_score: float = 4.5,
+        min_bm25_score: float = 5.5,
     ) -> dict[str, Any]:
         """Execute hybrid recall + directed closure + pre-generation 3-state gate."""
         q_refs = extract_scripture_ranges(query, strict_single_char=True)
         q_norm = normalize_text(query)
         bm25 = self._bm25_scores(query)
+
+        # Guard imperative creative-writing requests (e.g. "幫我寫一篇禱告詞") that are not
+        # asking what Dr. Wang taught.
+        if re.search(r"(幫我|請|替我)寫一篇", q_norm) and not q_refs:
+            return self._finalize_bundle(
+                query=query,
+                answer_status="insufficient_evidence",
+                status_reason="non_corpus_creative_request",
+                units_payload=[],
+                overflow_units=[],
+            )
 
         # Rank Channel 2 (BM25)
         bm25_ranked = sorted(bm25.items(), key=lambda kv: kv[1], reverse=True)
@@ -740,6 +756,19 @@ class ArgumentLayerSearchEngine:
                 overflow_units=[],
             )
 
+        # If a multi-term query has no scripture refs and lexical signal is weak
+        # (e.g. off-topic "今天達拉斯的天氣怎麼樣" matching only 1 stray bigram), abstain.
+        # Single rare terms (e.g. "βιασταὶ", "mepote") pass as long as max_bm25 >= min_bm25_score.
+        q_toks = tokenize_for_bm25(query)
+        if not q_refs and len(q_toks) >= 3 and max_bm25 < 8.5:
+            return self._finalize_bundle(
+                query=query,
+                answer_status="insufficient_evidence",
+                status_reason="weak_lexical_match_off_topic",
+                units_payload=[],
+                overflow_units=[],
+            )
+
         if not unit_node_hits:
             return self._finalize_bundle(
                 query=query,
@@ -759,7 +788,9 @@ class ArgumentLayerSearchEngine:
         unit_scores: list[tuple[str, int, float]] = []
         for ukey, hits in unit_node_hits.items():
             hits.sort(key=lambda kv: kv[1], reverse=True)
-            top_sum = sum(sc for _, sc in hits[:5])
+            # Combine max node RRF + pure BM25 peak so a single bullseye node beats 5 generic hits.
+            max_bm25_in_unit = max((bm25.get(oid, 0.0) for oid, _ in hits), default=0.0)
+            top_sum = hits[0][1] + 0.25 * sum(sc for _, sc in hits[1:5]) + 0.0015 * max_bm25_in_unit
             role = unit_roles.get(ukey, "topic_only")
             prio = (
                 role_priority[role]
