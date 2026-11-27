@@ -250,10 +250,12 @@ def unit_argument_to_package(
     # Group sentences by (source_id, paragraph) into deterministic SourceFragments.
     sentences = unit_data.get("sentences") or []
     sent_by_id: dict[str, dict[str, Any]] = {}
+    sent_by_idx: dict[str, dict[str, Any]] = {}
     para_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for s in sentences:
+    for idx_1, s in enumerate(sentences, start=1):
         sent_id = str(s["sentence_id"])
         sent_by_id[sent_id] = s
+        sent_by_idx[str(idx_1)] = s
         sid = str(s["source_id"])
         para = str(s.get("paragraph") or "P0")
         para_groups.setdefault((sid, para), []).append(s)
@@ -299,7 +301,8 @@ def unit_argument_to_package(
         found: list[str] = []
         seen: set[str] = set()
         for raw_sid in at_list or []:
-            s = sent_by_id.get(str(raw_sid))
+            key_str = str(raw_sid)
+            s = sent_by_id.get(key_str) or sent_by_idx.get(key_str)
             if not s:
                 continue
             key = (str(s["source_id"]), str(s.get("paragraph") or "P0"))
@@ -819,6 +822,7 @@ def backfill_edges_and_passages(
              WHERE source_kind = 'unit_argument_v1' AND status = 'applied'
             """
         ).fetchall()
+        fragments_repaired = 0
         for cs_id, meta in cs_rows:
             m = dict(meta or {})
             sid = str(m.get("series_id") or "")
@@ -833,11 +837,65 @@ def backfill_edges_and_passages(
             )
             units_enriched += 1
 
+            # Repair source_fragment_ids when sentences use 'S0015#330' IDs and nodes use 1-based integer `at`
+            sentences = m.get("sentences") or []
+            if not sentences:
+                continue
+            ns = _namespace(sid, uid)
+            sources = m.get("sources") or []
+            src_idx = {str(s["source_id"]): i for i, s in enumerate(sources, start=1)}
+            s_by_id: dict[str, dict[str, Any]] = {}
+            s_by_idx: dict[str, dict[str, Any]] = {}
+            for i1, s in enumerate(sentences, start=1):
+                s_by_id[str(s["sentence_id"])] = s
+                s_by_idx[str(i1)] = s
+
+            node_rows = conn.execute(
+                """
+                SELECT collection, object_id, payload
+                  FROM wang_knowledge.objects
+                 WHERE retired_at IS NULL
+                   AND collection IN ('claims', 'questions', 'evidence_steps', 'observations', 'position_nodes')
+                   AND object_id LIKE %s
+                """,
+                (f"{ns}-%",),
+            ).fetchall()
+            for col, oid, npayload in node_rows:
+                np = dict(npayload or {})
+                at_list = np.get("at") or []
+                resolved_frags: list[str] = []
+                for raw_sid in at_list:
+                    ks = str(raw_sid)
+                    sent = s_by_id.get(ks) or s_by_idx.get(ks)
+                    if not sent:
+                        continue
+                    s_id = str(sent.get("source_id") or "")
+                    para = str(sent.get("paragraph") or "P0")
+                    sidx = src_idx.get(s_id, 0)
+                    fid = f"{ns}-FR-{sidx}-{para}"
+                    if fid not in resolved_frags:
+                        resolved_frags.append(fid)
+                if resolved_frags and resolved_frags != list(np.get("source_fragment_ids") or []):
+                    np["source_fragment_ids"] = resolved_frags
+                    if "source_fragment_id" in np:
+                        np["source_fragment_id"] = resolved_frags[0]
+                    sha = record_content_sha(np)
+                    conn.execute(
+                        """
+                        UPDATE wang_knowledge.objects
+                           SET content_sha256 = %s, payload = %s, updated_at = now()
+                         WHERE collection = %s AND object_id = %s
+                        """,
+                        (sha, Jsonb(np), col, oid),
+                    )
+                    fragments_repaired += 1
+
     edge_count = int(conn.execute("SELECT count(*) FROM wang_knowledge.edges WHERE retired_at IS NULL").fetchone()[0])
     return {
         "edges_synced": edges_synced,
         "active_edges": edge_count,
         "units_enriched": units_enriched,
+        "fragments_repaired": fragments_repaired,
     }
 
 

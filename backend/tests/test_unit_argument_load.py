@@ -113,6 +113,21 @@ def test_unit_argument_to_package_multi_lecture_validates():
     assert len(records["knowledge_relations"]) == 4
 
 
+def test_positional_at_index_resolves_paragraph_fragment_with_hash_sentence_ids():
+    data = _sample_unit_data()
+    data["sentences"] = [
+        {"source_id": "2016 NYSC Lecture 4", "paragraph": "S0013", "sentence_id": "S0013#250", "text": "Unrelated epilepsy intro."},
+        {"source_id": "2016 NYSC Lecture 4", "paragraph": "S0015", "sentence_id": "S0015#330", "text": "Righteousness means good relation with God."},
+    ]
+    data["claims"]["C001"]["at"] = [2]
+    data["claims"]["C002"]["at"] = [1]
+    data["claims"]["C002"]["source_id"] = "2016 NYSC Lecture 4"
+    pkg = U.unit_argument_to_package(data, series_id="2016-nysc-matthew-5", unit_id="U11")
+    claims_by_id = {c["unit_node_id"]: c for c in pkg["claims"]}
+    assert claims_by_id["C001"]["source_fragment_ids"] == ["UA-2016-nysc-matthew-5-U11-FR-1-S0015"]
+    assert claims_by_id["C002"]["source_fragment_ids"] == ["UA-2016-nysc-matthew-5-U11-FR-1-S0013"]
+
+
 def test_dry_run_and_gates(tmp_path: Path):
     unit_dir, data_dir = _stage_unit(tmp_path, verdict="approved")
     res = U.load_unit(None, unit_dir, series_id="2014-nysc-matthew-4", unit_id="U04", data_base_dir=data_dir, dry_run=True)
