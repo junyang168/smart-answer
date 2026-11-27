@@ -5,9 +5,17 @@ if (!BASE) throw new Error("Backend service URL is required");
 
 async function proxy(request: NextRequest, path?: string[]) {
   const suffix = path?.length ? `/${path.map(encodeURIComponent).join("/")}` : "";
+  const method = request.method === "POST" ? "POST" : "GET";
+  const headers: Record<string, string> = { cookie: request.headers.get("cookie") ?? "" };
+  let body: string | undefined;
+  if (method === "POST") {
+    headers["content-type"] = request.headers.get("content-type") ?? "application/json";
+    body = await request.text();
+  }
   const response = await fetch(`${BASE}/admin/argument-layer${suffix}${request.nextUrl.search}`, {
-    method: "GET",
-    headers: { cookie: request.headers.get("cookie") ?? "" },
+    method,
+    headers,
+    body,
     cache: "no-store",
   });
   return new NextResponse(response.body, {
@@ -17,5 +25,9 @@ async function proxy(request: NextRequest, path?: string[]) {
 }
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ path?: string[] }> }) {
+  return proxy(req, (await ctx.params).path);
+}
+
+export async function POST(req: NextRequest, ctx: { params: Promise<{ path?: string[] }> }) {
   return proxy(req, (await ctx.params).path);
 }
