@@ -27,7 +27,9 @@ def test_traditional_simplified_folding_and_cjk_bigrams():
     toks_s = set(tokenize_for_bm25("离婚与再婚"))
     toks_t = set(tokenize_for_bm25("離婚與再婚"))
     assert "離婚" in toks_s and "離婚" in toks_t
-    assert "mēpote" in tokenize_for_bm25("太 13:15 的 mēpote 應譯或者")
+    assert "mepote" in tokenize_for_bm25("太 13:15 的 mēpote 應譯或者")
+    assert "βιασται" in tokenize_for_bm25("βιασταὶ")
+    assert "βιαζεται" in tokenize_for_bm25("βιάζεται")
 
 
 def test_directed_closure_avoids_sibling_explosion_and_keeps_qualifies_refutes():

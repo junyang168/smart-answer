@@ -14,6 +14,7 @@ import hashlib
 import json
 import math
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -197,7 +198,16 @@ def extract_scripture_ranges(text: str, *, strict_single_char: bool = True) -> l
 
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-_ASCII_TOKEN_RE = re.compile(r"[a-z0-9_ēōūāī]+", re.IGNORECASE)
+_WORD_TOKEN_RE = re.compile(
+    r"[a-z0-9_ēōūāī\u0370-\u03ff\u1f00-\u1fff\u0590-\u05ff]+",
+    re.IGNORECASE,
+)
+
+
+def _strip_diacritics(token: str) -> str:
+    """Fold Greek/Hebrew/Latin accents & breathings (e.g. βιασταὶ -> βιασται, mēpote -> mepote)."""
+    decomposed = unicodedata.normalize("NFD", token)
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
 _STOP_BIGRAMS = frozenset(
     {
         "教授", "什麼", "怎麼", "如何", "為什", "什麼", "意思", "這個", "那個",
@@ -211,12 +221,12 @@ _STOP_BIGRAMS = frozenset(
 
 
 def tokenize_for_bm25(text: str) -> list[str]:
-    """Produce CJK bigrams + ASCII/Greek transliteration tokens after s2t folding."""
+    """Produce CJK bigrams + diacritic-folded Latin/Greek/Hebrew tokens after s2t folding."""
     norm = normalize_text(text)
     tokens: list[str] = []
-    # ASCII / Greek transliteration tokens (e.g. inclusio, mēpote, telesete, pneuma)
-    for m in _ASCII_TOKEN_RE.finditer(norm):
-        tok = m.group(0)
+    # Latin / Greek / Hebrew word tokens (e.g. inclusio, mēpote, βιασταὶ, βιάζεται)
+    for m in _WORD_TOKEN_RE.finditer(norm):
+        tok = _strip_diacritics(m.group(0))
         if len(tok) >= 2:
             tokens.append(tok)
     # Contiguous CJK runs -> overlapping bigrams (and single char if length 1)
@@ -751,7 +761,11 @@ class ArgumentLayerSearchEngine:
             hits.sort(key=lambda kv: kv[1], reverse=True)
             top_sum = sum(sc for _, sc in hits[:5])
             role = unit_roles.get(ukey, "topic_only")
-            prio = role_priority[role] if is_passage_exegesis_query else (1 if role == "primary_exegesis" else 0)
+            prio = (
+                role_priority[role]
+                if is_passage_exegesis_query
+                else (2 if role in {"primary_exegesis", "secondary_passage"} else (1 if role == "incidental_citation" else 0))
+            )
             unit_scores.append((ukey, prio, top_sum))
 
         unit_scores.sort(key=lambda item: (item[1], item[2]), reverse=True)
