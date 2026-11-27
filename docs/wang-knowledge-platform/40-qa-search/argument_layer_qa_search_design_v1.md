@@ -32,7 +32,7 @@
 | **Unit（單元）** | 單一釋經主題或經文段落的論證載體，命名空間為 `UA-{series_id}-{unit_id}` | `wang_knowledge.change_sets`（`source_kind = 'unit_argument_v1'`） |
 | **五類語意節點** | 構成論證圖的五種物件：`claims`、`questions`、`evidence_steps`、`observations`、`position_nodes` | `wang_knowledge.objects.collection` |
 | **命中節點（Anchor Node）** | 第一步檢索直接命中的一個或多個語意節點，作為第二步沿邊展開子圖的起點 | 檢索輸出之 `object_id` 清單 |
-| **主講釋經（Primary Exegesis）vs 引用佐證（Cross-Reference）** | 區分某段經文是該單元的**主講釋經對象**（`primary_passage`，源自 `segmentation.json`），還是教授在講解別段經文時順帶**引用的佐證經文**（僅出現於 `scripture_refs` 或 `evidence_steps`） | `change_sets.metadata.primary_passage` vs `claims.scripture_refs` |
+| **主講釋經（Primary Exegesis）vs 次要參照（Secondary Passage）vs 順帶引用（Incidental Citation）** | 區分某段經文在該單元的三種角色：`primary_exegesis`（該單元主解經文，位於 `segmentation.json` 第一段，無主解經文時為空）、`secondary_passage`（`segmentation.json` 分號後的重點對照經文）、`incidental_citation`（僅出現於 `claims.scripture_refs` 或 `evidence_steps` 的順帶佐證引用） | `change_sets.metadata.primary_passage` / `secondary_passages` vs `claims.scripture_refs` |
 | **子圖閉包（Subgraph Closure）** | 從命中節點出發，沿 `wang_knowledge.edges` 走完完整論證支線並拉齊限定、反駁與逐字片段的確定性集合 | `AnswerEvidenceBundle` 內部子圖 |
 | **`AnswerEvidenceBundle`** | 在呼叫語言模型生成回答之前，由程式組裝並鎖定 SHA 的不可變證據包；模型只能依據其內容作答 | 問答管線中間契約 |
 | **RRF（Reciprocal Rank Fusion）** | 倒數排名融合演算法，將經文比對、詞彙檢索與語意向量三路排序合併，減少單一分數尺度偏差 | 檢索融合步驟 |
@@ -88,7 +88,7 @@
 
 **上游 Loader 缺口與修正要求**：
 1. **`wang_knowledge.edges` 同步**：`wang_knowledge.edges` 原本即是 `claim_relations` 與 `knowledge_relations` 的索引投影表（帶 `edges_from_idx`、`edges_to_idx` 與指向 `objects` 的 FK），但目前 `backend/pipeline/unit_argument_load.py` 在 `load_unit()` 寫入交易中僅寫入 `change_sets`、`objects`、`object_versions`，漏寫 `wang_knowledge.edges`（導致 `smart_answer_knowledge_v2` 的 `edges` 目前為 0 筆）。實作前須在 `load_unit()` 同交易內同步寫入／更新／退役 `wang_knowledge.edges` 並納入 read-back 驗證，且執行一次性回填腳本補齊現有 31 個 Unit 的 921 條邊。
-2. **單元主講經文範圍（`primary_passage`）載入**：各系列的 `segmentation.json` 已明確記錄每個 Unit 的主講經文 `passage` 與標題 `title`（例如 `2012-nysc-matthew-3/U09` 為 `太11:7–13`，`2011-nysc-matthew-2/U03` 為 `太5:17–20；徒15`），但目前 `unit_argument_load.py` 尚未將其寫入 `change_sets.metadata`。實作前須同步載入 `unit_title` 與 `primary_passage`（並解析為正規化經文區間），使檢索層能嚴格區分「主講釋經」與「引用佐證」。
+2. **單元經文範圍（`primary_passage` / `secondary_passages`）載入**：各系列的 `segmentation.json` 已記錄每個 Unit 的 `passage` 與標題 `title`，其中混含主講經文、分號後的重點對照經文（如 `2011/U05` 的 `太5:32；林前7；申24:1–4；太19:3–9`）、中文數字寫法（如 `2014/U03` 的 `太十六13–23`）以及無特定主解經文（`2014/U06`）。目前 `unit_argument_load.py` 尚未將其寫入 `change_sets.metadata`。實作前須同步載入 `unit_title`，並將 `passage` 解析拆分為 `primary_passage`（主講經文，無特定主解經文時為 `null`）與 `secondary_passages`（重點對照經文）兩組正規化經文區間，與節點上的 `scripture_refs`（順帶引用）形成三層分界。
 
 ---
 
@@ -98,7 +98,7 @@ Normal Mode 問答引擎採用決定性的五階段管線，檢索、圖閉包�
 
 ```mermaid
 flowchart TD
-    Q["使用者中文提問"] --> R["階段一：全五類節點三路混合召回<br/>經文正規化 + pg_trgm 詞彙 + 輕量語意向量 RRF"]
+    Q["使用者中文提問"] --> R["階段一：全五類節點三路混合召回<br/>繁簡摺疊 + 經文三層比對 + CJK 2-gram/詞彙 + 輕量向量 RRF"]
     R --> C["階段二：沿 wang_knowledge.edges<br/>完整論證支線閉包 + source_fragments 解析"]
     C --> B["階段三：鎖定 AnswerEvidenceBundle<br/>SHA 指紋 + 權限過濾 + 生成前三態判定"]
     B -->|"unanswered / insufficient_evidence"| U["直接輸出誠實拒答與相近線索"]
@@ -137,13 +137,15 @@ flowchart TD
 
 ### 4.2 三路召回與 RRF 融合
 
-1. **經文正規化比對與角色分層（Deterministic Scripture Match）**：
-   - 解析查詢中的中英文書卷、章、節（例如直接輸入「太 11:12」，或提問「教授如何解釋馬太福音 11 章 12 節」），轉為標準區間 `(book, chapter, verse_start, verse_end)`。
-   - **必須嚴格區分兩種命中角色**：
+1. **經文正規化比對與三層角色分界（Deterministic Scripture Match）**：
+   - 解析查詢中的中英文書卷、阿拉伯數字與中文數字章節（包含「至」字區間，例如「太 11:12」、「太十六13–23」、「林前十二至十四章」），轉為標準區間 `(book, chapter, verse_start, verse_end)`。
+   - **必須嚴格區分三種命中角色**：
      - **`primary_exegesis`（主講釋經命中）**：查詢經文區間與該 Unit 的 `primary_passage` 重疊（例如「太 11:12」落入 `2012-nysc-matthew-3/U09` 的 `太11:7–13`）。此類命中獲得最高優先權。
-     - **`cross_reference`（引用佐證命中）**：查詢經文未落入該 Unit 的 `primary_passage`，僅出現於其 `claims.scripture_refs` 或 `evidence_steps` 中（例如 `2011-nysc-matthew-2/U03` 主講 `太5:17–20`，僅引用太 11:12–13 作為佐證）。此類命中降權並獨立標記角色，不得與主講釋經混淆。
-2. **詞彙檢索（Lexical Search via `pg_trgm`）**：
-   - 利用本機 PostgreSQL 已內建的 `pg_trgm` 與 `topic_terms` GIN 索引，精準命中專有神學詞彙與希臘文音譯（如 `inclusio`、`mēpote`、`telesete`、`史懷哲`、`十條誡`）。
+     - **`secondary_passage`（重點對照經文命中）**：查詢經文落入該 Unit 的 `secondary_passages`（例如 `2011-nysc-matthew-2/U05` 主講太 5:32 離婚議題時，重點對照討論了 `林前7` 與 `申24:1–4`）。優先權次於主講釋經。
+     - **`incidental_citation`（順帶引用佐證命中）**：查詢經文未落入前兩層，僅出現於 `claims.scripture_refs` 或 `evidence_steps` 中（例如 `2011-nysc-matthew-2/U03` 主講 `太5:17–20`，僅引用太 11:12–13 或可 7:19 作佐證）。此類命中降權並獨立標記角色，不得與主講釋經混淆。
+2. **詞彙檢索與繁簡正規化（CJK Bigram Lexical Search + `pg_trgm` for ASCII）**：
+   - 語料內同時存在繁體與簡體文字（例如 `2011/U04`–`U05` 部分問題與觀察為簡體，其餘多為繁體）；索引建立與查詢端必須統一做**繁簡摺疊正規化**（原始儲存與展示文字保持逐字原樣不改寫）。
+   - 因本機 `smart_answer_knowledge_v2` 資料庫採用 `LC_CTYPE = C`，PostgreSQL `pg_trgm` 無法為 CJK 中文字元建立 trigram。因此**中文詞彙檢索採用 CJK 2-gram 倒排索引（存入檢索投影表的 `tsvector` 或 BM25/FTS5 索引）與 `topic_terms` GIN 索引**；`pg_trgm` 僅用於英文與希臘文音譯詞（如 `inclusio`、`mēpote`、`telesete`）。
 3. **輕量語意向量召回（Semantic Recall）**：
    - 針對換句話說的自然語言提問，使用現有專案設定的 embedding provider 對五類節點文本建置向量，存入輕量 PostgreSQL 表或檔案快取（以 `content_sha256` 增量更新，不強制本階段安裝 `pgvector`）。若向量服務暫不可用，自動降級為前兩路檢索。
 4. **RRF 融合與單元聚合**：
@@ -162,8 +164,10 @@ flowchart TD
 1. **問題與答案連通（`answers`）**：
    - 若命中 `Question`，拉入所有以 `answers` 指向它的節點（無論來源是 `claims`、`evidence_steps` 或 `observations`）。
    - 若命中節點以 `answers` 指向某 `Question`，亦拉入該 `Question`（保留原問題脈絡與 `answer_state`）。
-2. **完整論證支線（`supports`、`illustrates`）**：
-   - 沿 `supports` 與 `illustrates` 雙向遞迴展開至根主張與葉論據（最大深度預設 4 跳），確保多跳鏈如 `example --[illustrates]--> evidence --[supports]--> claim --[supports]--> root_claim` 完整保留。
+2. **有向非對稱論證支線（`supports`、`illustrates`）**：
+   - **向下收齊論據（`Y --[supports/illustrates]--> X`）**：從命中節點 `X` 逆向遞迴走完所有支撐與舉例鏈（最大深度預設 4 跳），完整保留如 `example --[illustrates]--> evidence --[supports]--> claim` 的多跳推理。
+   - **向上收祖先結論（`X --[supports]--> P`）**：從命中節點 `X` 順向往上只收祖先結論鏈（至多 2 跳），**嚴禁再從祖先 `P` 向下展開無關的兄弟支線**（避免在 60-claim 大單元如 `2014/U03` 中因雙向遍歷拉入 70+ 個無關節點）。
+   - **孤立節點處理**：若命中節點在 `edges` 中為 0 邊孤立節點，直接保留該節點自身並進入步驟 5 解析其 `source_fragments`。
 3. **強制 100% 限定與反駁閉包（`qualifies`、`refutes`）**：
    - 對閉包內**每一個已選節點**，無條件拉入所有與其相連的 `qualifies`（雙向，含多層 `qualifies` 鏈）與 `refutes` 邊及其對端節點（包含 `position_nodes`）。
    - 此規則不受節點數量上限裁切，確保「限定不漏、反方不錯置」。
@@ -197,7 +201,8 @@ flowchart TD
       "unit_key": "2011-nysc-matthew-2/U05",
       "unit_title": "...",
       "primary_passage": "...",
-      "passage_match_role": "primary_exegesis | cross_reference | topic_only",
+      "secondary_passages": ["..."],
+      "passage_match_role": "primary_exegesis | secondary_passage | incidental_citation | topic_only",
       "change_set_id": "unit-argument-...",
       "review_status": "candidate | approved",
       "relevance_rank": 1,
@@ -241,9 +246,9 @@ flowchart TD
 
 1. **禁止未經授權的跨講合併**：不把不同年份、不同經文語境的主張硬合成一條「教授標準定義」，也不自動宣稱教授思想發生改變。
 2. **頂層簡短導引**：僅說明共在幾個單元找到相關論述與各自切入角度，明確標示此段為編輯導引。
-3. **Top-4 單元並列論證卡與「主講釋經 vs 引用佐證」分區**：
-   - 當查詢針對特定聖經章節（直接輸入章節或詢問某章節如何釋經）時，**`passage_match_role = 'primary_exegesis'` 的單元必須排在最前面並標示「主講釋經」**；`cross_reference` 單元必須另區標示為「其他講道中的引用佐證」，註明該講原本主講的經文（`primary_passage`）。
-   - 若某段經文在現有語料中**只有 `cross_reference` 而無 `primary_exegesis`**（例如查詢「申命記 24:1–4」），`answer_status` 須標為 `partial`，並明確聲明：「現有已整理語料沒有針對此段經文的逐節主講釋經，以下為教授講解其他經文時引用此段作佐證的論述」，絕不可將引用佐證冒充成完整釋經。
+3. **Top-4 單元並列論證卡與經文三層角色分區**：
+   - 當查詢針對特定聖經章節（直接輸入章節或詢問某章節如何釋經）時，排序與分區嚴格遵守 **`primary_exegesis`（主講釋經）→ `secondary_passage`（重點對照經文）→ `incidental_citation`（其他講道中的順帶引用佐證）**；後兩類必須註明該講原本主講的經文（`primary_passage`），不得混為一談。
+   - 若某段經文在現有語料中**只有 `incidental_citation` 而無 `primary_exegesis` 或 `secondary_passage`**（例如查詢「馬可福音 7:19」），`answer_status` 須標為 `partial`，並明確聲明：「現有已整理語料沒有針對此段經文的逐節主講釋經，以下為教授講解其他經文時順帶引用此段作佐證的論述」，絕不可將順帶引用冒充成完整釋經。
    - 依排序展開前 4 個 Unit 的完整子圖，每張卡片各自獨立呈現：
    - 所屬系列與講道來源（含 `review_status` 標記）；
    - 直接結論主張（`claims`）；
@@ -276,7 +281,7 @@ flowchart TD
 1. **引用存在性**：回答中出現的所有引用標記都必須存在於本次 `AnswerEvidenceBundle`；出現不存在或 Bundle 外的 ID 立即判失敗。
 2. **無裸奔實質句**：除明確標為「編輯導引」或「回答邊界」的過渡句外，每個實質論述句都必須帶有至少一個合法引用。
 3. **反方歸屬隔離**：任何屬於 `opposed_positions`（`external_position`）的節點，不得被放進直接答案主張欄位或作為教授正面立場引用。
-4. **限定覆蓋檢查**：若展開單元中包含 `qualifies` 邊，回答必須在對應單元的限定區塊引用該限定節點，不得靜默省略。
+4. **限定覆蓋檢查**：若展開單元的**直接答案主張或其支撐鏈節點**上掛有 `qualifies` 邊，回答必須在對應單元的限定區塊引用該限定節點，不得靜默省略（不對僅由 `contextualizes` 帶入之外圍背景節點作強制要求，避免誤報觸發降級）。
 5. **狀態一致性**：生成文字不得推翻階段三鎖定的 `answer_status`（例如 `partial` 必須包含缺口說明）。
 
 ### 7.3 失敗重試與 Extractive Fallback
@@ -387,7 +392,7 @@ flowchart TD
 | 題號 | 測試問題 | 期望狀態 | 必含 Unit 與核心節點（Draft Key） | 論證層驗證焦點 |
 | --- | --- | --- | --- | --- |
 | **Q19** | 教授是如何解釋馬太福音 11 章 12 節的？（或直接輸入 `太 11:12`） | `answered` | 主講釋經 `2012-nysc-matthew-3/U09`（`太11:7–13`：`C005`, `C006`, `N5`, `N6`, `N8`, `N9`, `N10`）＋ 引用佐證 `2011-nysc-matthew-2/U03`（`太5:17–20`：`C001`, `N3`） | **主講 vs 引用置頂與分區探針**：驗證 `2012/U09`（希臘文 `biazetai` 中間語態與 `biastai` 暴徒完整釋經）排在最前標為「主講釋經」，而 `2011/U03` 明確分區標為「講太 5:17–20 時的引用佐證」，不得反客為主或混成一團 |
-| **Q20** | 教授如何釋經申命記 24 章 1–4 節？ | `partial` | 僅有引用佐證 `2011-nysc-matthew-2/U05`（`C017`；無任何 Unit 的 `primary_passage` 為申 24） | **無主講釋經、僅有引用佐證邊界探針**：驗證系統誠實聲明「現有語料沒有針對申命記 24 章的逐節主講釋經，僅在講解馬太 5 章離婚議題時引用作佐證」，不將引用佐證偽裝成完整釋經 |
+| **Q20** | 教授如何釋經馬可福音 7 章 19 節？ | `partial` | 僅有順帶引用 `2011-nysc-matthew-2/U03`（`C003`；無任何 Unit 的 `primary_passage` 或 `secondary_passages` 包含可 7:19） | **無主講釋經、僅有順帶引用邊界探針**：驗證系統誠實聲明「現有語料沒有針對馬可福音 7 章 19 節的逐節主講釋經，僅在講解馬太 5:17–20 律法議題時引用作佐證」，不將順帶引用偽裝成完整釋經 |
 
 ### 9.4 執行與迭代規則
 
