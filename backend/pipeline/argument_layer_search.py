@@ -760,11 +760,33 @@ class ArgumentLayerSearchEngine:
         overflow_scores = unit_scores[top_units:]
 
         units_payload: list[dict[str, Any]] = []
+        q_tok_set = set(tokenize_for_bm25(query))
         for rank_idx, (ukey, _prio, _sc) in enumerate(selected_units, start=1):
             hits = sorted(unit_node_hits[ukey], key=lambda kv: kv[1], reverse=True)
             role = unit_roles.get(ukey, "topic_only")
-            # Select top anchors inside the unit (plus all scripture-matched nodes for primary exegesis)
+            umeta = self.units[ukey]
+            title_toks = set(tokenize_for_bm25(str(umeta.get("unit_title") or "")))
+            title_overlap = len(q_tok_set & title_toks) >= 2
             anchors = [oid for oid, _ in hits[:4]]
+            if rank_idx == 1 and title_overlap:
+                # Broad unit-title question: include major root claims of this unit (claims with
+                # multiple qualifiers/supports and no outgoing supports) that also matched the query.
+                hit_set = {oid for oid, _ in hits}
+                for oid in self.unit_nodes.get(ukey, ()):
+                    if oid in anchors or oid not in hit_set:
+                        continue
+                    if self.nodes[oid]["collection"] != "claims":
+                        continue
+                    in_deg = sum(
+                        1 for e in self.in_edges.get(oid, ())
+                        if e["relation_type"] in {"supports", "qualifies"}
+                    )
+                    out_sup = sum(
+                        1 for e in self.out_edges.get(oid, ())
+                        if e["relation_type"] == "supports"
+                    )
+                    if in_deg >= 2 and out_sup == 0:
+                        anchors.append(oid)
             if role == "primary_exegesis":
                 for oid, _ in hits:
                     if oid in scripture_rank and oid not in anchors:
