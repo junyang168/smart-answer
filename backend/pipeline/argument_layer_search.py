@@ -790,7 +790,15 @@ class ArgumentLayerSearchEngine:
             hits.sort(key=lambda kv: kv[1], reverse=True)
             # Combine max node RRF + pure BM25 peak so a single bullseye node beats 5 generic hits.
             max_bm25_in_unit = max((bm25.get(oid, 0.0) for oid, _ in hits), default=0.0)
+            top_hit_node = self.nodes.get(hits[0][0], {})
+            is_bare_open_hit = (
+                top_hit_node.get("collection") == "questions"
+                and top_hit_node.get("payload", {}).get("answer_state") == "open"
+                and not any(self.nodes.get(oid, {}).get("collection") == "claims" for oid, _ in hits)
+            )
             top_sum = hits[0][1] + 0.25 * sum(sc for _, sc in hits[1:5]) + 0.0015 * max_bm25_in_unit
+            if is_bare_open_hit:
+                top_sum *= 0.65
             role = unit_roles.get(ukey, "topic_only")
             prio = (
                 role_priority[role]
