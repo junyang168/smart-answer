@@ -29,7 +29,77 @@ ROLE_LABELS = {
     "topic_only": "主題論證",
 }
 
-DEFAULT_SYNTHESIS_MODEL = "gemini-2.5-flash"
+DEFAULT_SYNTHESIS_MODEL = "gpt-6.2-sol"
+DEFAULT_REASONING_EFFORT = "low"
+
+SYNTHESIS_RESPONSE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["editorial_guide", "boundary_note", "unit_cards"],
+    "properties": {
+        "editorial_guide": {"type": "string"},
+        "boundary_note": {"type": "string"},
+        "unit_cards": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["unit_key", "conclusions", "evidence", "qualifiers", "opposed_positions"],
+                "properties": {
+                    "unit_key": {"type": "string"},
+                    "conclusions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["text", "citations"],
+                            "properties": {
+                                "text": {"type": "string"},
+                                "citations": {"type": "array", "items": {"type": "string"}},
+                            },
+                        },
+                    },
+                    "evidence": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["text", "citations"],
+                            "properties": {
+                                "text": {"type": "string"},
+                                "citations": {"type": "array", "items": {"type": "string"}},
+                            },
+                        },
+                    },
+                    "qualifiers": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["text", "citations"],
+                            "properties": {
+                                "text": {"type": "string"},
+                                "citations": {"type": "array", "items": {"type": "string"}},
+                            },
+                        },
+                    },
+                    "opposed_positions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["text", "citations"],
+                            "properties": {
+                                "text": {"type": "string"},
+                                "citations": {"type": "array", "items": {"type": "string"}},
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    },
+}
 
 
 def _local_id(object_id: str) -> str:
@@ -347,7 +417,26 @@ def _extract_json_object(raw_text: str) -> dict[str, Any]:
     return json.loads(text[start : end + 1])
 
 
-def _default_gemini_llm(prompt: str, model: str = DEFAULT_SYNTHESIS_MODEL) -> str:
+def _default_codex_llm(
+    prompt: str,
+    model: str = DEFAULT_SYNTHESIS_MODEL,
+    reasoning_effort: str = DEFAULT_REASONING_EFFORT,
+) -> str:
+    from dotenv import load_dotenv
+    from backend.pipeline.codex_subscription_client import CodexSubscriptionClient
+
+    load_dotenv(".env")
+    client = CodexSubscriptionClient(model=model, reasoning_effort=reasoning_effort)
+    data = client.generate_json(
+        "你是王守仁教授聖經講論文庫的忠實問答整理器。只能根據輸入的 AnswerEvidenceBundle 作答，嚴禁引入外部知識，嚴格遵守引用與歸屬規則。",
+        prompt,
+        SYNTHESIS_RESPONSE_SCHEMA,
+        timeout_seconds=120,
+    )
+    return json.dumps(data, ensure_ascii=False)
+
+
+def _default_gemini_llm(prompt: str, model: str = "gemini-2.5-flash") -> str:
     from google.genai import types
     from backend.api.gemini_client import gemini_client
 
@@ -362,6 +451,16 @@ def _default_gemini_llm(prompt: str, model: str = DEFAULT_SYNTHESIS_MODEL) -> st
         config=cfg,
     )
     return resp.text or ""
+
+
+def _call_synthesis_model(
+    prompt: str,
+    model: str = DEFAULT_SYNTHESIS_MODEL,
+    reasoning_effort: str = DEFAULT_REASONING_EFFORT,
+) -> str:
+    if model.startswith("gemini-"):
+        return _default_gemini_llm(prompt, model=model)
+    return _default_codex_llm(prompt, model=model, reasoning_effort=reasoning_effort)
 
 
 def render_answer_markdown(
@@ -451,6 +550,7 @@ def synthesize_grounded_answer(
     *,
     llm_fn: Optional[Callable[[str], str]] = None,
     model: str = DEFAULT_SYNTHESIS_MODEL,
+    reasoning_effort: str = DEFAULT_REASONING_EFFORT,
 ) -> dict[str, Any]:
     """Synthesize a D3-verified answer from ``bundle`` with max 1 retry -> Extractive Fallback."""
     status = bundle["answer_status"]
@@ -471,7 +571,7 @@ def synthesize_grounded_answer(
             "markdown": render_answer_markdown(bundle, structured, d3_fallback=False),
         }
 
-    call_llm = llm_fn or (lambda p: _default_gemini_llm(p, model=model))
+    call_llm = llm_fn or (lambda p: _call_synthesis_model(p, model=model, reasoning_effort=reasoning_effort))
     prior_violations: Optional[list[str]] = None
     last_violations: list[str] = []
 
