@@ -165,9 +165,23 @@ def test_load_unit_into_temp_postgres_and_replace(tmp_path: Path):
         PostgresKnowledgeStore(base + "/" + db_name).migrate()
         with psycopg.connect(base + "/" + db_name) as conn:
             unit_dir, data_dir = _stage_unit(tmp_path, verdict="approved")
+            _write_json(
+                data_dir / "unit_argument_series" / "2014-nysc-matthew-4" / "segmentation.json",
+                {"units": [{"unit_id": "U04", "title": "捨己與背十字架", "passage": "太16:24–25；路9:23"}]},
+            )
             first = U.load_unit(conn, unit_dir, series_id="2014-nysc-matthew-4", unit_id="U04", data_base_dir=data_dir)
             assert first["read_back"] == "matches"
+            assert first["stored_edges"] == 5
             assert U.unit_holder(conn, "2014-nysc-matthew-4", "U04") == first["change_set_id"]
+            edge_cnt = conn.execute("SELECT count(*) FROM wang_knowledge.edges WHERE retired_at IS NULL").fetchone()[0]
+            assert edge_cnt == 5
+            cs_meta = conn.execute(
+                "SELECT metadata FROM wang_knowledge.change_sets WHERE change_set_id = %s",
+                (first["change_set_id"],),
+            ).fetchone()[0]
+            assert cs_meta["unit_title"] == "捨己與背十字架"
+            assert cs_meta["primary_passage"] == "太16:24–25"
+            assert cs_meta["secondary_passages"] == ["路9:23"]
 
             # Re-loading without replaces= must fail.
             with pytest.raises(ValueError, match="pass replaces="):

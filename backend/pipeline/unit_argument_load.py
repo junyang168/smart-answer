@@ -28,6 +28,77 @@ from backend.pipeline.knowledge_package_merge import validate_merged_package
 from backend.pipeline.series_unit_reader import RULINGS_REL
 
 DEFAULT_DATA_BASE_DIR = Path("/opt/homebrew/var/www/church/web/data")
+EDGE_COLLECTIONS = frozenset({"claim_relations", "knowledge_relations"})
+_NO_PRIMARY_PASSAGE_MARKERS = ("無特定主解經文", "无特定主解经文")
+
+
+def _split_unit_passage(raw_passage: Optional[str]) -> tuple[Optional[str], list[str]]:
+    """Split segmentation.json ``passage`` into (primary_passage, secondary_passages)."""
+    text = (raw_passage or "").strip()
+    if not text or any(m in text for m in _NO_PRIMARY_PASSAGE_MARKERS):
+        return None, []
+    parts = [p.strip() for p in text.replace(";", "；").split("；") if p.strip()]
+    if not parts:
+        return None, []
+    return parts[0], parts[1:]
+
+
+def _read_unit_segmentation(
+    data_base_dir: Path,
+    series_id: str,
+    unit_id: str,
+) -> dict[str, Any]:
+    """Read unit title and passage metadata from ``segmentation.json``, if present."""
+    seg_path = Path(data_base_dir) / "unit_argument_series" / series_id / "segmentation.json"
+    if not seg_path.exists():
+        return {"unit_title": None, "raw_passage": None, "primary_passage": None, "secondary_passages": []}
+    try:
+        seg = json.loads(seg_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"unit_title": None, "raw_passage": None, "primary_passage": None, "secondary_passages": []}
+    for u in seg.get("units") or []:
+        if str(u.get("unit_id") or "") == unit_id:
+            raw_passage = str(u.get("passage") or "").strip() or None
+            primary, secondary = _split_unit_passage(raw_passage)
+            return {
+                "unit_title": str(u.get("title") or "").strip() or None,
+                "raw_passage": raw_passage,
+                "primary_passage": primary,
+                "secondary_passages": secondary,
+            }
+    return {"unit_title": None, "raw_passage": None, "primary_passage": None, "secondary_passages": []}
+
+
+def _upsert_edge(conn: Any, col: str, oid: str, rev: int, payload: dict[str, Any]) -> None:
+    """Sync a relation object into ``wang_knowledge.edges``."""
+    if col not in EDGE_COLLECTIONS:
+        return
+    conn.execute(
+        """
+        INSERT INTO wang_knowledge.edges
+            (edge_collection, edge_id, from_id, to_id, relation_type, review_status, revision, payload, updated_at, retired_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now(), NULL)
+        ON CONFLICT (edge_collection, edge_id) DO UPDATE
+           SET from_id = EXCLUDED.from_id,
+               to_id = EXCLUDED.to_id,
+               relation_type = EXCLUDED.relation_type,
+               review_status = EXCLUDED.review_status,
+               revision = EXCLUDED.revision,
+               payload = EXCLUDED.payload,
+               updated_at = now(),
+               retired_at = NULL
+        """,
+        (
+            col,
+            oid,
+            str(payload["from_id"]),
+            str(payload["to_id"]),
+            str(payload["relation_type"]),
+            str(payload["review_status"]),
+            rev,
+            Jsonb(payload),
+        ),
+    )
 
 
 def file_sha256(path: Path) -> str:
@@ -514,6 +585,16 @@ def _retire_unit(conn: Any, prior_cs: str, incoming: dict[str, dict[str, dict[st
             """,
             (col, oid, new_rev, sha, Jsonb(retired_payload), new_cs),
         )
+        if col in EDGE_COLLECTIONS:
+            conn.execute(
+                """
+                UPDATE wang_knowledge.edges
+                   SET revision = %s, review_status = 'retired', payload = %s,
+                       updated_at = now(), retired_at = now()
+                 WHERE edge_collection = %s AND edge_id = %s
+                """,
+                (new_rev, Jsonb(retired_payload), col, oid),
+            )
         retired[col] = retired.get(col, 0) + 1
     return retired
 
@@ -567,12 +648,17 @@ def load_unit(
         if replaces and current != replaces:
             raise ValueError(f"expected {_unit_key(series_id, unit_id)} held by {replaces}, currently {current}")
 
+    seg_meta = _read_unit_segmentation(data_base_dir, series_id, unit_id)
     source_sha = gates["unit_argument_sha256"]
     cs_id = f"unit-argument-{series_id}-{unit_id}-{source_sha[:12]}"
     meta = {
         "unit_key": _unit_key(series_id, unit_id),
         "series_id": series_id,
         "unit_id": unit_id,
+        "unit_title": seg_meta["unit_title"],
+        "raw_passage": seg_meta["raw_passage"],
+        "primary_passage": seg_meta["primary_passage"],
+        "secondary_passages": seg_meta["secondary_passages"],
         "unit_plan_sha256": unit_data.get("unit_plan_sha256"),
         "source_ids": [s["source_id"] for s in unit_data.get("sources") or []],
         "sources": unit_data.get("sources") or [],
@@ -637,6 +723,7 @@ def load_unit(
                     """,
                     (col, oid, rev, sha, Jsonb(row_payload), cs_id),
                 )
+                _upsert_edge(conn, col, oid, rev, row_payload)
                 written[col] = written.get(col, 0) + 1
 
         if replaces:
@@ -653,6 +740,18 @@ def load_unit(
         "SELECT count(*) FROM wang_knowledge.object_versions WHERE change_set_id=%s",
         (cs_id,),
     ).fetchone()[0]
+    expected_edges = written.get("claim_relations", 0) + written.get("knowledge_relations", 0)
+    stored_edges = conn.execute(
+        """
+        SELECT count(*) FROM wang_knowledge.edges e
+        JOIN wang_knowledge.object_versions v
+          ON v.collection = e.edge_collection AND v.object_id = e.edge_id AND v.revision = e.revision
+        WHERE v.change_set_id = %s AND e.retired_at IS NULL
+        """,
+        (cs_id,),
+    ).fetchone()[0]
+    if int(stored_edges) != expected_edges:
+        raise RuntimeError(f"edge read-back mismatch for {cs_id}: expected {expected_edges}, got {stored_edges}")
 
     return {
         "change_set_id": cs_id,
@@ -661,7 +760,84 @@ def load_unit(
         "written": written,
         "retired": retired,
         "stored_versions": int(stored_versions),
+        "stored_edges": int(stored_edges),
         "read_back": "matches",
+    }
+
+
+def backfill_edges_and_passages(
+    conn: Any,
+    *,
+    data_base_dir: Path = DEFAULT_DATA_BASE_DIR,
+) -> dict[str, Any]:
+    """Backfill ``wang_knowledge.edges`` from ``objects`` and enrich unit change_sets with segmentation passages."""
+    edges_synced = 0
+    units_enriched = 0
+    with conn.transaction():
+        rel_rows = conn.execute(
+            """
+            SELECT collection, object_id, revision, review_status, retired_at, payload
+              FROM wang_knowledge.objects
+             WHERE collection IN ('claim_relations', 'knowledge_relations')
+            """
+        ).fetchall()
+        for col, oid, rev, status, retired_at, payload in rel_rows:
+            p = dict(payload)
+            conn.execute(
+                """
+                INSERT INTO wang_knowledge.edges
+                    (edge_collection, edge_id, from_id, to_id, relation_type, review_status, revision, payload, updated_at, retired_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now(), %s)
+                ON CONFLICT (edge_collection, edge_id) DO UPDATE
+                   SET from_id = EXCLUDED.from_id,
+                       to_id = EXCLUDED.to_id,
+                       relation_type = EXCLUDED.relation_type,
+                       review_status = EXCLUDED.review_status,
+                       revision = EXCLUDED.revision,
+                       payload = EXCLUDED.payload,
+                       updated_at = now(),
+                       retired_at = EXCLUDED.retired_at
+                """,
+                (
+                    col,
+                    oid,
+                    str(p["from_id"]),
+                    str(p["to_id"]),
+                    str(p["relation_type"]),
+                    str(status),
+                    int(rev),
+                    Jsonb(p),
+                    retired_at,
+                ),
+            )
+            edges_synced += 1
+
+        cs_rows = conn.execute(
+            """
+            SELECT change_set_id, metadata
+              FROM wang_knowledge.change_sets
+             WHERE source_kind = 'unit_argument_v1' AND status = 'applied'
+            """
+        ).fetchall()
+        for cs_id, meta in cs_rows:
+            m = dict(meta or {})
+            sid = str(m.get("series_id") or "")
+            uid = str(m.get("unit_id") or "")
+            if not sid or not uid:
+                continue
+            seg_meta = _read_unit_segmentation(data_base_dir, sid, uid)
+            m.update(seg_meta)
+            conn.execute(
+                "UPDATE wang_knowledge.change_sets SET metadata = %s WHERE change_set_id = %s",
+                (Jsonb(m), cs_id),
+            )
+            units_enriched += 1
+
+    edge_count = int(conn.execute("SELECT count(*) FROM wang_knowledge.edges WHERE retired_at IS NULL").fetchone()[0])
+    return {
+        "edges_synced": edges_synced,
+        "active_edges": edge_count,
+        "units_enriched": units_enriched,
     }
 
 
@@ -710,6 +886,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--series", default=None, help="Series ID, e.g. 2014-nysc-matthew-4")
     parser.add_argument("--unit", default=None, help="Unit ID, e.g. U04")
     parser.add_argument("--all-units", action="store_true", help="Load all active units (skipping *_bak)")
+    parser.add_argument("--backfill", action="store_true", help="Backfill wang_knowledge.edges and unit segmentation passages")
     parser.add_argument("--data-base-dir", type=Path, default=DEFAULT_DATA_BASE_DIR)
     parser.add_argument("--unit-dir", type=Path, default=None)
     parser.add_argument("--rulings-path", type=Path, default=None)
@@ -718,6 +895,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--require-approved", action="store_true", help="Require owner approved ruling and zero fidelity findings")
     args = parser.parse_args(argv)
     allow_unapproved = not args.require_approved
+
+    if args.backfill:
+        with argument_review.connect() as conn:
+            res = backfill_edges_and_passages(conn, data_base_dir=args.data_base_dir)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
 
     if args.all_units:
         if args.dry_run:
