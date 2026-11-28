@@ -140,7 +140,7 @@ def extract_originals(events, out, *, source_video_sha256, batch_size=3, max_cal
     text_rows = [r for r in rows if classifications[r['asset_id']]['kind'] == 'text']
     perform('draft', text_rows, DRAFT_PROMPT, DRAFT, 'openai', drafts)
     perform('review', [{**r, 'draft': drafts[r['asset_id']]} for r in text_rows],
-            REVIEW_PROMPT, REVIEW, 'gemini', reviews)
+            REVIEW_PROMPT, REVIEW, 'openai', reviews)
     results = []
     for row in rows:
         aid = row['asset_id'];route = classifications[aid];review = reviews.get(aid)

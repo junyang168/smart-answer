@@ -42,6 +42,9 @@ def test_original_png_routes_review_once_and_replay_has_zero_calls(tmp_path,monk
     rows=events(tmp_path);out=tmp_path/'out'
     result=extraction.extract_originals(rows,out,source_video_sha256='1'*64)
     assert len(FakeVision.calls)==3
+    assert [call[0] for call in FakeVision.calls]==['gemini','openai','openai']
+    assert all(a['source_material']['provenance']['review']['transport']=='codex_subscription'
+               for a in result['assets'] if a['source_material']['kind']=='text')
     assert [a['source_material']['input_form'] for a in result['assets']]==['reviewed_markdown','original_png']
     assert all(a['svg'] is None and (out/a['original_image']).read_bytes()==Path(r['path']).read_bytes() for a,r in zip(result['assets'],rows))
     assert result['assets'][0]['source_material']['markdown']['reviewed']['markdown'].endswith('καὶ')
