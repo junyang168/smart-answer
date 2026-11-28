@@ -16,7 +16,7 @@ def implementation():
     code=Path(__file__).resolve().parents[1]
     files=['transcript_gemini_audio.py','transcript_gemini_proofreading.py','transcript_punctuation.py',
            'transcript_word_timing.py','gemini_review.py','media_operations.py','media_model_calls.py',
-           'slide_pilot_models.py','editor_slide_runner.py','slide_editor_alignment.py',
+           'slide_pilot_models.py','editor_slide_runner.py','slide_editor_alignment.py','slide_fidelity_policy.py',
            'media_batch/gemini_plan.py','media_batch/gemini_stages.py','media_batch/gemini_media.py',
            'media_batch/runtime.py','media_batch/worker.py','media_batch/store.py','media_batch/engineering_recovery.py',
            'media_batch/costs.py','codex_subscription_client.py','subscription_process.py','media_flash_subscription.py','agy_subscription_client.py',
@@ -24,7 +24,7 @@ def implementation():
            'media_batch/runtime_storage.py','media_batch/layout_recovery.py','editor_slide_display.py','slide_source_ink.py',
            'media_call_mirror.py',
            'media_batch/timeout_recovery.py','media_batch/credit_recovery.py',
-           '../api/sc_api/transcript_review.py','slide_visual_evidence.py','slide_model_response.py']
+           '../api/sc_api/transcript_review.py','../api/sc_api/slide_review_policy.py','slide_visual_evidence.py','slide_model_response.py']
     return key({name:file_sha(code/name) for name in files})
 
 

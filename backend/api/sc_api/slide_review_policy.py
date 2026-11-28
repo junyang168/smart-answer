@@ -1,5 +1,6 @@
 """Read-only exception review: reuse committed automatic slide evidence, never human approval."""
 import json
+from backend.pipeline.slide_fidelity_policy import punctuation_width_findings_only
 
 
 def slide_review_status(store, item, rows, context):
@@ -25,8 +26,9 @@ def slide_review_status(store, item, rows, context):
             audit = a.get('fidelity_review', {})
             if a.get('content', {}).get('issues') or any(r.get('uncertain') for r in a.get('content', {}).get('text_regions', [])):
                 return False
-            if (audit.get('status') != 'passed' or audit.get('issues')
-                    or (g.get('needs_review') and not audit.get('repaired'))
+            width_only = audit.get('status') in {'passed', 'needs_review'} and punctuation_width_findings_only(audit.get('issues'))
+            if ((not width_only and (audit.get('status') != 'passed' or audit.get('issues')))
+                    or (g.get('needs_review') and not audit.get('repaired') and not width_only)
                     or not a.get('svg_path') or not a.get('svg_sha256')):
                 return False
         return True
@@ -79,6 +81,8 @@ def slide_review_status(store, item, rows, context):
                                 intact = False
                     if intact:
                         status, reason = 'automatic', '原圖忠實度與匯入版面檢查通過，內容及閱讀位置未變'
+                        if issues and punctuation_width_findings_only(issues):
+                            reason = '僅全形／半形標點差異，依排版容差自動通過；原核對記錄保留'
             except (OSError, ValueError, KeyError, TypeError):
                 pass
         statuses[g['id']] = {'status': status, 'sha256': target, 'reason': reason}

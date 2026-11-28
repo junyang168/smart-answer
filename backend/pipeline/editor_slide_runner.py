@@ -17,6 +17,7 @@ from backend.api.sc_api.transcript_review import ReviewStore, digest
 from backend.pipeline import slide_editor_alignment as alignment
 from backend.pipeline.slide_source_ink import source_ink_svg
 from backend.pipeline.editor_slide_display import measure
+from backend.pipeline.slide_fidelity_policy import punctuation_width_only
 from backend.pipeline.media_operations import classify_slides
 from backend.pipeline.slide_change_pilot import (
     file_sha,
@@ -219,26 +220,6 @@ def svg_for(a):
         allow_text_only=True,
     )
 
-
-def punctuation_width_only(severity, issues):
-    """Conservatively accept a width-only report; all other words require review."""
-    if severity != "minor" or not issues:
-        return False
-    for issue in issues:
-        text = unicodedata.normalize("NFKC", issue).strip().lower()
-        if not re.search(r"全形|半形|全角|半角|full[- ]?width|half[- ]?width", text):
-            return False
-        if not re.search(r"標點|标点|冒號|逗號|句號|punctuation|colon|comma", text):
-            return False
-        tokens = (
-            r"標點符號|標點|标点符号|标点|冒號|逗號|句號|分號|問號|驚嘆號|"
-            r"全形|半形|全角|半角|誤提取為|被擷取為|被轉為|轉為|混用|與|及|和|僅|部分|差異|"
-            r"full[- ]?width|half[- ]?width|punctuation|colon|comma|instead of|only|and|"
-            r"[\s,、.:;。]"
-        )
-        if re.sub(tokens, "", text):
-            return False
-    return True
 
 
 def display_assets(assets, out):
