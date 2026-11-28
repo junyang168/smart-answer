@@ -353,7 +353,7 @@ function TranscriptProofreader({
   const [doc, setDoc] = useState(initial);
   const current = useRef(initial);
   const reviewHeader = useRef<HTMLElement>(null);
-  const [navigationTarget, setNavigationTarget] = useState<{ id: string }>();
+  const [navigationTarget, setNavigationTarget] = useState<{ id: string; slide?: boolean }>();
   const [selected, setSelected] = useState(
     initial.script.find((p) => p.type !== "subtitle" && p.type !== "comment")?.index || "",
   );
@@ -1103,8 +1103,11 @@ function TranscriptProofreader({
     if (!navigationTarget) return;
     // Wait until React has opened the destination editor, including re-clicks.
     const frame = requestAnimationFrame(() => {
+      const inlineSlide = document.getElementById("transcript-inline-slide");
+      const slidePanel = inlineSlide?.getClientRects().length
+        ? inlineSlide : document.getElementById("transcript-slide-reference");
       scrollToReviewParagraph(
-        document.getElementById(`paragraph-${navigationTarget.id}`),
+        navigationTarget.slide ? slidePanel : document.getElementById(`paragraph-${navigationTarget.id}`),
         reviewHeader.current,
       );
     });
@@ -1357,7 +1360,7 @@ function TranscriptProofreader({
   const MediaPlayer = audioOnly ? "audio" : "video";
   const renderSlidePanel = (inline: boolean) => (
     <section
-      id={inline ? "transcript-inline-slide" : undefined}
+      id={inline ? "transcript-inline-slide" : "transcript-slide-reference"}
       className={`rounded-xl border bg-white p-3 ${inline ? "mb-3 lg:hidden" : inlineSlideOpen || !doc.context.groups.length ? "hidden lg:block" : ""}`}
     >
       <div className="flex items-center justify-between gap-2">
@@ -1848,9 +1851,14 @@ function TranscriptProofreader({
           </button>
           {reviewGroups.length > 0 && <button className="text-amber-800" disabled={busy} onClick={() => {
             const first = reviewGroups[0];
-            if (first.before_paragraph_id) selectParagraph(first.before_paragraph_id);
-            setActiveGroup({ paragraphId: first.before_paragraph_id || selected, groupId: first.id });
-            setInlineSlideOpen(true);
+            const inline = !first.hidden && spokenRows.some(p => p.index === first.before_paragraph_id);
+            const paragraphId = inline ? first.before_paragraph_id : selected;
+            if (inline) selectParagraph(paragraphId);
+            setActiveGroup({ paragraphId, groupId: first.id });
+            setPeekSlide(undefined);
+            setInlineSlideOpen(inline);
+            if (!inline) setMobileMediaOpen(true);
+            setNavigationTarget({ id: paragraphId, slide: true });
           }}>前往待核對圖片（{reviewGroups.length}）</button>}
           {timingPending.length > 0 && (
             <button
