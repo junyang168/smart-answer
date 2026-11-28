@@ -553,8 +553,8 @@ def align_and_filter_important_slides(
         else:
             contents = _append_context_part(adapter, adapter.contents(ids, paths), user_payload)
             cached = (out_dir / "calls" / object_sha(request) / "state.json").exists()
-            count = 0 if cached else adapter.count(contents)
-            reserved = (count * adapter.input_rate * 1.2 + 8192 * adapter.output_rate) / 1_000_000
+            count = 0 if cached or provider == 'openai' else adapter.count(contents)
+            reserved = .2 if provider == 'openai' else (count * adapter.input_rate * 1.2 + 8192 * adapter.output_rate) / 1_000_000
             raw = saved_call(
                 out_dir,
                 request,

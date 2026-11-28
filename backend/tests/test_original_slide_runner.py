@@ -47,3 +47,22 @@ def test_important_page_without_placement_explanation_is_held(tmp_path):
     save_json(path, decisions)
     assert assemble(run, {'source': 'source'}, out) == 0
     assert read_json(out / 'report.json')['events'][0]['reason'] == 'missing placement'
+
+
+def test_video_orchestration_explicitly_uses_sol_for_change_detection_and_alignment(tmp_path,monkeypatch):
+    from backend.pipeline import original_slide_runner as runner
+    calls=[]
+    monkeypatch.setattr(runner.subprocess,'check_output',lambda *a,**k:'1')
+    monkeypatch.setattr(runner,'sample_and_detect',lambda *a,**k:None)
+    def classify(out,*,provider):
+        calls.append(('changes',provider))
+        return {'events':[{'id':'e1','slide_image':'original.png','slide_sha256':'1'*64,
+                           'time_ms':0,'capture_ms':0,'kind':'new_slide'}]}
+    monkeypatch.setattr(runner,'classify_slides',classify)
+    monkeypatch.setattr(runner,'extract_originals',lambda *a,**k:{
+        'assets':[{'asset_id':'a1','original_image':'original.png'}],
+        'occurrences':[{'event_id':'e1','asset_id':'a1'}]})
+    monkeypatch.setattr(runner.alignment,'align_and_filter_important_slides',
+        lambda *a,**k:calls.append(('alignment',k['provider'])))
+    runner.produce(tmp_path/'video.mp4',tmp_path/'output','source')
+    assert calls==[('changes','openai'),('alignment','openai')]

@@ -2,6 +2,7 @@
 from backend.pipeline.slide_model_response import parse_slide_answer
 import json
 import os
+import copy
 from pathlib import Path
 from backend.pipeline import slide_change_pilot as slides
 from backend.pipeline.slide_pilot_models import VisionReviewer
@@ -10,34 +11,47 @@ from backend.pipeline.transcript_text_layout import text_sha
 read, save, sha = slides.read_json, slides.save_json, slides.file_sha
 CLEANUP_POLICY = 'conservative-editorial-cleanup.v4'
 
-def classify_slides(out: Path) -> dict:
+def classify_slides(out: Path, *, provider='gemini') -> dict:
     folder = out / 'slides'
     manifest, candidates = read(folder / 'manifest.json'), read(folder / 'candidates.json')
     if manifest['identity']['source_sha256'] != read(out/'master.json')['source_sha256']:
         raise ValueError('Slide samples belong to a different source')
-    adapter = VisionReviewer('gemini', slides.PAIR_PROMPT, slides.REVIEW_SCHEMA)
-    adapter.config.pop('response_json_schema')
-    adapter.config.update(max_output_tokens=16384, thinking_config={'thinking_level': 'LOW'})
-    adapter.prompt += '\nJSON schema:\n' + json.dumps(slides.REVIEW_SCHEMA, ensure_ascii=False)
+    adapter = VisionReviewer(provider, slides.PAIR_PROMPT, slides.REVIEW_SCHEMA)
+    if provider == 'openai':
+        adapter.config.update(max_output_tokens=16384, reasoning={'effort':'medium'})
+    else:
+        adapter.config.pop('response_json_schema')
+        adapter.config.update(max_output_tokens=16384, thinking_config={'thinking_level': 'LOW'})
+        adapter.prompt += '\nJSON schema:\n' + json.dumps(slides.REVIEW_SCHEMA, ensure_ascii=False)
     rows, decisions, costs = candidates['candidates'], [], []
     for start in range(0, len(rows), 8):
         batch = rows[start:start+8]; ids = [r['id'] for r in batch]
         paths = [slides.pair_image(folder, manifest, row) for row in batch]
+        if provider == 'openai':
+            schema=copy.deepcopy(slides.REVIEW_SCHEMA)
+            schema['properties']['results'].update(minItems=len(ids),maxItems=len(ids))
+            schema['properties']['results']['items']['properties']['candidate_id']={'type':'string','enum':ids}
+            adapter.config['text']['format']['schema']=schema
         request = {'stage': 'full_video_slide_classification', 'manifest_sha256': sha(folder / 'manifest.json'),
             'candidate_sha256': slides.object_sha(batch), 'prompt': adapter.prompt, 'model': adapter.model,
             'config': adapter.config, 'images': [{'path': str(p), 'sha256': sha(p)} for p in paths]}
         parts = adapter.contents(ids, paths)
-        raw = saved_call(folder, request, .08, lambda: adapter.generate(parts), max_calls=160, budget_usd=13)
+        reserve=.3 if provider=='openai' else .08
+        raw = saved_call(folder, request, reserve, lambda: adapter.generate(parts), max_calls=160, budget_usd=13)
         cost = adapter.usage(raw)['estimated_usd_upper']
         try:
             validated = slides.validate_results(parse_slide_answer(adapter.text(raw), slides.REVIEW_SCHEMA, id_field="candidate_id", expected_ids=ids), ids)
         except (ValueError, KeyError) as error:
-            from google.genai import types
             repair = {**request, 'stage': 'slide_json_repair_once',
                 'parent_response_sha256': slides.object_sha(raw), 'validation_error': str(error)}
-            repair_parts = parts + [types.Part.from_text(text='Repair only the JSON structure and required IDs. '
-                'Return the same decisions as valid JSON. Error: '+str(error)+' Previous answer: '+adapter.text(raw))]
-            raw = saved_call(folder, repair, .08, lambda: adapter.generate(repair_parts), max_calls=160, budget_usd=13)
+            repair_text='Repair only the JSON structure and required IDs. Return the same decisions as valid JSON. Error: '+str(error)+' Previous answer: '+adapter.text(raw)
+            if provider=='openai':
+                repair_parts=copy.deepcopy(parts)
+                repair_parts[0]['content'].append({'type':'input_text','text':repair_text})
+            else:
+                from google.genai import types
+                repair_parts=parts+[types.Part.from_text(text=repair_text)]
+            raw = saved_call(folder, repair, reserve, lambda: adapter.generate(repair_parts), max_calls=160, budget_usd=13)
             validated = slides.validate_results(parse_slide_answer(adapter.text(raw), slides.REVIEW_SCHEMA, id_field="candidate_id", expected_ids=ids), ids)
             cost += adapter.usage(raw)['estimated_usd_upper']
         decisions += validated

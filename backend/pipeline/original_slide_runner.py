@@ -14,7 +14,7 @@ def produce(video, out, source):
         '-of','default=nw=1:nk=1',str(video)],text=True))
     sample_and_detect(video,out/'slides',start_ms=0,end_ms=math.ceil(duration*1000),include_initial=True)
     save_json(out/'master.json',{'source_sha256':source})
-    report=classify_slides(out)
+    report=classify_slides(out,provider='openai')
     all_rows=[]
     for e in report['events']:
         path=out/'slides'/e['slide_image']
@@ -35,7 +35,7 @@ def produce(video, out, source):
         save_json(part/'report.json',{'source_sha256':source,'events':rows})
         save_json(part/'evidence/slide_evidence.json',part_evidence)
         alignment.align_and_filter_important_slides(part/'evidence',out/'script.json',part/'alignment',
-                                                   context_path=out/'context.json')
+                                                   context_path=out/'context.json',provider='openai')
 
 
 def assemble(run,snap,out):
