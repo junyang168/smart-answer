@@ -16,6 +16,7 @@ verification (Phase B), and explicitly avoids Gemini:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -24,11 +25,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Optional
 
+from backend.pipeline import argument_source
 from backend.pipeline import argument_fidelity as fidelity
 from backend.pipeline import argument_roundtrip_verify as roundtrip
 from backend.pipeline import claim_unit_argument as unit_arg
 from backend.pipeline import claim_unit_plan as unit_plan
 from backend.pipeline import evidence_refresh as artifacts
+from backend.pipeline.detailed_knowledge_extraction_runner import _atomic_artifact_write
 from backend.pipeline import failover_judge_client as failover
 from backend.pipeline import series_unit_segmentation as seg
 
@@ -37,6 +40,7 @@ DEFAULT_GPT_MODEL = "gpt-6.1-sol"
 DEFAULT_OPUS_MODEL = "claude-opus-5-5"
 
 SERIES_PRESETS: dict[str, dict[str, str]] = {
+    "2021-nysc-matthew-8": {"title": "2021 NYSC 專題：馬太福音釋經（八)"},
     "2011-nysc-matthew-2": {
         "title": "2011 NYSC 專題：馬太福音釋經（二）",
         "prefix": "2011 NYSC 專題：馬太福音釋經（二）",
@@ -75,27 +79,46 @@ def discover_lecture_specs(
     *,
     title: Optional[str] = None,
     lecture_paths: Optional[list[Path]] = None,
+    snapshot_dir: Path | None = None,
+    require_confirmed_visuals: bool = True,
 ) -> tuple[str, list[seg.LectureSpec]]:
-    """Resolve series title and ordered LectureSpec list from explicit paths or script_published."""
+    """Resolve ordered catalog items and freeze the argument-source API responses."""
     preset = SERIES_PRESETS.get(series_id, {})
     resolved_title = title or preset.get("title") or series_id
-    if lecture_paths:
-        files = sorted((Path(p).resolve() for p in lecture_paths), key=_natural_lecture_key)
+    # Legacy filename arguments identify items. A catalogued series always
+    # retains its complete membership and the catalog's teaching order.
+    explicit = [p.stem for p in sorted(map(Path, lecture_paths or []), key=_natural_lecture_key)]
+    catalog_id = preset.get("prefix") or preset.get("title") or series_id
+    catalog_path = data_base_dir / "config" / "sermon_series.json"
+    catalog = json.loads(catalog_path.read_bytes()) if catalog_path.exists() else []
+    matches = [entry for entry in catalog if entry["id"].strip("\u200b ") == catalog_id.strip("\u200b ")]
+    if len(matches) == 1:
+        items = matches[0]["sermons"]
+        if explicit and sorted(explicit) != sorted(items):
+            raise ValueError(f"lecture selection differs from the complete series {catalog_id!r}")
+    elif explicit and not preset and not matches:
+        items = explicit
     else:
-        prefix = preset.get("prefix") or resolved_title
-        pub_dir = Path(data_base_dir) / "script_published"
-        files = sorted(
-            (p for p in pub_dir.glob(f"{prefix}*.json") if p.is_file()),
-            key=_natural_lecture_key,
-        )
-    if not files:
-        raise FileNotFoundError(
-            f"No lecture JSON files found for series={series_id!r} under {data_base_dir / 'script_published'}"
-        )
-    specs = [
-        seg.LectureSpec(lecture=f"L{idx}", source_id=path.stem, path=path)
-        for idx, path in enumerate(files, start=1)
-    ]
+        raise ValueError(f"Expected one series in the catalog for {catalog_id!r}")
+    if not items or len(set(items)) != len(items):
+        raise ValueError(f"Empty or duplicate lecture list for {series_id!r}")
+    if not require_confirmed_visuals and snapshot_dir is None:
+        raise ValueError("preview sources need a separate offline snapshot directory")
+    folder = snapshot_dir or data_base_dir / "unit_argument_series" / series_id / "sources"
+    folder.mkdir(parents=True, exist_ok=True)
+    specs = []
+    for idx, item in enumerate(items, 1):
+        package = argument_source.build_argument_source_package(
+            data_base_dir, item, require_confirmed_visuals=require_confirmed_visuals)
+        raw = json.dumps(package, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        path = (folder / f"L{idx}-{digest}.json").resolve()
+        if path.exists():
+            if path.read_bytes() != raw:
+                raise ValueError(f"argument source snapshot changed: {path}")
+        else:
+            _atomic_artifact_write(path, raw)
+        specs.append(seg.LectureSpec(f"L{idx}", item, path, package["visual_source_attestations"]))
     return resolved_title, specs
 
 
@@ -213,6 +236,45 @@ def _write_fidelity_summary(unit_dir: Path, final_report: dict[str, Any], elapse
     return out_path
 
 
+def prepare_series_units(
+    series_id: str, *, data_base_dir: Path = DEFAULT_DATA_BASE_DIR, title: str | None = None,
+    lecture_paths: list[Path] | None = None, gpt_client: Any = None,
+    offline_dir: Path | None = None, include_unconfirmed: bool = False,
+) -> dict[str, Path]:
+    """Segment the entire source series and return manifests for subsequent unit selection."""
+    series_root = data_base_dir / "unit_argument_series"
+    if include_unconfirmed and (offline_dir is None or offline_dir.resolve().is_relative_to(series_root.resolve())):
+        raise ValueError("unconfirmed slides require an offline directory outside unit_argument_series")
+    series_dir = offline_dir or series_root / series_id
+    units_root = series_dir / "units"
+    seg_path = series_dir / "segmentation.json"
+
+    resolved_title, specs = discover_lecture_specs(
+        series_id, data_base_dir, title=title, lecture_paths=lecture_paths,
+        snapshot_dir=series_dir / "sources", require_confirmed_visuals=not include_unconfirmed,
+    )
+    projected = seg.load_series(resolved_title, specs)
+    if seg_path.exists():
+        segmentation = json.loads(seg_path.read_bytes())
+        current = [(lec.spec.lecture, lec.spec.source_id, lec.file_sha256) for lec in projected.lectures]
+        saved = [(src["lecture"], src["source_id"], src["sha256"]) for src in segmentation["sources"]]
+        if current != saved:
+            raise ValueError("saved segmentation differs from current series API sources")
+    else:
+        gpt = gpt_client or _build_gpt_client()
+        cache_dir = series_dir / ".seg_cache"
+        cards = seg.build_paragraph_cards(projected, gpt, cache_dir)
+        segmentation = seg.segment_series(projected, cards, gpt, cache_dir)
+        seam_findings = seg.verify_split_seams(projected, segmentation, cards, gpt, cache_dir)
+        if seam_findings:
+            (series_dir / "seam_verify.json").write_text(
+                json.dumps(seam_findings, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        series_dir.mkdir(parents=True, exist_ok=True)
+        _atomic_artifact_write(seg_path, json.dumps(segmentation, ensure_ascii=False, indent=2).encode())
+    return seg.compile_unit_manifests(projected, segmentation, units_root)
+
+
 def run_phase_a(
     series_id: str,
     *,
@@ -225,31 +287,8 @@ def run_phase_a(
 ) -> dict[str, Any]:
     """Run Phase A (GPT + Jev only, zero Opus, zero Gemini) for one series."""
     series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
-    units_root = series_dir / "units"
-    seg_path = series_dir / "segmentation.json"
-
-    gpt = gpt_client or _build_gpt_client()
-
-    # Step A1: Layer 1 segmentation (idempotent if segmentation.json already exists)
-    if seg_path.exists():
-        segmentation = json.loads(seg_path.read_text(encoding="utf-8"))
-    else:
-        resolved_title, specs = discover_lecture_specs(
-            series_id, data_base_dir, title=title, lecture_paths=lecture_paths
-        )
-        projected = seg.load_series(resolved_title, specs)
-        cache_dir = series_dir / ".seg_cache"
-        cards = seg.build_paragraph_cards(projected, gpt, cache_dir)
-        segmentation = seg.segment_series(projected, cards, gpt, cache_dir)
-        seam_findings = seg.verify_split_seams(projected, segmentation, cards, gpt, cache_dir)
-        if seam_findings:
-            (series_dir / "seam_verify.json").write_text(
-                json.dumps(seam_findings, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-        series_dir.mkdir(parents=True, exist_ok=True)
-        seg_path.write_text(json.dumps(segmentation, ensure_ascii=False, indent=2), encoding="utf-8")
-        seg.compile_unit_manifests(projected, segmentation, units_root)
-
+    manifests = prepare_series_units(series_id, data_base_dir=data_base_dir, title=title,
+                                     lecture_paths=lecture_paths, gpt_client=gpt_client)
     # Step A2-A4: Unit plan, unit argument, fidelity prefilter, round-trip stage 1
     def process_unit(unit_dir: Path) -> dict[str, Any]:
         # Each worker thread uses its own client so call_artifacts never races.
@@ -291,7 +330,7 @@ def run_phase_a(
             "stage1_gaps": rt_summary.get("stage1_gaps") if rt_summary else None,
         }
 
-    unit_dirs = _unit_dirs(series_dir)
+    unit_dirs = [path.parent for path in manifests.values()]
     max_workers = max(1, int(workers))
     if max_workers == 1 or len(unit_dirs) <= 1:
         unit_summaries = [process_unit(d) for d in unit_dirs]
@@ -394,16 +433,27 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Two-phase series unit segmentation & argument pipeline")
     parser.add_argument("--series", required=True, help="Series ID, e.g. 2016-nysc-matthew-5")
     parser.add_argument("--title", default=None, help="Optional display title for the series")
-    parser.add_argument("--lectures", nargs="*", type=Path, default=None, help="Optional explicit lecture JSON paths")
-    parser.add_argument("--phase", choices=["a", "b", "all"], default="a", help="Pipeline phase to run")
+    parser.add_argument("--lectures", nargs="*", type=Path, default=None, help="Optional lecture filenames identifying API items (contents are not read)")
+    parser.add_argument("--phase", choices=["segment", "a", "b", "all"], default="a", help="Pipeline phase to run")
     parser.add_argument("--data-base-dir", type=Path, default=DEFAULT_DATA_BASE_DIR)
     parser.add_argument("--skip-roundtrip-stage1", action="store_true", help="Skip Stage 1 blind reconstruction in Phase A")
+    parser.add_argument("--offline-dir", type=Path, help="Store segmentation and API packages for an offline unit trial")
+    parser.add_argument("--include-unconfirmed", action="store_true", help="Include preview slides in offline segmentation sources")
     parser.add_argument("--workers", type=int, default=1, help="Parallel unit workers for Phase A")
     parser.add_argument("--wait-on-quota", action="store_true", help="Sleep until quota reset and retry transient errors in Phase B")
     parser.add_argument("--load", action="store_true", help="Load units into PostgreSQL after pipeline completes")
     args = parser.parse_args(argv)
 
     out: dict[str, Any] = {"series_id": args.series, "phase": args.phase}
+    if args.phase != "segment" and (args.offline_dir or args.include_unconfirmed):
+        parser.error("--offline-dir and --include-unconfirmed apply to --phase segment")
+    if args.phase == "segment":
+        if args.load:
+            parser.error("segmentation only produces unit manifests")
+        manifests = prepare_series_units(args.series, data_base_dir=args.data_base_dir, title=args.title,
+                                         lecture_paths=args.lectures, offline_dir=args.offline_dir,
+                                         include_unconfirmed=args.include_unconfirmed)
+        out["manifests"] = {unit_id: str(path) for unit_id, path in manifests.items()}
     if args.phase in {"a", "all"}:
         out["phase_a"] = run_phase_a(
             args.series,

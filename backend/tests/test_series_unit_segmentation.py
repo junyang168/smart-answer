@@ -9,7 +9,12 @@ from backend.pipeline import series_unit_segmentation as seg
 
 def _write_lecture(tmp_path: Path, name: str, texts: list[str]) -> Path:
     path = tmp_path / f"{name}.json"
-    doc = {"script": [{"index": i + 1, "text": t} for i, t in enumerate(texts)]}
+    from backend.pipeline import argument_source
+    paragraphs = [dict(paragraph_id=str(i + 1), text=t, start_ms=None, end_ms=None,
+                       timing_status="unresolved") for i, t in enumerate(texts)]
+    doc = dict(schema_version=argument_source.SCHEMA_VERSION, item=f"src-{name}",
+               paragraphs=paragraphs, source_body_sha256=argument_source._sha256_json(paragraphs),
+               visual_content_sha256=None, visual_source_attestations={}, visual_blocks=[])
     path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     return path
 
@@ -222,7 +227,9 @@ def test_cross_vendor_seam_verify_catches_silent_cut_and_ruling_staleness_is_per
     ruling_path.write_text(json.dumps(split_seg, ensure_ascii=False), encoding="utf-8")
     p2_path = Path(series.lectures[1].spec.path)
     doc2 = json.loads(p2_path.read_text(encoding="utf-8"))
-    doc2["script"][2]["text"] += "（修訂錯字）"
+    doc2["paragraphs"][2]["text"] += "（修訂錯字）"
+    from backend.pipeline import argument_source
+    doc2["source_body_sha256"] = argument_source._sha256_json(doc2["paragraphs"])
     p2_path.write_text(json.dumps(doc2, ensure_ascii=False), encoding="utf-8")
     reloaded = seg.load_series("test-series", [lec.spec for lec in series.lectures])
     statuses = seg.evaluate_ruling_staleness(reloaded, ruling_path)

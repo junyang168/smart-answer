@@ -1,6 +1,6 @@
 """Read a teaching unit across recordings without renumbering its source sentences."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import fcntl
 import hashlib
 import json
@@ -8,11 +8,12 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.pipeline import argument_source
 from backend.pipeline import claim_creation_flash as creation
 from backend.pipeline import detailed_knowledge_extraction_runner as extraction
 from backend.pipeline import evidence_refresh as artifacts
 from backend.pipeline.extraction_sections import Section
-from backend.pipeline.source_projection import project_script, validate_visual_source_attestations
+from backend.pipeline.source_projection import validate_visual_source_attestations
 
 
 class StrictModel(BaseModel):
@@ -42,6 +43,7 @@ class Reading:
     sources: list
     paths: dict
     empty_paragraphs: list
+    slide_blocks: dict = field(default_factory=dict)
 
     def verify(self):
         for path, expected in self.paths.items():
@@ -68,16 +70,21 @@ def _read_sources(manifest, base_dir):
             raise ValueError(f"unit source changed: {source_path}")
         result.paths[source_path] = item.sha256
         source = json.loads(raw)
-        projection = project_script(source["script"])
+        projection = argument_source.project_argument_source(source)
+        if source["item"] != item.source_id or item.visual_attestations != source["visual_source_attestations"]:
+            raise ValueError("unit manifest differs from argument source API package")
         validate_visual_source_attestations(projection, item.visual_attestations)
+        slide_entries = {b["locator"]: b for b in source["visual_blocks"]}
         visuals = {v.locator: v for v in projection.visual_blocks}
         paragraphs = projection.body_rows
-        sentences = extraction.section_sentences(source, Section(1, 0, len(paragraphs), "complete"))
+        sentences = extraction.projected_section_sentences(projection, Section(1, 0, len(paragraphs), "complete"))
         # Endpoints can be full paragraphs or original sentence IDs. Empty rows
         # have an address as well, even though there is nothing to send to a model.
         by_row = {}
         for sentence in sentences:
-            by_row.setdefault(sentence.segment_index.split("/")[0], []).append(sentence)
+            key = (visuals[sentence.segment_index].segment_index if sentence.source_modality == "visual"
+                   else sentence.segment_index)
+            by_row.setdefault(key, []).append(sentence)
         entries, bounds = [], {}
         for index, paragraph in enumerate(paragraphs):
             key = extraction.segment_locator(index)
@@ -96,18 +103,28 @@ def _read_sources(manifest, base_dir):
                 raise ValueError("source ranges must be ordered and disjoint")
             previous = end
             for key, paragraph, sentence in entries[start:end + 1]:
-                anchor = dict(source_id=item.source_id, paragraph=key, time=paragraph.get("start_timeline"))
+                anchor = dict(source_id=item.source_id, paragraph=key, paragraph_id=paragraph["index"],
+                              time=paragraph["start_time"], start_ms=paragraph["start_ms"], end_ms=paragraph["end_ms"])
                 if sentence is None:
                     result.empty_paragraphs.append(anchor)
                     continue
                 text = sentence.text
                 if sentence.source_modality == "visual":
-                    text = creation.diagram_text(visuals[sentence.segment_index])
+                    block = visuals[sentence.segment_index]
+                    text = creation.diagram_text(block)
+                    entry = slide_entries[block.locator]
+                    anchor.update(visual_locator=block.locator, svg_sha256=block.raw_sha256,
+                                  confirmed=entry["confirmed"], slide_time_ms=entry["time_ms"])
+                    result.slide_blocks[item.source_id, block.locator] = (block, paragraph["text"])
                 result.sentences.append(dict(**anchor, sentence_id=sentence.sentence_id,
                     start=sentence.char_start, end=sentence.char_end, modality=sentence.source_modality, text=text))
-        result.sources.append(dict(source_id=item.source_id, file_sha256=item.sha256,
-            body_sha256=projection.body_sha256, ranges=[r.model_dump() for r in item.ranges],
-            visual_attestations=item.visual_attestations))
+        descriptor = dict(source_id=item.source_id, file_sha256=item.sha256, body_sha256=projection.body_sha256,
+                          ranges=[r.model_dump() for r in item.ranges], visual_attestations=item.visual_attestations)
+        descriptor.update(source_schema=source["schema_version"], visual_content_sha256=projection.visual_content_sha256,
+                          preview=any(not b["confirmed"] for b in source["visual_blocks"]))
+        if projection.visual_blocks:
+            descriptor["visual_sources"] = [block.descriptor() for block in projection.visual_blocks]
+        result.sources.append(descriptor)
     if not result.sentences:
         raise ValueError("unit has no source sentences")
     return result

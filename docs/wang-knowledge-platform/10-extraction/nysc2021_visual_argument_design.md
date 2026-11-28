@@ -6,7 +6,7 @@
 >
 > **狀態**：設計草案，#889，待負責人審閱
 >
-> **與代碼對齊**：2026-11-28 核對到 `00d65980` 的來源 API、單元分組與 Claim 生成；以下接入變更尚待實作
+> **與代碼對齊**：2026-11-28，#889 已接通系列切分、單元分組與 Claim／Evidence 的 API 圖文輸入。單元的內容品質仍待實跑驗收。
 >
 > **權威範圍**：指定四講的來源接入、單元生成、視覺引用與雙重核查。來源資格遵循[圖像來源設計](../20-knowledge/diagram_source_fragment_solution.md)，總體約束遵循[方案架構](../00-overview/solution_architecture.md)。
 
@@ -19,6 +19,8 @@
 ## 2. 來源準備與 API 邊界
 
 統一消費 [argument-source-package.v1](./argument_source_api_design_v1.md)。同機讀取使用同一 Python builder，遠端使用經認證的 HTTP 介面。論證端只消費合約，儲存路徑由來源層處理。
+
+單元試跑可用 `backend.pipeline.series_unit_pipeline --series 2021-nysc-matthew-8 --phase segment` 切完整系列。離線預覽另指定 `--offline-dir` 與 `--include-unconfirmed`。命令回傳各單元的 manifest，供既有 `--unit-manifest` 分組及 `--unit-argument` 生成所選單元。三步共用同一批帶雜湊的 API 快照。
 
 每講封存完整來源包、item、口述與視覺版本，以及逐一 SVG 的 locator、asset、原圖及 SVG 雜湊、群組、段落與時間。來源包快照為該次模型實際材料，保留未准入項及原因。後續來源包或 SVG 改版時，只續用精確相同的材料及回答；受影響的生成和審查重新綁定。
 

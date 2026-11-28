@@ -11,6 +11,8 @@ from backend.pipeline.source_projection import (
     SourceProjection,
     VisualSourceBlock,
     visual_source_blocks,
+    is_editorial_row,
+    live_text,
 )
 
 SCHEMA_VERSION = "argument-source-package.v1"
@@ -35,10 +37,10 @@ def build_argument_source_package(
 
     paragraphs: list[dict[str, Any]] = []
     for row in rows:
-        if not isinstance(row, dict) or row.get("type") == "subtitle":
+        if not isinstance(row, dict) or is_editorial_row(row):
             continue
         text = str(row.get("text") or "").strip()
-        if not text or (text.startswith("##") and row.get("index") not in bindings):
+        if not text or (text.startswith("##") and str(row.get("index")) not in bindings):
             continue
         pid = str(row.get("index"))
         tb = bindings.get(pid)
@@ -75,10 +77,8 @@ def build_argument_source_package(
             continue
 
         img_rel = asset.get("image")
-        if img_rel:
-            img_path = Path(root) / img_rel
-            if not img_path.exists() or file_hash(img_path) != asset.get("image_sha256"):
-                raise ReviewError(409, f"原圖雜湊驗證失敗：{aid}")
+        if not img_rel or not (Path(root) / img_rel).is_file() or file_hash(Path(root) / img_rel) != asset.get("image_sha256"):
+            raise ReviewError(409, f"原圖雜湊驗證失敗：{aid}")
 
         svg_rel = asset.get("svg_path")
         if not svg_rel:
@@ -86,17 +86,18 @@ def build_argument_source_package(
         svg_path = Path(root) / svg_rel
         if not svg_path.exists():
             raise ReviewError(404, f"找不到白底 SVG：{aid}")
-        actual_svg_sha = file_hash(svg_path)
-        if asset.get("svg_sha256") and actual_svg_sha != asset["svg_sha256"]:
+        svg_bytes = svg_path.read_bytes()
+        actual_svg_sha = hashlib.sha256(svg_bytes).hexdigest()
+        if actual_svg_sha != asset.get("svg_sha256"):
             raise ReviewError(409, f"白底 SVG 雜湊驗證失敗：{aid}")
 
-        svg_xml = svg_path.read_text(encoding="utf-8")
+        svg_xml = svg_bytes.decode("utf-8")
         locator = f"visual:{group['id']}:{aid}"
         parsed = visual_source_blocks(svg_xml, segment_index=str(para_id))
         if not parsed:
             raise ReviewError(422, f"SVG 無法解析（{aid}）：找不到 <svg> 區塊")
         block = parsed[0]
-        if not block.readable:
+        if len(parsed) != 1 or not block.readable or not block.facts:
             raise ReviewError(422, f"SVG 無法解析（{aid}）：{block.parse_error}")
 
         review = reviews.get(f"g:{group['id']}") or {}
@@ -109,6 +110,7 @@ def build_argument_source_package(
             "ordinal": ordinal,
             "time_ms": occ.get("time_ms"),
             "source_modality": "visual",
+            "image_sha256": asset["image_sha256"],
             "svg_path": svg_rel,
             "svg_sha256": actual_svg_sha,
             "svg_xml": svg_xml,
@@ -153,10 +155,23 @@ def project_argument_source(package: dict[str, Any]) -> SourceProjection:
     """Adapt an ``argument-source-package.v1`` payload into a ``SourceProjection`` for the argument layer."""
     if package.get("schema_version") != SCHEMA_VERSION:
         raise ValueError(f"Unsupported argument source schema: {package.get('schema_version')}")
+    paragraph_keys = {p["paragraph_id"]: f"S{i:04d}" for i, p in enumerate(package["paragraphs"], 1)}
+    if len(paragraph_keys) != len(package["paragraphs"]):
+        raise ValueError("duplicate paragraph_id in argument source")
+    if _sha256_json(package["paragraphs"]) != package["source_body_sha256"]:
+        raise ValueError("argument source paragraph hash mismatch")
+    for block in package["visual_blocks"]:
+        if block["before_paragraph_id"] not in paragraph_keys:
+            raise ValueError(f"slide has no matching paragraph: {block['locator']}")
+        if hashlib.sha256(block["svg_xml"].encode()).hexdigest() != block["svg_sha256"]:
+            raise ValueError(f"argument source SVG hash mismatch: {block['locator']}")
     body_rows = tuple(
         {
             "index": p["paragraph_id"],
-            "text": p["text"],
+            "text": live_text(p["text"]),
+            "start_ms": p["start_ms"],
+            "end_ms": p["end_ms"],
+            "timing_status": p["timing_status"],
             "start_time": (p["start_ms"] / 1000.0) if p["start_ms"] is not None else None,
             "end_time": (p["end_ms"] / 1000.0) if p["end_ms"] is not None else None,
         }
@@ -165,7 +180,7 @@ def project_argument_source(package: dict[str, Any]) -> SourceProjection:
     visuals = tuple(
         VisualSourceBlock(
             locator=b["locator"],
-            segment_index=b["before_paragraph_id"],
+            segment_index=paragraph_keys[b["before_paragraph_id"]],
             source_segment_index=b["before_paragraph_id"],
             ordinal=b["ordinal"],
             char_start=0,

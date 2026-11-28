@@ -154,7 +154,10 @@ def unit_argument_to_package(
     if not sources:
         raise ValueError("unit-argument.json has no sources")
 
+    if any(src.get("preview") for src in sources):
+        raise ValueError("offline preview sources cannot be loaded into the repository")
     source_documents: list[dict[str, Any]] = []
+    visual_by_key = {}
     source_body_sha_by_id: dict[str, str] = {}
     source_idx_by_id: dict[str, int] = {}
     for idx, src in enumerate(sources, start=1):
@@ -176,37 +179,47 @@ def unit_argument_to_package(
             }
         )
 
-    # Group sentences by (source_id, paragraph) into deterministic SourceFragments.
+        if src.get("visual_sources"):
+            source_documents[-1].update(
+                visual_sources=src["visual_sources"], visual_content_sha256=src["visual_content_sha256"],
+                visual_source_attestations=[{"locator": k, "raw_sha256": v}
+                                            for k, v in src["visual_attestations"].items()])
+            visual_by_key.update({(sid, b["locator"]): b for b in src["visual_sources"]})
+
     sentences = unit_data.get("sentences") or []
-    sent_by_id: dict[str, dict[str, Any]] = {}
     para_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    keys_by_position = []
     for s in sentences:
-        sent_id = str(s["sentence_id"])
-        sent_by_id[sent_id] = s
-        sid = str(s["source_id"])
-        para = str(s.get("paragraph") or "P0")
-        para_groups.setdefault((sid, para), []).append(s)
+        key = (str(s["source_id"]), str(s.get("visual_locator") or s.get("paragraph") or "P0"))
+        para_groups.setdefault(key, []).append(s)
+        keys_by_position.append(key)
 
     source_fragments: list[dict[str, Any]] = []
     frag_id_by_para: dict[tuple[str, str], str] = {}
     first_frag_by_source: dict[str, str] = {}
     for (sid, para), items in para_groups.items():
-        sidx = source_idx_by_id.get(sid, 0)
+        sidx = source_idx_by_id[sid]
         frag_id = f"{ns}-FR-{sidx}-{para}"
         frag_id_by_para[(sid, para)] = frag_id
         first_frag_by_source.setdefault(sid, frag_id)
-        excerpt = "".join(str(it.get("text") or "") for it in items).strip() or " "
-        source_fragments.append(
-            {
-                "fragment_id": frag_id,
-                "source_id": sid,
-                "paragraph_key": para,
-                "verbatim_excerpt": excerpt,
-                "source_sha256": source_body_sha_by_id.get(sid, ""),
-                "anchor_state": "resolved",
-                "review_status": review_status,
-            }
-        )
+        head = items[0]
+        fragment = dict(fragment_id=frag_id, source_id=sid, paragraph_key=para,
+                        source_sha256=source_body_sha_by_id[sid], anchor_state="resolved",
+                        review_status=review_status)
+        if "paragraph_id" in head:
+            fragment.update(source_segment_index=head["paragraph_id"], media_time=head["time"])
+        if head.get("visual_locator"):
+            block = visual_by_key[sid, para]
+            if (head.get("confirmed") is not True or block["raw_sha256"] != head["svg_sha256"]
+                    or hashlib.sha256(block["raw_svg"].encode()).hexdigest() != head["svg_sha256"]):
+                raise ValueError(f"unconfirmed or changed SVG event {para}")
+            fragment.update(source_modality="visual", visual_locator=para, verbatim_excerpt=block["raw_svg"],
+                            visual_block_sha256=block["raw_sha256"], visual_canonical_sha256=block["canonical_sha256"],
+                            visual_renderer_version=block["renderer_version"], visual_facts=block["literal_facts"],
+                            visual_source_path=block["source_path"], visual_source_file_sha256=block["source_file_sha256"])
+        else:
+            fragment["verbatim_excerpt"] = "".join(str(it.get("text") or "") for it in items).strip() or " "
+        source_fragments.append(fragment)
 
     default_source_id = str(sources[0]["source_id"])
     default_frag_id = first_frag_by_source.get(default_source_id)
@@ -228,10 +241,10 @@ def unit_argument_to_package(
         found: list[str] = []
         seen: set[str] = set()
         for raw_sid in at_list or []:
-            s = sent_by_id.get(str(raw_sid))
-            if not s:
-                continue
-            key = (str(s["source_id"]), str(s.get("paragraph") or "P0"))
+            position = int(raw_sid)
+            if not 1 <= position <= len(keys_by_position):
+                raise ValueError(f"unknown sentence position {position}")
+            key = keys_by_position[position - 1]
             fid = frag_id_by_para.get(key)
             if fid and fid not in seen:
                 seen.add(fid)

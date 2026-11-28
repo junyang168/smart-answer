@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 import fcntl
+import hashlib
 import json
 from pathlib import Path
 
@@ -31,6 +32,7 @@ def group_passages(context):
                     or row["paragraph"] != passages[-1]["paragraph"]
                     or row["source_id"] != passages[-1]["source_id"]
                     or row["modality"] != passages[-1]["modality"]
+                    or row["modality"] == "visual"
                     or row["start"] != passages[-1]["end"]):
                 passages.append(dict(key=f"R{pos + 1:04d}", source_id=row["source_id"],
                     paragraph=row["paragraph"], modality=row["modality"], text="", positions=[]))
@@ -41,7 +43,60 @@ def group_passages(context):
     return dict(groups)
 
 
-def extract_claims(root, context, group, passages, ports):
+SLIDE_INSTRUCTION = (
+    " 附圖按 slide_images 的事件順序排列，以 source_id 和 before_paragraph_id 對照 slide_paragraphs。"
+    "把圖上承擔推理的關係連回原段；引用圖中文字或布局時標明來自圖，並區分教授引述與認同的看法。"
+)
+
+
+class UnitSlides:
+    """Pair each API slide event with its Editor paragraph and the exact model image."""
+    def __init__(self, reading):
+        self.by_paragraph = defaultdict(list)
+        self.images = {}
+        rendered = {}
+        for row in reading.sentences:
+            if "visual_locator" not in row:
+                continue
+            item, locator = row["source_id"], row["visual_locator"]
+            block, paragraph_text = reading.slide_blocks[item, locator]
+            if block.raw_sha256 not in rendered:
+                png = unit.extraction._render_visual_png(block)
+                png_sha = hashlib.sha256(png).hexdigest()
+                rendered[block.raw_sha256] = png_sha
+                self.images[png_sha] = png
+            info = dict(source_id=item, paragraph=row["paragraph"], before_paragraph_id=row["paragraph_id"],
+                        locator=locator, svg_sha256=block.raw_sha256, time_ms=row["slide_time_ms"],
+                        confirmed=row["confirmed"], png_sha256=rendered[block.raw_sha256])
+            self.by_paragraph[item, row["paragraph"]].append((info, paragraph_text))
+
+    def for_rows(self, rows):
+        slides, paragraphs = [], []
+        for key in dict.fromkeys((r["source_id"], r["paragraph"]) for r in rows):
+            events = self.by_paragraph.get(key)
+            if events:
+                info, text = events[0]
+                paragraphs.append(dict(source_id=key[0], paragraph=key[1],
+                                       paragraph_id=info["before_paragraph_id"], text=text))
+                slides.extend(event for event, _ in events)
+        return {"slide_images": slides, "slide_paragraphs": paragraphs} if slides else {}
+
+    def call(self, root, ports, task, content, contract, prompt, verify):
+        events = content.get("slide_images", [])
+        if not events:
+            return creation.call(root, ports, task, content, contract, prompt, verify)
+        # The Nth attachment corresponds to the Nth event, including repeated assets.
+        paths = []
+        for event in events:
+            digest = event["png_sha256"]
+            path = root / "images" / f"{digest}.png"
+            unit.extraction._atomic_artifact_write(path, self.images[digest])
+            paths.append(path.resolve())
+        return creation.call(root, ports, task, content, contract, prompt + SLIDE_INSTRUCTION, verify,
+                             image_paths=paths)
+
+
+def extract_claims(root, context, group, passages, ports, slides):
     paragraphs = {p["key"]: p["text"] for p in passages}
     by_key = {p["key"]: p for p in passages}
     prompt = creation.CLAIMS + (
@@ -54,7 +109,8 @@ def extract_claims(root, context, group, passages, ports):
     )
     content = {"group": group, "owned_paragraphs": paragraphs, "existing_claims": {},
                "sources": {p["key"]: [p["source_id"], p["paragraph"], p["modality"]] for p in passages}}
-    reply = creation.call(root, ports, "creation_claims", content, creation.schemas()["claims"],
+    content.update(slides.for_rows(passages))
+    reply = slides.call(root, ports, "creation_claims", content, creation.schemas()["claims"],
                           prompt, context.reading.verify)
     candidates = reply["candidates"]
     repairs = creation.calibrate(candidates, paragraphs)
@@ -92,11 +148,12 @@ def run(plan_dir, root, ports):
         artifacts.save(root / "intent.json", dict(unit_plan_sha256=artifacts.digest(context.plan),
                        sources=context.reading.sources, model=ports.identity["gpt"]))
         claims = {}
+        slides = UnitSlides(context.reading)
         for i, (name, passages) in enumerate(groups.items(), 1):
-            for c in extract_claims(root / f"group-{i:02d}", context, name, passages, ports):
+            for c in extract_claims(root / f"group-{i:02d}", context, name, passages, ports, slides):
                 claims[f"C{len(claims) + 1:03d}"] = c
         artifacts.save(root / "claims.json", claims)
-        return connect(root, context, claims, ports)
+        return connect(root, context, claims, ports, slides)
 
 
 TEXT = {"type": "string"}
@@ -215,12 +272,14 @@ def _encode_sentence_lines(rows, start_idx, end_idx):
 
 
 def _request_bytes(ports, content):
-    req = dict(identity=ports.identity["gpt"], system=GRAPH_PROMPT,
+    prompt = GRAPH_PROMPT + (SLIDE_INSTRUCTION if content.get("slide_images") else "")
+    req = dict(identity=ports.identity["gpt"], system=prompt,
                input={"task": "creation_unit_connections", **content}, schema=GRAPH)
     return len(json.dumps(req, ensure_ascii=False).encode())
 
 
-def connect(root, context, claims, ports):
+def connect(root, context, claims, ports, slides=None):
+    slides = slides or UnitSlides(context.reading)
     rows = context.reading.sentences
     questions = {f"Q{i:03d}": dict(kind="question", statement=q["question"], at=[q["at"]])
                  for i, q in enumerate(context.plan["questions"], 1)}
@@ -228,9 +287,9 @@ def connect(root, context, claims, ports):
                      "question": c["answers_question"], "support_hint": c["support_hint"]}
                for cid, c in claims.items()}
     full_lines = _encode_sentence_lines(rows, 0, len(rows))
-    full_content = {"sentences": full_lines, "claims": compact, "questions": questions}
+    full_content = {"sentences": full_lines, "claims": compact, "questions": questions, **slides.for_rows(rows)}
     if _request_bytes(ports, full_content) <= creation.f.GPT_BYTES:
-        answer = creation.call(root / "connections", ports, "creation_unit_connections",
+        answer = slides.call(root / "connections", ports, "creation_unit_connections",
                                full_content, GRAPH, GRAPH_PROMPT, context.reading.verify)
         try:
             nodes = bind_graph(context.reading, claims, questions, answer)
@@ -238,7 +297,7 @@ def connect(root, context, claims, ports):
             retry_content = {**full_content, "previous_validation_error": str(exc)}
             if _request_bytes(ports, retry_content) > creation.f.GPT_BYTES:
                 raise
-            answer = creation.call(root / "connections-retry-01", ports, "creation_unit_connections",
+            answer = slides.call(root / "connections-retry-01", ports, "creation_unit_connections",
                                    retry_content, GRAPH, GRAPH_PROMPT, context.reading.verify)
             nodes = bind_graph(context.reading, claims, questions, answer)
     else:
@@ -257,6 +316,7 @@ def connect(root, context, claims, ports):
                     "sentences": _encode_sentence_lines(rows, start, end),
                     "claims": compact,
                     "questions": questions,
+                    **slides.for_rows(rows[start:end]),
                 }
                 if merged_nodes or merged_edges:
                     content["earlier_nodes"] = list(merged_nodes.values())
@@ -273,7 +333,7 @@ def connect(root, context, claims, ports):
                 else:
                     high = mid - 1
             end = low
-            part = creation.call(root / f"connections-{batch:02d}", ports, "creation_unit_connections",
+            part = slides.call(root / f"connections-{batch:02d}", ports, "creation_unit_connections",
                                  batch_content(end), GRAPH, GRAPH_PROMPT, context.reading.verify)
             for node in part["new_nodes"]:
                 nid = node["id"]

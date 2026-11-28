@@ -350,7 +350,11 @@ def segment_locator(position: int) -> str:
 def section_sentences(source: dict[str, Any], section: Section) -> list[AuditedSentence]:
     """Every sentence the section has to be answered for, with a stable id."""
 
-    projection = project_script(source.get("script") or [])
+    return projected_section_sentences(project_script(source.get("script") or []), section)
+
+
+def projected_section_sentences(projection, section: Section) -> list[AuditedSentence]:
+    """Use the caller's frozen projection for both paragraph and visual coordinates."""
     script = projection.body_rows
     visuals_by_segment: dict[str, list[VisualSourceBlock]] = {}
     for visual in projection.visual_blocks:

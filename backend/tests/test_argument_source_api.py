@@ -135,3 +135,94 @@ def test_argument_source_http_endpoint(tmp_path, monkeypatch):
     body = res.json()
     assert body["schema_version"] == SCHEMA_VERSION
     assert body["stats"]["admitted_visual_count"] == 1
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_unit_generation_pairs_each_api_image_with_its_own_lecture(tmp_path, confirmed):
+    import json
+    import shutil
+
+    from backend.pipeline import claim_unit_argument as argument
+    from backend.pipeline import claim_unit_plan as plan
+    from backend.pipeline import evidence_refresh as artifacts
+    from backend.pipeline import series_unit_pipeline as pipeline
+    from backend.pipeline import series_unit_segmentation as seg
+    from backend.pipeline import unit_argument_load as loader
+
+    root = _setup_sermon(tmp_path, confirmed=confirmed)
+    item = "S 200607"
+    (root / "config" / "sermon_series.json").write_text(json.dumps([{"id": "series", "sermons": ["other", item]}]))
+    rows = [{"index": "71", "text": "上一講的問題。"}]
+    save_json(root / "script_review" / "other.json", rows)
+    save_json(root / "transcript_review" / "other" / "context.json", {
+        "script_sha256": hashlib.sha256((root / "script_review" / "other.json").read_bytes()).hexdigest()})
+    script = root / "script_review" / f"{item}.json"
+    rows = json.loads(script.read_bytes())
+    rows[1]["text"] = "選民~~已刪~~的問題。"
+    save_json(script, rows)
+    path = root / "transcript_review" / item / "context.json"
+    context = json.loads(path.read_bytes())
+    # A repeat of the same diagram is still a distinct event.
+    context["groups"].append(dict(context["groups"][0], id="repeat"))
+    if confirmed:
+        context["reviews"]["g:repeat"] = context["reviews"]["g:g-c-01"]
+    context["script_sha256"] = hashlib.sha256(script.read_bytes()).hexdigest()
+    save_json(path, context)
+
+    title, specs = pipeline.discover_lecture_specs("series", root, snapshot_dir=tmp_path / "frozen",
+                                                  require_confirmed_visuals=confirmed)
+    series = seg.load_series(title, specs)
+    assert [p.text for p in series.lectures[1].paragraphs][:1] == ["選民\n的問題。"]
+    manifests = seg.compile_unit_manifests(series, {"units": [{"unit_id": "U01",
+        "ranges": ["L1-S0001", "L2-S0001"]}]}, tmp_path / "units")
+    shutil.rmtree(root)  # All subsequent stages must work from the frozen API responses.
+    unit_dir = manifests["U01"].parent
+
+    class Transport:
+        backend, model, reasoning_effort = "codex_subscription", "fake", "medium"
+        last_usage, last_raw_response = {}, ""
+        tasks = []
+
+        def _verify_chatgpt_login(self):
+            pass
+
+        def generate_json(self, system, user, schema, *, image_paths=None):
+            request = json.loads(user)["items"]
+            task = request["task"]
+            self.tasks.append(task)
+            if task == "creation_unit_plan":
+                assert image_paths is None
+                return {"runs": [{"first": 1, "group": "G", "question": "揀選？"}], "questions": []}
+            slides = request["slide_images"]
+            assert len(image_paths) == len(slides) == 2
+            assert len({s["locator"] for s in slides}) == 2
+            assert request["slide_paragraphs"] == [dict(source_id=item, paragraph="S0001",
+                                                       paragraph_id="71", text="選民\n的問題。")]
+            for slide, image in zip(slides, image_paths, strict=True):
+                raw = image.read_bytes()
+                assert raw.startswith(b"\x89PNG") and hashlib.sha256(raw).hexdigest() == slide["png_sha256"]
+                assert slide["source_id"] == item and slide["before_paragraph_id"] == "71"
+            if task == "creation_claims":
+                return {"candidates": []}
+            assert task == "creation_unit_connections" and "claims" in request
+            return dict(new_nodes=[dict(id="N1", kind="evidence", statement="圖上用語", at=[2])],
+                        edges=[], question_states=[], gaps=[])
+
+    transport = Transport()
+    ports = artifacts.Models(transport, unit_dir)
+    plan.run(manifests["U01"], unit_dir, ports)
+    argument.run(unit_dir, unit_dir, ports)
+    argument.run(unit_dir, unit_dir, ports)
+    assert transport.tasks == ["creation_unit_plan", "creation_claims", "creation_unit_connections"]
+    candidate = json.loads((unit_dir / "unit-argument.json").read_bytes())
+    assert [s["modality"] for s in candidate["sentences"]] == ["spoken", "visual", "visual", "spoken", "spoken"]
+    if confirmed:
+        package = loader.unit_argument_to_package(candidate, series_id="series", unit_id="U01")
+        loader.validate_merged_package(package, native_relations=True)
+        evidence = package["evidence_steps"][0]
+        fragment = next(f for f in package["source_fragments"] if f["fragment_id"] == evidence["source_fragment_id"])
+        assert fragment["source_modality"] == "visual" and fragment["source_segment_index"] == "71"
+        assert fragment["verbatim_excerpt"].startswith("<svg") and fragment["source_id"] == item
+    else:
+        with pytest.raises(ValueError, match="offline preview"):
+            loader.unit_argument_to_package(candidate, series_id="series", unit_id="U01")

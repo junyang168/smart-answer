@@ -11,7 +11,7 @@ import re
 from typing import Any, Callable
 
 from backend.pipeline import claim_unit_plan as unit_plan
-from backend.pipeline.source_projection import project_script
+from backend.pipeline.argument_source import project_argument_source
 
 VERSION = "series_unit_segmentation_v1"
 PK_RE = re.compile(r"^(L\d+)-(S\d{4})$")
@@ -197,7 +197,9 @@ def load_series(series_name: str, specs: list[LectureSpec]) -> ProjectedSeries:
         raw_bytes = spec.path.read_bytes()
         file_sha = hashlib.sha256(raw_bytes).hexdigest()
         data = json.loads(raw_bytes.decode("utf-8"))
-        proj = project_script(data["script"])
+        if data.get("item") != spec.source_id:
+            raise ValueError(f"Expected argument source API package for {spec.source_id}")
+        proj = project_argument_source(data)
         paras: list[ProjectedParagraph] = []
         for idx, row in enumerate(proj.body_rows):
             pkey = f"S{idx + 1:04d}"
@@ -701,10 +703,11 @@ def compile_unit_manifests(
         unit_dir = output_dir / u["unit_id"]
         unit_dir.mkdir(parents=True, exist_ok=True)
         manifest_path = unit_dir / "unit-manifest.json"
-        manifest_path.write_text(
-            json.dumps(manifest.model_dump(), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        if manifest_path.exists():
+            if unit_plan.UnitManifest.model_validate_json(manifest_path.read_bytes()) != manifest:
+                raise ValueError(f"unit manifest differs from segmentation: {manifest_path}")
+        else:
+            unit_plan.artifacts.save(manifest_path, manifest.model_dump())
         written[u["unit_id"]] = manifest_path
     return written
 
