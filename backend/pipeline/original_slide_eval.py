@@ -18,16 +18,22 @@ def argument_literal(value):
 
 
 def color_spans(markdown):
-    result=[];stack=[];position=0
+    result=[];stack=[];position=0;continuous=False
     for match in COLOR.finditer(markdown):
-        if stack and match.start()>position:
-            result.append((stack[-1],argument_literal(markdown[position:match.start()])))
+        text=argument_literal(markdown[position:match.start()])
+        if text:
+            if stack:
+                if continuous and result and result[-1][0]==stack[-1]:
+                    result[-1]=(stack[-1],result[-1][1]+text)
+                else:result.append((stack[-1],text))
+                continuous=True
+            else:continuous=False
         if match[1]:
             if not stack or stack.pop()!=match[2]:raise ValueError('Invalid color scopes')
         else:stack.append(match[2])
         position=match.end()
     if stack:raise ValueError('Unclosed color scopes')
-    return [(c,t) for c,t in result if t]
+    return result
 
 
 def grade_saved_blind(comparison):
@@ -49,6 +55,6 @@ def grade_saved_blind(comparison):
     changed=[i for i in control if argument_literal(rows[i]['draft']['markdown'])!=argument_literal(rows[i]['reviewed']['markdown'])
              or color_spans(rows[i]['draft']['markdown'])!=color_spans(rows[i]['reviewed']['markdown'])]
     return {'scope':'two specified color-boundary facts and three clean controls; not full-lecture semantic grading',
-            'policy':'argument-quality.v2','phases':phases,'control_count':len(control),'review_new_control_errors':len(changed),
+            'policy':'argument-quality.v3','phases':phases,'control_count':len(control),'review_new_control_errors':len(changed),
             'changed_controls':changed,'accent_and_punctuation_error_count':0,
             'note':'Original accent/punctuation differences are retained in saved answers and do not count as errors.'}
