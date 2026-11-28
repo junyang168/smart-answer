@@ -41,6 +41,10 @@ Record unclear content with image bbox and the affected quote; do not guess. Acc
 alone are not argument-quality errors and must not become substantive uncertainty. Preserve visible spelling
 when readable. Ignore cursors and player controls. Return exact supplied asset IDs in order.'''
 REVIEW_PROMPT = '''Independently compare each original slide image to its supplied Markdown draft.
+First read the source independently, then check the draft: an unchanged draft is not evidence of correctness.
+Inspect every visible color transition, including a single differently colored word inside a longer phrase.
+Check repeated occurrences separately; never infer their colors from a nearby occurrence or semantic grouping.
+Do not retain invented table headings or labels absent from the image; an empty Markdown header row is allowed.
 Check for substantive missing/wrong words, wrong color boundaries, changed reading order, mistaken row/column
 pairings and lost visible relationships. Correct only differences supported by the image. Output the complete
 reviewed Markdown, each actual change and its image bbox, and remaining localized uncertainty. Do not add
