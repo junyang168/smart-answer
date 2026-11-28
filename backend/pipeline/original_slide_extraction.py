@@ -13,7 +13,9 @@ from backend.pipeline.media_model_calls import saved_call
 
 POLICY = 'original-png-markdown.v1'
 SCHEMA_VERSION = 'original-slide-evidence.v1'
-ISSUE = obj({'bbox': BOX, 'quote': STRING, 'reason': STRING,
+NORMALIZED_BOX = {**BOX, 'items': {'type':'number','minimum':0,'maximum':1000},
+                  'description':'[x1,y1,x2,y2], normalized to 0..1000 across image width and height; not pixels or y/x order'}
+ISSUE = obj({'bbox': NORMALIZED_BOX, 'quote': STRING, 'reason': STRING,
              'impact': {'type': 'string', 'enum': ['content', 'transcription', 'formatting', 'unknown']}})
 ISSUES = {'type': 'array', 'items': ISSUE}
 CLASSIFICATION = obj({'results': {'type': 'array', 'items': obj({
@@ -21,7 +23,7 @@ CLASSIFICATION = obj({'results': {'type': 'array', 'items': obj({
     'reason': STRING, 'uncertainties': ISSUES})}})
 DRAFT = obj({'results': {'type': 'array', 'items': obj({'asset_id': STRING, 'markdown': STRING, 'uncertainties': ISSUES})}})
 REVIEW = obj({'results': {'type': 'array', 'items': obj({'asset_id': STRING, 'markdown': STRING,
-    'changes': {'type': 'array', 'items': obj({'before': STRING, 'after': STRING, 'bbox': BOX,
+    'changes': {'type': 'array', 'items': obj({'before': STRING, 'after': STRING, 'bbox': NORMALIZED_BOX,
         'reason': STRING, 'impact': {'type': 'string', 'enum': ['content', 'transcription', 'formatting', 'unknown']}})},
     'uncertainties': ISSUES})}})
 ROUTE_PROMPT = '''Classify each labelled original slide image by the representation needed to preserve it.
@@ -73,28 +75,29 @@ def _step(out, stage, rows, prompt, schema, provider, *, max_calls, budget_usd):
     if provider != 'openai':
         raise ValueError('Original-slide steps require Sol subscription; Flash and API fallback are disabled')
     adapter = VisionReviewer(provider, prompt, schema)
-    if provider == 'openai':adapter.config.setdefault('reasoning', {})['effort'] = 'medium'
+    adapter.config.setdefault('reasoning', {})['effort'] = 'medium'
     ids = [r['asset_id'] for r in rows]
+    bound_schema = copy.deepcopy(schema)
+    results_schema = bound_schema['properties']['results']
+    results_schema.update(minItems=len(ids), maxItems=len(ids))
+    results_schema['items']['properties']['asset_id'] = {'type':'string','enum':ids}
+    adapter.config.setdefault('text', {}).setdefault('format', {})['schema'] = bound_schema
     paths = [Path(r['path']) for r in rows]
     hashes = [file_sha(p) for p in paths]
     payload = [{k: r[k] for k in ('asset_id', 'draft') if k in r} for r in rows]
     request = {'stage': 'slide_original_' + stage, 'policy': POLICY,
                'provider': provider, 'model': adapter.model, 'config': adapter.config,
-               'prompt': prompt, 'schema': schema, 'asset_ids': ids,
+               'prompt': prompt, 'schema': bound_schema, 'asset_ids': ids,
                'image_sha256s': hashes, 'payload': payload}
     contents = adapter.contents(ids, paths)
     suffix = json.dumps(payload, ensure_ascii=False)
-    if provider == 'openai':
-        contents[0]['content'].append({'type': 'input_text', 'text': suffix})
-    else:
-        from google.genai import types
-        contents.append(types.Part.from_text(text=suffix))
-    raw = saved_call(out, request, .15 if provider == 'openai' else .05,
+    contents[0]['content'].append({'type': 'input_text', 'text': suffix})
+    raw = saved_call(out, request, .15,
                      lambda: adapter.generate(contents), max_calls=max_calls, budget_usd=budget_usd)
     if [file_sha(p) for p in paths] != hashes:
         raise ValueError('PNG changed during the saved request')
     parsed = json.loads(adapter.text(raw))
-    check_schema(parsed, schema)
+    check_schema(parsed, bound_schema)
     returned = [r['asset_id'] for r in parsed['results']]
     if len(returned) != len(ids) or len(set(returned)) != len(returned) or set(returned) != set(ids):
         raise ValueError('Original-image response IDs missing, duplicated or extra')
@@ -173,6 +176,7 @@ def extract_originals(events, out, *, source_video_sha256, batch_size=3, max_cal
             raise ValueError('Existing PNG destination changed; never overwrite')
         if not target.exists():shutil.copyfile(row['path'], target)
         material = {'schema_version': 'slide-source-material.v1', 'policy': POLICY,
+                    'bbox_space': 'normalized_xyxy_1000',
                     'kind': route['kind'], 'input_form': form, 'image_sha256': row['image_sha256'],
                     'classification': route, 'markdown': ({'draft': drafts[aid], 'reviewed': review,
                         'draft_sha256': object_sha(drafts[aid]), 'reviewed_sha256': object_sha(review),

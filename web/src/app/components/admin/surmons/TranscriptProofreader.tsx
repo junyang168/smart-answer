@@ -64,6 +64,7 @@ type Asset = {
   content: { text_regions: { id: string; text: string }[] } | null;
   source_material?: {
     kind: string; input_form: string;
+    bbox_space?: string;
     human_review: null | {status: string; questions: {bbox: number[]; quote: string; reason: string; impact: string}[]};
     material_sha256?: string;
     markdown: null | { verified: string | null; draft: { markdown: string }; reviewed: { markdown: string; changes: { before: string; after: string; reason: string }[] } };
@@ -1435,7 +1436,7 @@ function TranscriptProofreader({
                 alt="影片中的原始投影片"
                 src={`${base}/assets/${assetId}`}
               />
-                {asset.source_material?.human_review && !asset.manual_resolution && asset.source_material.human_review.questions.map((issue,i)=><span key={i}
+                {asset.source_material?.human_review && asset.source_material.bbox_space === "normalized_xyxy_1000" && !asset.manual_resolution && asset.source_material.human_review.questions.map((issue,i)=><span key={i}
                   aria-label={`待裁決位置 ${i+1}`} className="pointer-events-none absolute border-2 border-amber-500 bg-amber-200/10"
                   style={{left:`${issue.bbox[0]/10}%`,top:`${issue.bbox[1]/10}%`,width:`${(issue.bbox[2]-issue.bbox[0])/10}%`,height:`${(issue.bbox[3]-issue.bbox[1])/10}%`}}>
                   <span className="absolute left-0 top-0 bg-amber-100 px-1 text-xs text-amber-950">{i+1}</span>

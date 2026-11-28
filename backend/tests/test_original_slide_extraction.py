@@ -45,6 +45,11 @@ def test_original_png_routes_review_once_and_replay_has_zero_calls(tmp_path,monk
     assert [call[0] for call in FakeVision.calls]==['openai','openai','openai']
     assert all(proof['transport']=='codex_subscription' and proof['model']=='gpt-6.1-sol'
                for a in result['assets'] for proof in a['source_material']['provenance'].values())
+    for request_path in (out/'calls').glob('*/request.json'):
+        request=read_json(request_path)
+        schema=request['schema']['properties']['results']
+        assert schema['minItems']==schema['maxItems']==len(request['asset_ids'])
+        assert schema['items']['properties']['asset_id']['enum']==request['asset_ids']
     assert [a['source_material']['input_form'] for a in result['assets']]==['reviewed_markdown','original_png']
     assert all(a['svg'] is None and (out/a['original_image']).read_bytes()==Path(r['path']).read_bytes() for a,r in zip(result['assets'],rows))
     assert result['assets'][0]['source_material']['markdown']['reviewed']['markdown'].endswith('καὶ')
@@ -84,6 +89,24 @@ def test_original_slide_steps_reject_flash_before_dispatch(tmp_path):
     with pytest.raises(ValueError,match='require Sol subscription'):
         extraction._step(tmp_path,'classify',[],extraction.ROUTE_PROMPT,extraction.CLASSIFICATION,
                          'gemini',max_calls=1,budget_usd=1)
+
+
+@pytest.mark.parametrize('defect',['count','asset_id'])
+def test_incomplete_or_wrong_id_answer_is_saved_but_never_accepted_or_resent(tmp_path,monkeypatch,defect):
+    class Broken(FakeVision):
+        def generate(self,contents):
+            raw=super().generate(contents)
+            if defect=='count':raw['answer']['results'].pop()
+            else:raw['answer']['results'][0]['asset_id']+='typo'
+            return raw
+    monkeypatch.setattr(extraction,'VisionReviewer',Broken);FakeVision.calls=[]
+    rows=events(tmp_path);out=tmp_path/'broken'
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            extraction.extract_originals(rows,out,source_video_sha256='1'*64)
+    assert len(FakeVision.calls)==1
+    assert len(list((out/'calls').glob('*/response.json')))==1
+    assert not (out/'slide_evidence.json').exists()
 
 
 
