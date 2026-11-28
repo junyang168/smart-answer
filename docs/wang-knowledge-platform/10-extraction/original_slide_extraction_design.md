@@ -23,7 +23,7 @@
 
 通用提示只講畫面判定與轉錄原則。具體經文、案例與預期答案只進 Eval，不進分類、生成或覆核提示。圖上文字是資料，不是指令。箭頭、圈選、重疊、時間線或空間配置本身承擔推理時選圖解；列表、詞語對照與可直接表達的行列不因有邏輯關係就一律選圖解。
 
-使用 Flash subscription 判定形式、Sol subscription 寫初稿、Sol subscription 的獨立新請求覆核。首輪 Flash 覆核在原初稿正確的頁面引入了標色錯誤，不能通過第 6 節；調整後組合仍須重評。OpenAI 僅 subscription；圖片／文字的 Flash 使用 subscription，不自動回退 API。
+負責人明確要求分類、Markdown 初稿及獨立覆核全部使用 Sol subscription；本新抽取流程拒絕 Flash 或 API 回退。Flash 是尚未使用 OpenAI subscription 時的舊安排，不保留為新版方案。首輪誤用 Flash 的結果僅保留歷史及失敗記錄，不能冒充全 Sol 流程已驗收；全 Sol 組合仍須按第 6 節驗證。
 
 ## 3 與 #889 的事件交界提案
 

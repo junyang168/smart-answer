@@ -70,6 +70,8 @@ def validate_markdown(text):
 
 
 def _step(out, stage, rows, prompt, schema, provider, *, max_calls, budget_usd):
+    if provider != 'openai':
+        raise ValueError('Original-slide steps require Sol subscription; Flash and API fallback are disabled')
     adapter = VisionReviewer(provider, prompt, schema)
     if provider == 'openai':adapter.config.setdefault('reasoning', {})['effort'] = 'medium'
     ids = [r['asset_id'] for r in rows]
@@ -140,7 +142,7 @@ def extract_originals(events, out, *, source_video_sha256, batch_size=3, max_cal
             for row in values:
                 dest[row['asset_id']] = row
                 proofs.setdefault(row['asset_id'], {})[stage] = proof
-    perform('classify', rows, ROUTE_PROMPT, CLASSIFICATION, 'gemini', classifications)
+    perform('classify', rows, ROUTE_PROMPT, CLASSIFICATION, 'openai', classifications)
     text_rows = [r for r in rows if classifications[r['asset_id']]['kind'] == 'text']
     perform('draft', text_rows, DRAFT_PROMPT, DRAFT, 'openai', drafts)
     perform('review', [{**r, 'draft': drafts[r['asset_id']]} for r in text_rows],
