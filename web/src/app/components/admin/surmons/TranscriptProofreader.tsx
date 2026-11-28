@@ -1601,7 +1601,7 @@ function TranscriptProofreader({
             />
           </label>
           <p className="my-3 text-xs text-slate-500">
-            {groupStatus(group) === "automatic" ? "自動檢查通過，無需逐張確認。原圖、SVG 及閱讀位置的版本均已核實。" : groupStatus(group) === "confirmed" ? "本組已由人工確認。" : "此組需人工核對：" + (doc.slide_review_status?.[group.id]?.reason || "缺少自動核對證據或內容已改動")}
+            {groupStatus(group) === "automatic" ? "自動處理，無需逐張確認。" + (doc.slide_review_status?.[group.id]?.reason || "原圖、SVG 及閱讀位置的版本均已核實。") : groupStatus(group) === "confirmed" ? "本組已由人工確認。" : "此組需人工核對：" + (doc.slide_review_status?.[group.id]?.reason || "缺少自動核對證據或內容已改動")}
           </p>
           <div className="flex gap-2">
             {groupStatus(group) === "requires_review" && <button

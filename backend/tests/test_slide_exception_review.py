@@ -8,7 +8,7 @@ from backend.api.sc_api.transcript_review import atomic, file_hash, ReviewError
 ITEM = '講道 test'
 
 
-def imported(setup, *, repaired=False, passed=True):
+def imported(setup, *, repaired=False, passed=True, issues=None):
     store, root, _ = setup
     doc = adopted(setup)
     rows, c = store.load(ITEM)
@@ -22,7 +22,7 @@ def imported(setup, *, repaired=False, passed=True):
     target.write_text('<svg xmlns="http://www.w3.org/2000/svg"><text>心 καρδία</text></svg>')
     a.update(svg_path=str(target.relative_to(root)), svg_sha256=file_hash(target),
              fidelity_review={'status': 'passed' if passed else 'needs_review',
-                              'issues': [] if passed else ['希臘文不清楚'], 'repaired': repaired})
+                              'issues': issues if issues is not None else ([] if passed else ['希臘文不清楚']), 'repaired': repaired})
     g.update(needs_review=repaired)
     request={'operation_id':uuid.uuid4().hex,'operations':[{'kind':'attach_visual_slides','id':g['id']}]}
     with store.lock(ITEM):
@@ -97,3 +97,24 @@ def test_human_question_overrides_automatic_and_can_be_resolved(setup):
             'decision':decision,'content_sha256':doc['group_shas'][gid]}]))
         assert result['slide_review_status'][gid]['status']==wanted
         assert store.document('a',ITEM)['slide_review_status'][gid]['status']==wanted
+
+
+def test_punctuation_width_only_is_automatic_without_changing_original_verdict(setup):
+    store,root,gid,aid=imported(setup,passed=False,issues=['冒號及逗號誤提取為半形標點符號'])
+    doc=store.document('a',ITEM)
+    assert doc['slide_review_status'][gid]['status']=='automatic'
+    assert '排版容差' in doc['slide_review_status'][gid]['reason']
+    assert doc['context']['visual_assets'][aid]['fidelity_review']['status']=='needs_review'
+    assert 'g:'+gid not in doc['context']['reviews']
+    store.mutate('a',ITEM,op(doc,operations=[{'kind':'paragraph_review','id':p['index'],
+        'decision':'confirmed','content_sha256':doc['paragraph_shas'][p['index']]} for p in doc['script']]))
+    store.publish('a',ITEM,op(store.document('a',ITEM)))
+
+
+@pytest.mark.parametrize('issues',[
+    ['半形標點差異及遺漏經文'], ['缺少逗號'], ['希臘文重音符號遺漏'],
+    ['冒號及逗號誤提取為半形標點符號','文字遺漏'], ['全形字母變為半形字母'],
+])
+def test_formatting_tolerance_never_masks_content_findings(setup,issues):
+    store,root,gid,aid=imported(setup,passed=False,issues=issues)
+    assert store.document('a',ITEM)['slide_review_status'][gid]['status']=='requires_review'
