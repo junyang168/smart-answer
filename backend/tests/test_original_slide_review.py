@@ -50,7 +50,13 @@ def test_original_import_publish_and_source_export_keep_legacy_reviews(setup,tmp
     # A source change invalidates the bound automatic result.
     a=current['context']['visual_assets'][bindings[0]['asset_id']]
     (root/a['image']).write_bytes(b'changed')
-    assert store.document('a',item)['slide_review_status']['g-'+bindings[0]['event_id']]['status']=='requires_review'
+    changed=store.document('a',item)
+    assert changed['slide_review_status']['g-'+bindings[0]['event_id']]['status']=='requires_review'
+    from backend.api.sc_api.transcript_review import ReviewError
+    from backend.pipeline.slide_change_pilot import object_sha
+    with pytest.raises(ReviewError,match='原圖版本已改變'):
+        store.mutate('a',item,op(changed,operations=[{'kind':'resolve_slide_material','id':bindings[0]['asset_id'],
+            'decision':'use_original_png','material_sha256':object_sha(a['source_material'])}]))
 
 
 def test_critical_text_is_withheld_until_source_bound_human_adjudication(setup,tmp_path,monkeypatch):

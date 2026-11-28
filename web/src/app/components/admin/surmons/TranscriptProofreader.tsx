@@ -64,7 +64,7 @@ type Asset = {
   content: { text_regions: { id: string; text: string }[] } | null;
   source_material?: {
     kind: string; input_form: string;
-    human_review: null | {status: string};
+    human_review: null | {status: string; questions: {bbox: number[]; quote: string; reason: string; impact: string}[]};
     material_sha256?: string;
     markdown: null | { verified: string | null; draft: { markdown: string }; reviewed: { markdown: string; changes: { before: string; after: string; reason: string }[] } };
     uncertainties: { bbox: number[]; quote: string; reason: string; impact: string }[];
@@ -1435,7 +1435,7 @@ function TranscriptProofreader({
                 alt="影片中的原始投影片"
                 src={`${base}/assets/${assetId}`}
               />
-                {asset.source_material?.human_review && !asset.manual_resolution && asset.source_material.uncertainties.filter(issue=>issue.impact === "content" || issue.impact === "unknown").map((issue,i)=><span key={i}
+                {asset.source_material?.human_review && !asset.manual_resolution && asset.source_material.human_review.questions.map((issue,i)=><span key={i}
                   aria-label={`待裁決位置 ${i+1}`} className="pointer-events-none absolute border-2 border-amber-500 bg-amber-200/10"
                   style={{left:`${issue.bbox[0]/10}%`,top:`${issue.bbox[1]/10}%`,width:`${(issue.bbox[2]-issue.bbox[0])/10}%`,height:`${(issue.bbox[3]-issue.bbox[1])/10}%`}}>
                   <span className="absolute left-0 top-0 bg-amber-100 px-1 text-xs text-amber-950">{i+1}</span>
@@ -1596,7 +1596,7 @@ function TranscriptProofreader({
                   {asset.source_material.markdown.reviewed.changes.map((change, i) => <p key={i} className="mt-2">{change.reason}</p>)}
                 </details>
               </> : <p className="rounded bg-stone-50 p-3 text-sm">此頁直接使用原始圖片，保留圖中的線條、標色和對應關係。</p>}
-              {asset.source_material.human_review && !asset.manual_resolution && <div className="rounded border border-amber-300 bg-amber-50 p-3">
+              {asset.source_material.human_review && !asset.manual_resolution && !group.hidden && <div className="rounded border border-amber-300 bg-amber-50 p-3">
                 <p className="text-sm font-semibold text-amber-950">關鍵疑點待人工裁決，尚未交給論證層</p>
                 <label className="mt-2 block text-sm">人工裁決後的文字
                   <textarea aria-label="人工裁決後的投影片文字" disabled={disabled} rows={8} className="mt-1 w-full rounded border bg-white p-2"
@@ -1667,7 +1667,7 @@ function TranscriptProofreader({
             {groupStatus(group) === "automatic" ? "自動處理，無需逐張確認。" + (doc.slide_review_status?.[group.id]?.reason || "原圖、SVG 及閱讀位置的版本均已核實。") : groupStatus(group) === "confirmed" ? "本組已由人工確認。" : "此組需人工核對：" + (doc.slide_review_status?.[group.id]?.reason || "缺少自動核對證據或內容已改動")}
           </p>
           <div className="flex gap-2">
-            {groupStatus(group) === "requires_review" && !(asset.source_material?.human_review && !asset.manual_resolution) && <button
+            {groupStatus(group) === "requires_review" && !(asset.source_material?.human_review && !asset.manual_resolution && !group.hidden) && <button
               disabled={disabled || !group.reason.trim()}
               className={button}
               onClick={() =>

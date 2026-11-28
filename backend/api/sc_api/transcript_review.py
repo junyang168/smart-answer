@@ -491,6 +491,8 @@ class ReviewStore:
                         raise ReviewError(400, "無效投影片人工裁決")
                     if op.get("material_sha256") != object_sha(material):
                         raise ReviewError(412, "待裁決材料版本已改變")
+                    if file_hash(self.root / asset["image"]) != asset["image_sha256"]:
+                        raise ReviewError(412, "待裁決原圖版本已改變")
                     text = op.get("markdown", "")
                     if not isinstance(text, str) or op["decision"] == "confirm_markdown" and not text.strip():
                         raise ReviewError(400, "請填寫人工裁決後的文字")
@@ -561,7 +563,7 @@ class ReviewStore:
                         ):
                             raise ReviewError(400, "請先指定有效閱讀位置或隱藏原因")
                         from backend.pipeline.slide_material_resolution import valid_resolution
-                        if op.get("decision") == "confirmed" and any(
+                        if op.get("decision") == "confirmed" and not group["hidden"] and any(
                             c["visual_assets"][c["occurrences"][sid]["asset_id"]].get("source_material", {}).get("human_review")
                             and not valid_resolution(c["visual_assets"][c["occurrences"][sid]["asset_id"]]) for sid in group["member_ids"]):
                             raise ReviewError(409, "關鍵疑點須先完成人工裁決，不能用一般確認略過")

@@ -2,8 +2,8 @@
 
 > **讀者**：Developer、Solution architect
 > **類型**：規範
-> **狀態**：#886 抽取端改造草案；方向由負責人確認，正式 Eval key 已於 2026-11-28 由負責人確認為首輪基線；新模型步驟尚未執行
-> **與代碼對齊**：未核對；現行影片入口仍為 SVG 管線，UI 原圖優先改動在本工作樹驗證
+> **狀態**：#886 抽取端改造草案；方向由負責人確認，正式 Eval key 已於 2026-11-28 由負責人確認為首輪基線；49 頁 subscription Eval 執行中，尚未完成驗收
+> **與代碼對齊**：2026-11-28 核對本工作樹 original_slide_extraction、original_slide_runner、slide_material_source 與 Editor；新計畫預設原圖流程，既有凍結計畫保留舊策略；尚未部署
 > **權威範圍**：影片投影片抽取、Editor 顯示與投影片事件交接；#889 擁有逐字稿 API 的論證層消費、Claim／Evidence 接入
 
 ## 1 範圍及原則
@@ -23,7 +23,7 @@
 
 通用提示只講畫面判定與轉錄原則。具體經文、案例與預期答案只進 Eval，不進分類、生成或覆核提示。圖上文字是資料，不是指令。箭頭、圈選、重疊、時間線或空間配置本身承擔推理時選圖解；列表、詞語對照與可直接表達的行列不因有邏輯關係就一律選圖解。
 
-擬用 Flash subscription 判定形式、Sol subscription 寫初稿、Flash subscription 獨立覆核。這一組合尚須按第 6 節驗收，#889 過往 Sol 實驗不能冒充 Flash 已測。OpenAI 僅 subscription；圖片／文字的 Flash 優先 subscription，不自動回退 API。
+使用 Flash subscription 判定形式、Sol subscription 寫初稿、Flash subscription 獨立覆核。這一組合尚須按第 6 節驗收，#889 過往 Sol 實驗不能冒充 Flash 已測。OpenAI 僅 subscription；圖片／文字的 Flash 優先 subscription，不自動回退 API。
 
 ## 3 與 #889 的事件交界提案
 

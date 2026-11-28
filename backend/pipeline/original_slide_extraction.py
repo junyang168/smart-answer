@@ -176,7 +176,7 @@ def extract_originals(events, out, *, source_video_sha256, batch_size=3, max_cal
         results.append({**{k:v for k,v in row.items() if k != 'path'},
                         'source_video_sha256': source_video_sha256,
                         'original_image': str(target.relative_to(out)), 'svg': None,
-                        'visible_text': review['markdown'] if review else '', 'source_material': material})
+                        'visible_text': verified if verified is not None else '', 'source_material': material})
     result = {'schema_version': SCHEMA_VERSION, 'source_video_sha256': source_video_sha256,
               'policy': POLICY, 'assets': results, 'occurrences': occurrences}
     save_json(out / 'slide_evidence.json', result)

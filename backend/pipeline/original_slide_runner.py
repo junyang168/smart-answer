@@ -51,6 +51,8 @@ def assemble(run,snap,out):
             raise ValueError('PNG alignment material changed')
         if decisions['transcript_sha256']!=file_sha(out/'script.json'):
             raise ValueError('PNG alignment transcript changed')
+        if decisions.get('context_sha256')!=file_sha(out/'context.json'):
+            raise ValueError('PNG alignment context or timeline changed')
         by_id={o['event_id']:o for o in evidence['occurrences']}
         source_assets={a['asset_id']:a for a in evidence['assets']}
         for b in decisions['bindings']:
@@ -59,7 +61,7 @@ def assemble(run,snap,out):
             seen.add(sid);occ=by_id[sid];a=source_assets[b['asset_id']]
             if b['asset_id']!=occ['asset_id']:raise ValueError('PNG alignment asset mismatch')
             reason=b['category']
-            if b['important'] and b.get('aligned_paragraph_id') not in paragraph_ids:
+            if b['important'] and (b.get('aligned_paragraph_id') not in paragraph_ids or not b.get('helps_reader_understand')):
                 reason='missing placement'
             elif b['important']:
                 path=part/'evidence'/a['original_image']

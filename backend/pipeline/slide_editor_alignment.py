@@ -511,19 +511,22 @@ def align_and_filter_important_slides(
             svg_rel = asset["svg"]["path"] if asset.get("svg") else None
             svg_file = (evidence_dir / svg_rel) if svg_rel else None
             svg_xml = svg_file.read_text(encoding="utf-8") if svg_file and svg_file.exists() else None
-            context_items.append({
-                "event_id": occ["event_id"],
-                "time": clock(occ["time_ms"]),
-                "kind": occ["kind"],
-                "visible_text": asset["visible_text"],
-                "svg_xml": svg_xml,
-                "text_region_colors": [r["color"] for r in (asset.get("content") or {}).get("text_regions", [])],
-                "has_diagram": (asset.get("source_material") or {}).get("kind") == "diagram" or (asset.get("content") or {}).get("has_diagram", False),
-                "shape_count": len((asset.get("content") or {}).get("shapes", [])),
-                "edge_count": len((asset.get("content") or {}).get("edges", [])),
-                **({"source_material": asset["source_material"]} if asset.get("source_material") else {}),
-                "candidate_paragraphs": cands,
-            })
+            context_item = {
+                "event_id": occ["event_id"], "time": clock(occ["time_ms"]), "kind": occ["kind"],
+                "visible_text": asset["visible_text"], "candidate_paragraphs": cands,
+            }
+            material = asset.get("source_material")
+            if material:
+                context_item["original_png"] = {"image_sha256": asset["image_sha256"],
+                    "kind": material["kind"], "input_form": material["input_form"],
+                    "human_review_required": bool(material.get("human_review"))}
+            else:
+                context_item = {"event_id": occ["event_id"], "time": clock(occ["time_ms"]),
+                    "kind": occ["kind"], "visible_text": asset["visible_text"], "svg_xml": svg_xml,
+                    "text_region_colors": [r["color"] for r in asset["content"]["text_regions"]],
+                    "has_diagram": asset["content"]["has_diagram"], "shape_count": len(asset["content"]["shapes"]),
+                    "edge_count": len(asset["content"]["edges"]), "candidate_paragraphs": cands}
+            context_items.append(context_item)
         user_payload = "Slide occurrences and candidate transcript paragraphs:\n" + json.dumps(context_items, ensure_ascii=False)
         request = {
             "stage": "slide_editor_alignment",
@@ -590,6 +593,7 @@ def align_and_filter_important_slides(
         "schema_version": "slide-editor-bindings.v1",
         "slide_evidence_sha256": file_sha(evidence_path),
         "transcript_sha256": file_sha(transcript_path),
+        **({"context_sha256": file_sha(resolved_ctx)} if resolved_ctx is not None else {}),
         "fidelity_audit_sha256": file_sha(fidelity_path) if fidelity_path.exists() else None,
         "provider": provider,
         "model": model_name,
