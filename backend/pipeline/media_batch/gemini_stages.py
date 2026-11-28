@@ -84,12 +84,15 @@ def execute(stage,payload):
                 review.version(rows,ctx,expected)
         from backend.pipeline.editor_slide_runner import run
         result=run(Namespace(root=review.root,video=source,sha256=payload['info']['source_sha'],
-                             out=slide_out,item=item,replay=None,apply=True))
+                             out=slide_out,item=item,replay=None,apply=True,
+                             material_policy=payload['config'].get('slide_material_policy','legacy_svg')))
         report=read_json(slide_out/'report.json')
         held=[e for e in report['events'] if e['reason'] in ('missing placement','source highlight missing from SVG')
               or e['reason'].startswith(('fidelity:', 'layout:'))]
         # Preserve original classifications/reasons; do not turn a fidelity hold into success.
-        result.update(events=len(report['events']),held=held,report_sha256=file_sha(slide_out/'report.json'))
+        result.update(events=len(report['events']),held=held,
+                      human_review_required=[e['event_id'] for e in report['events'] if e.get('human_review_required')],
+                      report_sha256=file_sha(slide_out/'report.json'))
         atomic(receipt,result)
         return result
     if stage=='delivery':

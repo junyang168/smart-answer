@@ -523,9 +523,13 @@ def run(args):
     with (out / "workflow.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         snap = snapshot(store, args.item, out, source)
-        if args.replay is None:
-            produce(args.video, out, source)
-        count = assemble(args.replay.resolve() if args.replay else out, snap, out)
+        if getattr(args, 'material_policy', 'legacy_svg') == 'original-png-markdown.v1':
+            from backend.pipeline.original_slide_runner import produce as produce_originals, assemble as assemble_originals
+            if args.replay is None:produce_originals(args.video, out, source)
+            count = assemble_originals(args.replay.resolve() if args.replay else out, snap, out)
+        else:
+            if args.replay is None:produce(args.video, out, source)
+            count = assemble(args.replay.resolve() if args.replay else out, snap, out)
         if args.apply and count:
             alignment.import_bindings_to_review(
                 out,
@@ -542,6 +546,8 @@ def main():
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--item", required=True)
     parser.add_argument("--sha256", required=True)
+    parser.add_argument("--material-policy", choices=['legacy_svg','original-png-markdown.v1'],
+                        default='original-png-markdown.v1')
     parser.add_argument(
         "--replay",
         type=Path,

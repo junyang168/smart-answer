@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { remarkSlideColors } from "./slide-markdown";
 import { ReviewTextDiff } from "./ReviewTextDiff";
 import { pendingTimingIds } from "./review-timing";
 import {
@@ -60,7 +61,17 @@ type Group = {
 type Asset = {
   visible_text: string;
   image_sha256: string;
-  content: { text_regions: { id: string; text: string }[] };
+  content: { text_regions: { id: string; text: string }[] } | null;
+  source_material?: {
+    kind: string; input_form: string;
+    bbox_space?: string;
+    human_review: null | {status: string; questions: {bbox: number[]; quote: string; reason: string; impact: string}[]};
+    material_sha256?: string;
+    markdown: null | { verified: string | null; draft: { markdown: string }; reviewed: { markdown: string; changes: { before: string; after: string; reason: string }[] } };
+    uncertainties: { bbox: number[]; quote: string; reason: string; impact: string }[];
+  };
+  manual_resolution?: {decision: string; markdown: string};
+  source_material_sha256?: string;
   svg_review_status: string;
   svg_path?: string;
   fidelity_review?: {
@@ -146,6 +157,7 @@ type Receipt = {
   group_shas: Record<string, string>;
   slide_review_status?: SlideReviewStatus;
   reviews: Record<string, Decision>;
+  visual_assets?: Context["visual_assets"];
   paragraph_bindings?: Context["paragraph_bindings"];
   timing_quality?: Context["timing_quality"];
 };
@@ -376,6 +388,7 @@ function TranscriptProofreader({
   const [metadataOpen, setMetadataOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileMediaOpen, setMobileMediaOpen] = useState(false);
+  const [sourceResolutionText, setSourceResolutionText] = useState<Record<string,string>>({});
   const [generatingHeadings, setGeneratingHeadings] = useState(false);
   const [headingSuggestions, setHeadingSuggestions] = useState<{
     version: string;
@@ -559,6 +572,7 @@ function TranscriptProofreader({
           ...current.current.context,
           revision: result.revision,
           reviews: result.reviews,
+          ...(result.visual_assets && {visual_assets: result.visual_assets}),
           ...(result.paragraph_bindings && {
             paragraph_bindings: result.paragraph_bindings,
             timing_quality: result.timing_quality,
@@ -797,6 +811,17 @@ function TranscriptProofreader({
       setBusy(false);
     }
   };
+  const resolveSlide = async (id: string, decision: string) => {
+    setBusy(true);
+    try {
+      await flush();
+      const a = current.current.context.visual_assets[id];
+      enqueue({kind: "resolve_slide_material", id, decision, material_sha256: a.source_material_sha256,
+        markdown: decision === "confirm_markdown" ? sourceResolutionText[id] ?? a.source_material?.markdown?.reviewed.markdown ?? "" : ""});
+      await flush();
+    } catch(error) { setFailure((error as Error).message); }
+    finally { setBusy(false); }
+  };
   const confirm = async (
     kind: "paragraph_review" | "group_review",
     id: string,
@@ -882,9 +907,10 @@ function TranscriptProofreader({
   };
   const editOCR = (id: string, text: string) => {
     const c = structuredClone(current.current.context);
-    const original = c.visual_assets[id].content.text_regions;
+    if (!c.visual_assets[id].content || c.visual_assets[id].source_material) return;
+    const original = c.visual_assets[id].content!.text_regions;
     const updated = editOcrText(original, text);
-    c.visual_assets[id].content.text_regions = updated;
+    c.visual_assets[id].content!.text_regions = updated;
     c.visual_assets[id].visible_text = ocrText(updated);
     updateDoc({ ...current.current, context: c });
     updated.forEach((r, i) => {
@@ -1073,6 +1099,7 @@ function TranscriptProofreader({
       : group?.slide_id;
   const assetId = shownSlide && doc.context.occurrences[shownSlide]?.asset_id;
   const asset = assetId && doc.context.visual_assets[assetId];
+  const slideText = asset ? (asset.manual_resolution ? asset.manual_resolution.decision === "confirm_markdown" ? asset.manual_resolution.markdown : null : asset.source_material?.markdown?.verified) : null;
   const editedParagraphIds = new Set(
     [...queue.current, ...(packet.current?.operations || [])]
       .filter((op) => op.kind === "text" && op.id)
@@ -1232,7 +1259,7 @@ function TranscriptProofreader({
         if (op.kind === "ocr") {
           const region = next.context.visual_assets[
             op.id!
-          ]?.content.text_regions.find((r) => r.id === op.region_id);
+          ]?.content?.text_regions.find((r) => r.id === op.region_id);
           if (region) region.text = op.text as string;
         }
       }
@@ -1394,7 +1421,7 @@ function TranscriptProofreader({
       </div>
       {group && asset && assetId ? (
         <>
-          <div className={`mt-3 grid gap-2 ${asset.svg_path ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1"}`}>
+          <div className="mt-3 space-y-3">
             <a
               className="block rounded border border-slate-200 p-1 hover:border-blue-400"
               title="在新分頁開啟原圖"
@@ -1403,13 +1430,22 @@ function TranscriptProofreader({
               rel="noreferrer"
             >
               <p className="mb-1 text-[11px] font-medium text-slate-500">原圖</p>
+              <div className="relative">
               <img
                 className="w-full rounded"
                 alt="影片中的原始投影片"
                 src={`${base}/assets/${assetId}`}
               />
+                {asset.source_material?.human_review && asset.source_material.bbox_space === "normalized_xyxy_1000" && !asset.manual_resolution && asset.source_material.human_review.questions.map((issue,i)=><span key={i}
+                  aria-label={`待裁決位置 ${i+1}`} className="pointer-events-none absolute border-2 border-amber-500 bg-amber-200/10"
+                  style={{left:`${issue.bbox[0]/10}%`,top:`${issue.bbox[1]/10}%`,width:`${(issue.bbox[2]-issue.bbox[0])/10}%`,height:`${(issue.bbox[3]-issue.bbox[1])/10}%`}}>
+                  <span className="absolute left-0 top-0 bg-amber-100 px-1 text-xs text-amber-950">{i+1}</span>
+                </span>)}
+              </div>
             </a>
             {asset.svg_path && (
+              <details className="rounded border border-slate-200 p-2 text-xs text-slate-500">
+                <summary className="cursor-pointer">歷史重建附件（非原圖）</summary>
               <a
                 className="block rounded border border-slate-200 bg-white p-1 hover:border-blue-400"
                 title="在新分頁開啟白底 SVG"
@@ -1417,13 +1453,10 @@ function TranscriptProofreader({
                 target="_blank"
                 rel="noreferrer"
               >
-                <p className="mb-1 text-[11px] font-medium text-slate-500">白底 SVG</p>
-                <img
-                  className="w-full rounded bg-white"
-                  alt="白底 SVG 重建投影片"
-                  src={`${base}/assets/${assetId}/svg`}
-                />
+                <p className="mb-1 text-[11px] font-medium text-slate-500">歷史 SVG</p>
+                <span className="underline">開啟歷史附件</span>
               </a>
+              </details>
             )}
           </div>
           {group.reason && (
@@ -1526,9 +1559,9 @@ function TranscriptProofreader({
             </select>
           </label>
           <p className="mb-2 mt-4 text-sm font-medium">
-            投影片文字（非口述；修改自動儲存）
+            {asset.source_material ? "投影片文字（非口述）" : "投影片文字（非口述；修改自動儲存）"}
           </p>
-          {asset.fidelity_review?.repaired && (
+          {asset.fidelity_review?.repaired && groupStatus(group) === "requires_review" && (
             <div className="mb-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
               <p className="font-semibold">
                 AI 已依原圖自動修正錯字，請對照原圖核對：
@@ -1552,21 +1585,52 @@ function TranscriptProofreader({
               )}
             </div>
           )}
+          {asset.source_material ? (
+            <div className="space-y-3" aria-label="原圖與覆核文字">
+              {slideText != null && asset.source_material.markdown ? <>
+                <div className="prose prose-sm max-w-none rounded border bg-stone-50 p-3">
+                  <ReactMarkdown remarkPlugins={[remarkGfm, remarkSlideColors]} components={{img: ({alt}) => <span>{alt}</span>, a: ({children}) => <span>{children}</span>}} skipHtml>{slideText}</ReactMarkdown>
+                </div>
+                <details className="rounded border p-2 text-xs text-stone-600">
+                  <summary className="cursor-pointer">初稿與覆核差異</summary>
+                  <ReviewTextDiff before={asset.source_material.markdown.draft.markdown} after={asset.source_material.markdown.reviewed.markdown} />
+                  {asset.source_material.markdown.reviewed.changes.map((change, i) => <p key={i} className="mt-2">{change.reason}</p>)}
+                </details>
+              </> : <p className="rounded bg-stone-50 p-3 text-sm">此頁直接使用原始圖片，保留圖中的線條、標色和對應關係。</p>}
+              {asset.source_material.human_review && !asset.manual_resolution && !group.hidden && <div className="rounded border border-amber-300 bg-amber-50 p-3">
+                <p className="text-sm font-semibold text-amber-950">關鍵疑點待人工裁決，尚未交給論證層</p>
+                <label className="mt-2 block text-sm">人工裁決後的文字
+                  <textarea aria-label="人工裁決後的投影片文字" disabled={disabled} rows={8} className="mt-1 w-full rounded border bg-white p-2"
+                    value={sourceResolutionText[assetId] ?? asset.source_material.markdown?.reviewed.markdown ?? ""}
+                    onChange={e=>setSourceResolutionText(old=>({...old,[assetId]:e.target.value}))} />
+                </label>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button className={button} disabled={disabled} onClick={()=>void resolveSlide(assetId,"confirm_markdown")}>確認裁決後文字</button>
+                  <button className={button} disabled={disabled} onClick={()=>void resolveSlide(assetId,"use_original_png")}>裁決通過，僅使用原圖</button>
+                </div>
+              </div>}
+              {asset.source_material.uncertainties.length > 0 && <div className="rounded border border-stone-200 p-3 text-xs">
+                <p className="font-medium">{asset.manual_resolution ? "已裁決的歷史疑點" : "來源註記（原圖完整保留）"}</p>
+                <ol className="mt-2 list-decimal space-y-2 pl-4">{asset.source_material.uncertainties.map((issue, i) => <li key={i}>{issue.quote && <q>{issue.quote}</q>} {issue.reason}</li>)}</ol>
+              </div>}
+            </div>
+          ) : asset.content ? (
           <textarea
             key={assetId}
             aria-label="投影片文字"
             disabled={disabled}
-            value={ocrText(asset.content.text_regions)}
+            value={ocrText(asset.content!.text_regions)}
             className="mb-2 w-full rounded border p-2 text-sm"
             rows={Math.max(
               6,
               Math.min(
                 16,
-                ocrText(asset.content.text_regions).split("\n").length,
+                ocrText(asset.content!.text_regions).split("\n").length,
               ),
             )}
             onChange={(e) => editOCR(assetId, e.target.value)}
           />
+          ) : null}
           <label className="mt-2 flex items-center gap-2 text-sm">
             <input
               type="checkbox"
@@ -1604,7 +1668,7 @@ function TranscriptProofreader({
             {groupStatus(group) === "automatic" ? "自動處理，無需逐張確認。" + (doc.slide_review_status?.[group.id]?.reason || "原圖、SVG 及閱讀位置的版本均已核實。") : groupStatus(group) === "confirmed" ? "本組已由人工確認。" : "此組需人工核對：" + (doc.slide_review_status?.[group.id]?.reason || "缺少自動核對證據或內容已改動")}
           </p>
           <div className="flex gap-2">
-            {groupStatus(group) === "requires_review" && <button
+            {groupStatus(group) === "requires_review" && !(asset.source_material?.human_review && !asset.manual_resolution && !group.hidden) && <button
               disabled={disabled || !group.reason.trim()}
               className={button}
               onClick={() =>
@@ -2193,7 +2257,6 @@ function TranscriptProofreader({
                   )
                   .map((g) => {
                     const thumbAid = doc.context.occurrences[g.slide_id]?.asset_id;
-                    const thumbAsset = thumbAid ? doc.context.visual_assets[thumbAid] : undefined;
                     const expanded = inlineSlideOpen && active && activeGroup?.groupId === g.id;
                     return (
                       <div key={g.id}>
@@ -2215,16 +2278,12 @@ function TranscriptProofreader({
                           <img
                             className="h-9 w-14 rounded bg-white object-contain"
                             alt="投影片錨點"
-                            src={
-                              thumbAsset?.svg_path
-                                ? `${base}/assets/${thumbAid}/svg`
-                                : `${base}/assets/${thumbAid}`
-                            }
+                            src={`${base}/assets/${thumbAid}`}
                           />{" "}
-                          投影片 · 檢視白底 SVG 與原圖
-                          {thumbAsset?.fidelity_review?.repaired && (
+                          投影片 · 檢視原圖與文字
+                          {groupStatus(g) === "requires_review" && (
                             <span className="ml-auto rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
-                              AI 已修字待核對
+                              需人工核對
                             </span>
                           )}
                         </button>
@@ -2658,10 +2717,10 @@ function HistoryDiff({ previous, snapshot }: { previous: HistorySnapshot; snapsh
   );
   const regions = Object.entries(snapshot.context.visual_assets).flatMap(
     ([aid, a]) =>
-      a.content.text_regions
+      (a.content?.text_regions || [])
         .filter(
           (r) =>
-            previous.context.visual_assets?.[aid]?.content.text_regions.find(
+            previous.context.visual_assets?.[aid]?.content?.text_regions.find(
               (v) => v.id === r.id,
             )?.text !== r.text,
         )
@@ -2670,7 +2729,7 @@ function HistoryDiff({ previous, snapshot }: { previous: HistorySnapshot; snapsh
           region: r,
           before: previous.context.visual_assets?.[
             aid
-          ]?.content.text_regions.find((v) => v.id === r.id)?.text,
+          ]?.content?.text_regions.find((v) => v.id === r.id)?.text,
         })),
   );
   const position = (id: string, c: Context) =>

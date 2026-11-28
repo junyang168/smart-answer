@@ -511,18 +511,22 @@ def align_and_filter_important_slides(
             svg_rel = asset["svg"]["path"] if asset.get("svg") else None
             svg_file = (evidence_dir / svg_rel) if svg_rel else None
             svg_xml = svg_file.read_text(encoding="utf-8") if svg_file and svg_file.exists() else None
-            context_items.append({
-                "event_id": occ["event_id"],
-                "time": clock(occ["time_ms"]),
-                "kind": occ["kind"],
-                "visible_text": asset["visible_text"],
-                "svg_xml": svg_xml,
-                "text_region_colors": [r["color"] for r in asset["content"]["text_regions"]],
-                "has_diagram": asset["content"]["has_diagram"],
-                "shape_count": len(asset["content"]["shapes"]),
-                "edge_count": len(asset["content"]["edges"]),
-                "candidate_paragraphs": cands,
-            })
+            context_item = {
+                "event_id": occ["event_id"], "time": clock(occ["time_ms"]), "kind": occ["kind"],
+                "visible_text": asset["visible_text"], "candidate_paragraphs": cands,
+            }
+            material = asset.get("source_material")
+            if material:
+                context_item["original_png"] = {"image_sha256": asset["image_sha256"],
+                    "kind": material["kind"], "input_form": material["input_form"],
+                    "human_review_required": bool(material.get("human_review"))}
+            else:
+                context_item = {"event_id": occ["event_id"], "time": clock(occ["time_ms"]),
+                    "kind": occ["kind"], "visible_text": asset["visible_text"], "svg_xml": svg_xml,
+                    "text_region_colors": [r["color"] for r in asset["content"]["text_regions"]],
+                    "has_diagram": asset["content"]["has_diagram"], "shape_count": len(asset["content"]["shapes"]),
+                    "edge_count": len(asset["content"]["edges"]), "candidate_paragraphs": cands}
+            context_items.append(context_item)
         user_payload = "Slide occurrences and candidate transcript paragraphs:\n" + json.dumps(context_items, ensure_ascii=False)
         request = {
             "stage": "slide_editor_alignment",
@@ -549,8 +553,8 @@ def align_and_filter_important_slides(
         else:
             contents = _append_context_part(adapter, adapter.contents(ids, paths), user_payload)
             cached = (out_dir / "calls" / object_sha(request) / "state.json").exists()
-            count = 0 if cached else adapter.count(contents)
-            reserved = (count * adapter.input_rate * 1.2 + 8192 * adapter.output_rate) / 1_000_000
+            count = 0 if cached or provider == 'openai' else adapter.count(contents)
+            reserved = .2 if provider == 'openai' else (count * adapter.input_rate * 1.2 + 8192 * adapter.output_rate) / 1_000_000
             raw = saved_call(
                 out_dir,
                 request,
@@ -589,6 +593,7 @@ def align_and_filter_important_slides(
         "schema_version": "slide-editor-bindings.v1",
         "slide_evidence_sha256": file_sha(evidence_path),
         "transcript_sha256": file_sha(transcript_path),
+        **({"context_sha256": file_sha(resolved_ctx)} if resolved_ctx is not None else {}),
         "fidelity_audit_sha256": file_sha(fidelity_path) if fidelity_path.exists() else None,
         "provider": provider,
         "model": model_name,
@@ -697,6 +702,8 @@ def import_bindings_to_review(
             target_dir = assets_out / aid
             target_dir.mkdir(parents=True, exist_ok=True)
             orig_target = target_dir / "original.png"
+            if file_sha(evidence_dir / asset["original_image"]) != asset["image_sha256"]:
+                raise ValueError("Original image SHA changed before import")
             shutil.copyfile(evidence_dir / asset["original_image"], orig_target)
             width, height = _image_dimensions(orig_target, asset)
             svg_rel = None
@@ -711,7 +718,8 @@ def import_bindings_to_review(
                 "image_sha256": asset["image_sha256"],
                 "width": width,
                 "height": height,
-                "content": asset["content"],
+                "content": asset.get("content"),
+                **({"source_material": copy.deepcopy(asset["source_material"]), "source_material_sha256": object_sha(asset["source_material"])} if asset.get("source_material") else {}),
                 "svg_review_status": "repaired_model_candidate" if asset.get("fidelity_review", {}).get("repaired") else "unreviewed_model_candidate",
                 **({"display_content_sha256": digest(asset["content"]),
                     "display_renderer": asset["display_note"]} if asset.get("display_note") == "source-glyphs.v1" else {}),
@@ -733,6 +741,7 @@ def import_bindings_to_review(
                 "asset_id": aid,
                 "time_ms": b["time_ms"],
                 "capture_ms": capture_ms,
+                **({"alignment_provenance": b["alignment_provenance"]} if b.get("alignment_provenance") else {}),
             }
             para = b.get("aligned_paragraph_id")
             if para not in valid_paragraphs:
@@ -745,7 +754,7 @@ def import_bindings_to_review(
                 "before_paragraph_id": para,
                 "hidden": not bool(b["important"]) or para is None,
                 "reason": b.get("helps_reader_understand") or b.get("category", ""),
-                "needs_review": repaired,
+                "needs_review": bool((next_assets.get(aid, {}).get("source_material") or {}).get("human_review")) if next_assets.get(aid, {}).get("source_material") else repaired,
             })
 
         imported_group_ids = {g["id"] for g in imported_groups}

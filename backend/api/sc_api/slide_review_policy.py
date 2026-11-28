@@ -5,24 +5,42 @@ from backend.pipeline.slide_fidelity_policy import punctuation_width_findings_on
 
 def slide_review_status(store, item, rows, context):
     from .transcript_review import digest, file_hash
+    from backend.pipeline.slide_material_resolution import valid_resolution
 
     def signature(c, script, g):
         ids = g['member_ids']
         assets = {c['occurrences'][sid]['asset_id'] for sid in ids}
         pid = g.get('before_paragraph_id')
-        return digest({'target': store.group_target(c, g),
+        target={'group':g,'assets':{aid:c['visual_assets'][aid].get('source_material') or c['visual_assets'][aid].get('content') for aid in assets}}
+        return digest({'target': target,
             'occurrences': {sid: c['occurrences'][sid] for sid in ids},
-            'assets': {aid: c['visual_assets'][aid] for aid in assets},
+            'assets': {aid: {k:v for k,v in c['visual_assets'][aid].items() if k!='manual_resolution'} for aid in assets},
             'paragraph': next((r for r in script if r['index'] == pid), None),
             'binding': c['paragraph_bindings'].get(pid)})
 
-    def eligible(c, g):
+    def eligible(c, g, *, allow_pending=False):
         if g.get('hidden') or not g.get('before_paragraph_id'):
             return False
         if not g.get('member_ids') or g.get('slide_id') not in g['member_ids']:
             return False
         for sid in g['member_ids']:
             a = c['visual_assets'][c['occurrences'][sid]['asset_id']]
+            material = a.get('source_material')
+            if material:
+                if (material.get('schema_version') != 'slide-source-material.v1'
+                        or material.get('image_sha256') != a.get('image_sha256')
+                        or (material.get('human_review') and not allow_pending and not valid_resolution(a))
+                        or material.get('input_form') not in {'original_png', 'reviewed_markdown', 'original_png_with_reviewed_markdown'}):
+                    return False
+                if material['input_form'] != 'original_png':
+                    from backend.pipeline.slide_change_pilot import object_sha
+                    md = material.get('markdown') or {}
+                    if (not md.get('reviewed') or object_sha(md['reviewed']) != md.get('reviewed_sha256')
+                            or object_sha(md.get('draft')) != md.get('draft_sha256')
+                            or object_sha(md.get('verified')) != md.get('verified_sha256')
+                            or not isinstance(md.get('verified'), str)):
+                        return False
+                continue
             audit = a.get('fidelity_review', {})
             if a.get('content', {}).get('issues') or any(r.get('uncertain') for r in a.get('content', {}).get('text_regions', [])):
                 return False
@@ -51,7 +69,7 @@ def slide_review_status(store, item, rows, context):
             c = rev['context']
             imported = {t.get('id') for t in rev.get('change_targets', []) if t.get('kind') == 'attach_visual_slides'}
             for g in c['groups']:
-                if g['id'] in imported and eligible(c, g):
+                if g['id'] in imported and eligible(c, g, allow_pending=True):
                     proven.setdefault(g['id'], set()).add(signature(c, rev['script'], g))
         except (OSError, ValueError, KeyError, TypeError):
             continue
@@ -64,7 +82,8 @@ def slide_review_status(store, item, rows, context):
         issues = [issue for sid in g['member_ids'] for issue in context['visual_assets'][context['occurrences'][sid]['asset_id']].get('fidelity_review', {}).get('issues', [])]
         if issues:
             reason = '；'.join(issues)
-        if review.get('sha256') == target:
+        unresolved_manual = review.get('decision') in ('question','pending')
+        if unresolved_manual or review.get('sha256') == target:
             status = 'confirmed' if review.get('decision') == 'confirmed' else 'requires_review'
             reason = '人工已確認' if status == 'confirmed' else '人工標記待核／有疑問'
         else:
@@ -74,14 +93,20 @@ def slide_review_status(store, item, rows, context):
                     intact = True
                     for sid in g['member_ids']:
                         a = context['visual_assets'][context['occurrences'][sid]['asset_id']]
-                        for field, sha in [('image', 'image_sha256'), ('svg_path', 'svg_sha256')]:
+                        fields = [('image', 'image_sha256')]
+                        if not a.get('source_material'):fields.append(('svg_path', 'svg_sha256'))
+                        for field, sha in fields:
                             p = (store.root / a[field]).resolve()
                             if (not p.is_relative_to(folder.resolve()) or not p.is_file()
                                     or file_hash(p) != a[sha]):
                                 intact = False
                     if intact:
                         status, reason = 'automatic', '原圖忠實度與匯入版面檢查通過，內容及閱讀位置未變'
-                        if issues and punctuation_width_findings_only(issues):
+                        if any(context['visual_assets'][context['occurrences'][sid]['asset_id']].get('source_material') for sid in g['member_ids']):
+                            reason = '原始 PNG 與覆核材料版本相符，無需 SVG 或逐張人工確認'
+                            if any(valid_resolution(context['visual_assets'][context['occurrences'][sid]['asset_id']]) for sid in g['member_ids']):
+                                status,reason='confirmed','原圖關鍵疑點已人工裁決，來源與定位版本相符'
+                        elif issues and punctuation_width_findings_only(issues):
                             reason = '僅全形／半形標點差異，依排版容差自動通過；原核對記錄保留'
             except (OSError, ValueError, KeyError, TypeError):
                 pass
