@@ -1,3 +1,4 @@
+import { reviewActor } from "@/app/utils/review-actor";
 import { NextRequest, NextResponse } from "next/server";
 import { createHash, createHmac } from "node:crypto";
 import { getServerSession } from "next-auth";
@@ -88,11 +89,7 @@ async function proxy(request: NextRequest, params: { path?: string[] }) {
     guarded || process.env.TRANSCRIPT_REVIEW_ACTION_SECRET
       ? await getServerSession(authConfig)
       : null;
-  const actor =
-    session?.user?.email ??
-    (process.env.NODE_ENV === "development"
-      ? process.env.TRANSCRIPT_REVIEW_DEV_ACTOR ?? "dev@localhost"
-      : undefined);
+  const actor = reviewActor(session?.user?.email, process.env.NODE_ENV, process.env.TRANSCRIPT_REVIEW_DEV_ACTOR);
   if (guarded && !actor)
     return NextResponse.json({ detail: "請登入後再操作" }, { status: 401 });
   if (

@@ -184,10 +184,10 @@ def create_review_router(root: Path, *, beta_owner: str | None = None, role_root
         access = {
             k: v
             for k, v in doc.items()
-            if k not in ("script", "context", "version", "paragraph_shas", "group_shas")
+            if k not in ("script", "context", "version", "paragraph_shas", "group_shas", "slide_review_status")
         }
         return JSONResponse(
-            {k: doc[k] for k in ("script", "context", "version", "paragraph_shas", "group_shas")},
+            {k: doc[k] for k in ("script", "context", "version", "paragraph_shas", "group_shas", "slide_review_status")},
             headers={
                 "ETag": '"' + doc["version"] + '"',
                 "X-Review-Access": json.dumps(access, ensure_ascii=True),
