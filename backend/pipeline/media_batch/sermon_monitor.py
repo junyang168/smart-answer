@@ -7,6 +7,7 @@ from urllib.parse import quote
 from psycopg.types.json import Jsonb
 from .store import key,Conflict
 from .runtime import file_sha,lock_held
+from .layout_recovery import effective_holds
 
 
 def settings(root):
@@ -147,7 +148,7 @@ def snapshot(store,root,*,search='',series='',status='actionable',source='',offs
             summary['total']+=1;summary['pending']+=current!='complete'
         record={k:value[k] for k in ('item','title','manual','editor','published','synced_at')}
         record.update(local_editor=value.get('local_editor',False),document_version=(current_marker or {}).get('version') or value.get('document_version'))
-        record.update(slide_holds=sum(len((t.get('result') or {}).get('held',[])) for t in tasks if t['stage']=='slides' and t['state']=='complete'),state=current,groups=memberships,source_count=len(value['sources']),
+        record.update(slide_holds=sum(len(effective_holds(t.get('result') or {})) for t in tasks if t['stage']=='slides' and t['state']=='complete'),state=current,groups=memberships,source_count=len(value['sources']),
             asset_id=value['sources'][0]['id'] if len(value['sources'])==1 else None,
             batch=head['batch'] if head else None,head_revision=row['revision'],
             editor_href=f'/admin/surmons/{quote(row["item"],safe="")}' if value['editor'] or any(t['stage']=='editor' and t['state']=='complete' for t in tasks) else None,

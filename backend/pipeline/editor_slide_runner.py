@@ -287,6 +287,19 @@ def display_assets(assets, out):
                     r["bbox"][3] += shifts[r["id"]]
             svgs[aid] = svg_for(a)
     checks = measure(svgs)
+    # Keep source glyph positions when font shaping or mixed RTL/LTR text
+    # makes an otherwise faithful reconstruction overflow or collide.
+    for aid, issues in checks.items():
+        if not (issues["outside"] or issues["overlaps"]):
+            continue
+        a = assets[aid]
+        if a["fidelity_review"]["status"] != "passed":
+            continue
+        traced = source_ink_svg(cv2.imread(a["original_image"]), a["content"], a["image_sha256"])
+        if traced:
+            svgs[aid] = traced
+            a["display_note"] = "source-glyphs.v1"
+    checks = measure(svgs)
     for aid, svg in svgs.items():
         a = assets[aid]
         path = out / f"{aid}.svg"
