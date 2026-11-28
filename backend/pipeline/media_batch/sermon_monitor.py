@@ -23,6 +23,8 @@ def refresh(store,root,cfg):
     root=str(Path(root).resolve());catalog=Path(cfg.get('catalog_root',root))
     raw=(catalog/'config/sermon.json').read_bytes();series_raw=(catalog/'config/sermon_series.json').read_bytes()
     meta=json.loads(raw);series=json.loads(series_raw)
+    local_raw=(Path(root)/'config/sermon.json').read_bytes()
+    local_published={m['item'] for m in json.loads(local_raw) if m.get('status')=='published'}
     groups={};items={r['item']:r for r in meta};order=0
     for s in series:
         title=s.get('title') or ''
@@ -39,21 +41,21 @@ def refresh(store,root,cfg):
         for f in directory.iterdir():
             if f.is_file() and f.suffix.lower() in ('.mp4','.mp3','.wav','.m4a','.aac','.mov','.flac'):
                 located.setdefault(f.stem,[]).append(str(f.resolve()))
-    generation=key([raw.hex(),series_raw.hex(),located]);now=datetime.now(timezone.utc).isoformat()
+    generation=key([raw.hex(),local_raw.hex(),series_raw.hex(),located]);now=datetime.now(timezone.utc).isoformat()
     values=[]
     for item,meta in items.items():
-        manual=False;rough=False;editor=False;published=False;marker=None
+        manual=False;rough=False;editor=False;published=meta.get('status')=='published' or item in local_published;published_artifact=False;marker=None
         for base in {catalog,Path(root)}:
-            published |= (base/'script_published'/f'{item}.json').is_file()
+            published_artifact |= (base/'script_published'/f'{item}.json').is_file()
             editor |= (base/'transcript_review'/item/'context.json').is_file()
-            manual |= published or editor or (base/'script_patched'/f'{item}.json').is_file()
+            manual |= published or published_artifact or editor or (base/'script_patched'/f'{item}.json').is_file()
             rough |= (base/'script'/f'{item}.json').is_file()
             p=base/'transcript_review'/item/'pipeline-document-version.json'
             if p.exists():marker=json.loads(p.read_text())
         paths=located.get(item,[])
         value={'item':item,'title':meta.get('title') or item,'groups':groups.get(item,[]),
             'sources':[{'id':key(path),'path':path} for path in paths],
-            'manual':manual,'rough':rough,'editor':editor,'published':published,'document_marker':marker,
+            'manual':manual,'rough':rough,'editor':editor,'published':published,'published_artifact':published_artifact,'document_marker':marker,
             'metadata_missing':meta.get('metadata_missing',False),'synced_at':now}
         value['local_legacy']=(Path(root)/'script'/f'{item}.json').is_file() and (Path(root)/'script_review'/f'{item}.json').is_file()
         value['local_editor']=(Path(root)/'transcript_review'/item/'context.json').is_file()
@@ -64,7 +66,8 @@ def refresh(store,root,cfg):
                 rows,context=review.load(item)
                 value['document_version']=digest(review.document_value(rows,context))
         values.append((root,item,Jsonb(value),generation))
-    if (catalog/'config/sermon.json').read_bytes()!=raw or (catalog/'config/sermon_series.json').read_bytes()!=series_raw:
+    if ((catalog/'config/sermon.json').read_bytes()!=raw or (catalog/'config/sermon_series.json').read_bytes()!=series_raw
+            or (Path(root)/'config/sermon.json').read_bytes()!=local_raw):
         raise Conflict('Catalog changed during synchronization')
     with store.connection() as c:
         c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',('monitor:'+root,))
@@ -80,6 +83,7 @@ def refresh(store,root,cfg):
 def state(value,head,tasks):
     if value.get('metadata_missing'):return 'needs_resolution'
     if not head:
+        if value.get('published'):return 'published_processed'
         if value['manual']:return 'existing_transcript'
         if value['rough']:return 'rough_complete'
         return 'ready_to_plan' if len(value['sources'])==1 else 'waiting_source'
@@ -121,7 +125,7 @@ def snapshot(store,root,*,search='',series='',status='actionable',source='',offs
         payload=t['payload'];lease=Path(payload['out'])/'leases'/t['id']
         t['live']=t['state']=='running' and lock_held(lease)
         grouped.setdefault(payload['item'],[]).append(t)
-    records=[];series_map={};counts=Counter();live_count=0
+    records=[];series_map={};counts=Counter();live_count=0;processed_count=0
     for row in rows:
         value=row['value'];head=row['head'];tasks=grouped.get(row['item'],[]) if head else []
         if head:
@@ -141,15 +145,17 @@ def snapshot(store,root,*,search='',series='',status='actionable',source='',offs
             # Own current delivery may have committed since explicit inventory refresh.
             # Until incremental reconciliation observes that version do not claim completion.
             if current=='complete':current='needs_sync'
+        processed=bool(value['published'] or current=='complete')
+        processed_count+=processed
         counts[current]+=1
         live_count+=any(t['live'] for t in tasks)
         memberships=value['groups'] or [{'id':'__ungrouped','name':'未分組','series_order':999999,'order':0}]
         for g in memberships:
             summary=series_map.setdefault(g['id'],{**g,'total':0,'pending':0})
-            summary['total']+=1;summary['pending']+=current!='complete'
+            summary['total']+=1;summary['pending']+=not processed
         record={k:value[k] for k in ('item','title','manual','editor','published','synced_at')}
         record.update(local_editor=value.get('local_editor',False),document_version=(current_marker or {}).get('version') or value.get('document_version'))
-        record.update(slide_holds=sum(len(effective_holds(t.get('result') or {})) for t in tasks if t['stage']=='slides' and t['state']=='complete'),state=current,groups=memberships,source_count=len(value['sources']),
+        record.update(processed=processed,slide_holds=sum(len(effective_holds(t.get('result') or {})) for t in tasks if t['stage']=='slides' and t['state']=='complete'),state=current,groups=memberships,source_count=len(value['sources']),
             asset_id=value['sources'][0]['id'] if len(value['sources'])==1 else None,
             batch=head['batch'] if head else None,head_revision=row['revision'],
             editor_href=f'/admin/surmons/{quote(row["item"],safe="")}' if value.get('local_editor') or value.get('local_legacy') and not value.get('editor') or any(t['stage']=='editor' and t['state']=='complete' for t in tasks) else None,
@@ -160,11 +166,12 @@ def snapshot(store,root,*,search='',series='',status='actionable',source='',offs
         record['candidate_href']=(f'/api/sc_api/media_batches/sermons/{quote(row["item"],safe="")}/candidates/{candidate["candidate_id"]}' if candidate else None)
         if (search and search.casefold() not in (value['title']+' '+row['item']+' '+' '.join(g['name'] for g in memberships)).casefold()
             or series and series not in {g['id'] for g in memberships}
-            or status=='actionable' and current=='complete'
+            or status=='actionable' and processed
+            or status=='processed' and not processed
             or source=='missing' and len(value['sources'])!=0
             or source=='single' and len(value['sources'])!=1
             or source=='multiple' and len(value['sources'])<=1
-            or status not in ('all','actionable') and current!=status):continue
+            or status not in ('all','actionable','processed') and current!=status):continue
         records.append(record)
     revision=key([[(r['item'],r['generation'],r['revision'],r['updated_at'].isoformat()) for r in rows],
                   [(t['id'],t['state'],str(t['updated_at']),t['live']) for t in jobs],
@@ -173,7 +180,7 @@ def snapshot(store,root,*,search='',series='',status='actionable',source='',offs
     records.sort(key=lambda r:(min(g['series_order'] for g in r['groups']),min(g['order'] for g in r['groups']),r['item']))
     return {'initialized':True,'records':records[offset:offset+limit], 'series':sorted(series_map.values(),key=lambda s:s['series_order']),
         'counts':dict(counts),'total':len(rows),'filtered_total':len(records),'live_count':live_count,
-        'pending':len(rows)-counts['complete'],'snapshot_revision':revision,
+        'processed_total':processed_count,'pending':len(rows)-processed_count,'snapshot_revision':revision,
         'generated_at':datetime.now(timezone.utc).isoformat(),'offset':offset,'limit':limit,
         'synced_at':min(r['value']['synced_at'] for r in rows)}
 
@@ -187,11 +194,16 @@ def reconcile_item(store,root,item):
                       (str(root.resolve()),item)).fetchone()
         if not row:return
         value=row['value']
+        publication_roots={root}
+        cfg=root/'config/media_pipeline.json'
+        if cfg.exists():publication_roots.add(Path(json.loads(cfg.read_text()).get('catalog_root',root)))
+        published=any(any(m.get('item')==item and m.get('status')=='published' for m in json.loads((base/'config/sermon.json').read_text())) for base in publication_roots)
         value.update(document_marker=json.loads(marker.read_text()) if marker.exists() else None,
             local_editor=(folder/'context.json').is_file(),
             editor=(folder/'context.json').is_file(),
             manual=value['manual'] or (folder/'context.json').is_file(),
-            published=value['published'] or (root/'script_published'/f'{item}.json').is_file())
+            published=published,
+            published_artifact=value.get('published_artifact',False) or (root/'script_published'/f'{item}.json').is_file())
         c.execute('UPDATE media_ingest.sermon_index SET value=%s,updated_at=now() WHERE root=%s AND item=%s',
                   (Jsonb(value),str(root.resolve()),item))
         head=c.execute('SELECT value FROM media_ingest.pipeline_heads WHERE root=%s AND item=%s FOR UPDATE',

@@ -152,3 +152,55 @@ def test_catalog_editor_does_not_link_to_missing_local_context_or_legacy_fallbac
     atomic(root/'script_review'/f'{item}.json',[{'text':'private draft'}])
     refresh(store,root,cfg)
     assert snapshot(store,root,status='all')['records'][0]['editor_href'] is None
+
+
+def test_published_metadata_counts_as_processed_without_new_pipeline_receipts(setup):
+    store,root,item,actor,source,cfg,manifest=setup
+    atomic(root/'config/sermon.json',[{'item':item,'status':'published'},
+        {'item':'draft','status':'ready'},{'item':'stale-file','status':'assigned'}])
+    atomic(root/'config/sermon_series.json',[{'id':'series','sermons':[item,'draft','stale-file']}])
+    atomic(root/'script_patched/draft.json',[{'text':'draft'}])
+    # A retained publication file does not override an explicit current non-published status.
+    atomic(root/'script_published/stale-file.json',{'script':[{'text':'old published version'}]})
+    refresh(store,root,cfg)
+    all_rows=snapshot(store,root,status='all')
+    assert all_rows['total']==3 and all_rows['processed_total']==1 and all_rows['pending']==2
+    assert all_rows['series'][0]['pending']==2
+    published=snapshot(store,root,status='processed')
+    assert published['filtered_total']==1 and published['records'][0]['item']==item
+    assert published['records'][0]['state']=='published_processed'
+    assert published['records'][0]['processed'] and not published['records'][0]['tasks']
+    assert {r['item'] for r in snapshot(store,root)['records']}=={'draft','stale-file'}
+    assert snapshot(store,root,status='published_processed')['filtered_total']==1
+    with store.connection() as c:
+        assert c.execute('SELECT count(*) AS n FROM media_ingest.tasks').fetchone()['n']==0
+        assert c.execute('SELECT count(*) AS n FROM media_ingest.calls').fetchone()['n']==0
+
+
+def test_published_sermon_keeps_new_supplement_failure_visible(setup):
+    store,root,item,actor,source,cfg,manifest=setup
+    atomic(root/'config/sermon_series.json',[{'id':'series','sermons':[item]}])
+    refresh(store,root,cfg)
+    batch=create(store,manifest,cfg,actor);accept(store,batch)
+    atomic(root/'config/sermon.json',[{'item':item,'status':'published'}])
+    refresh(store,root,cfg)
+    job=store.claim(batch,'test');store.update(job,state='failed',error='supplement error')
+    row=snapshot(store,root,status='all')['records'][0]
+    assert row['processed'] and row['state']=='failed'
+    assert snapshot(store,root)['filtered_total']==0
+    assert snapshot(store,root,status='failed')['filtered_total']==1
+    assert snapshot(store,root,status='processed')['processed_total']==1
+
+
+def test_incremental_publication_status_updates_counts_without_republishing_old_files(setup):
+    store,root,item,actor,source,cfg,manifest=setup
+    atomic(root/'config/sermon_series.json',[{'id':'series','sermons':[item]}])
+    atomic(root/'script_published'/f'{item}.json',{'script':[]})
+    refresh(store,root,cfg)
+    assert snapshot(store,root,status='all')['processed_total']==0
+    atomic(root/'config/sermon.json',[{'item':item,'status':'published'}])
+    reconcile_item(store,root,item)
+    assert snapshot(store,root,status='all')['processed_total']==1
+    atomic(root/'config/sermon.json',[{'item':item,'status':'assigned'}])
+    reconcile_item(store,root,item)
+    assert snapshot(store,root,status='all')['processed_total']==0

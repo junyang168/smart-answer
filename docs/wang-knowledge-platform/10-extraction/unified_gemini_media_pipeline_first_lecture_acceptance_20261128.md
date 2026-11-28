@@ -60,3 +60,5 @@ OpenAI 的 23 次文字模型呼叫使用 Codex subscription。Flash 圖片／�
 證據根目錄：`/Volumes/Jun SSD/sermon-media-batches/wkp886-gemini-preview`。工程原生日誌及鏡像在本機 `~/.local/state/smart-answer-media-batches/B-cce11befcafe3610898e2494/`；不經公開 HTTP 暴露本機路徑及憑據。實際稿件與 monitor 的預覽入口為 `http://localhost:3886/admin/media-batches`。
 
 最終機械回讀在 `engineering-audit.json`，可重跑程式與瀏覽器記錄在 `qa/`；截圖為 `editor-desktop.png`、`editor-mobile.png`、`monitor-desktop.png`、`monitor-mobile.png`。
+
+2026-11-28，負責人指出歷史 published 講道應計為已處理。監控改以目錄 published 狀態或目前有效技術完成回執計入已處理；不補造新版任務成功。實際目錄 384 講，110 講已處理、274 講未處理；預設清單不含 published，系列待辦同步扣除。保留發布後補件失敗的原任務狀態，舊發布檔單獨存在不覆蓋目前未發布狀態。9 項監控測試、前端型別檢查及匿名瀏覽器的全部／已處理／未處理切換、390px 寬度檢查通過，頁面錯誤與業務寫入請求均為零。原 295 筆模型呼叫未增加。文件檢查仍僅報本記錄之前已存在的 notes-to-sermon-agent 附錄錨點錯誤。
