@@ -133,3 +133,22 @@ def test_reviewed_slide_holds_are_partial_delivery_only_for_exact_completed_scop
     assert state({}, {'batch':'current'}, jobs)=='failed'
     jobs[1]['state']='unknown_outcome'
     assert state({}, {'batch':'current'}, jobs)=='unknown_outcome'
+
+
+def test_catalog_editor_does_not_link_to_missing_local_context_or_legacy_fallback(setup,tmp_path):
+    import shutil
+    store,root,item,actor,source,cfg,manifest=setup
+    catalog=tmp_path/'catalog';(catalog/'config').mkdir(parents=True)
+    shutil.copyfile(root/'config/sermon.json',catalog/'config/sermon.json')
+    atomic(catalog/'config/sermon_series.json',[{'id':'series','sermons':[item]}])
+    atomic(catalog/'transcript_review'/item/'context.json',{'schema_version':'catalog-only'})
+    atomic(catalog/'script_patched'/f'{item}.json',[{'text':'existing draft'}])
+    cfg={**cfg,'catalog_root':str(catalog)}
+    refresh(store,root,cfg)
+    row=snapshot(store,root,status='all')['records'][0]
+    assert row['manual'] and row['editor_href'] is None
+    # Having only legacy files is not enough to route a migrated source through the old Editor.
+    atomic(root/'script'/f'{item}.json',{'entries':[]})
+    atomic(root/'script_review'/f'{item}.json',[{'text':'private draft'}])
+    refresh(store,root,cfg)
+    assert snapshot(store,root,status='all')['records'][0]['editor_href'] is None

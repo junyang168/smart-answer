@@ -55,6 +55,7 @@ def refresh(store,root,cfg):
             'sources':[{'id':key(path),'path':path} for path in paths],
             'manual':manual,'rough':rough,'editor':editor,'published':published,'document_marker':marker,
             'metadata_missing':meta.get('metadata_missing',False),'synced_at':now}
+        value['local_legacy']=(Path(root)/'script'/f'{item}.json').is_file() and (Path(root)/'script_review'/f'{item}.json').is_file()
         value['local_editor']=(Path(root)/'transcript_review'/item/'context.json').is_file()
         if value['local_editor']:
             from backend.api.sc_api.transcript_review import ReviewStore,digest
@@ -151,7 +152,7 @@ def snapshot(store,root,*,search='',series='',status='actionable',source='',offs
         record.update(slide_holds=sum(len(effective_holds(t.get('result') or {})) for t in tasks if t['stage']=='slides' and t['state']=='complete'),state=current,groups=memberships,source_count=len(value['sources']),
             asset_id=value['sources'][0]['id'] if len(value['sources'])==1 else None,
             batch=head['batch'] if head else None,head_revision=row['revision'],
-            editor_href=f'/admin/surmons/{quote(row["item"],safe="")}' if value['editor'] or any(t['stage']=='editor' and t['state']=='complete' for t in tasks) else None,
+            editor_href=f'/admin/surmons/{quote(row["item"],safe="")}' if value.get('local_editor') or value.get('local_legacy') and not value.get('editor') or any(t['stage']=='editor' and t['state']=='complete' for t in tasks) else None,
             tasks=[{k:t.get(k) for k in ('id','stage','state','live','progress','error','attempt','heartbeat','batch')} for t in tasks])
         for task in record['tasks']:
             task['model_calls']=call_counts.get(task['id'],{})
