@@ -487,7 +487,7 @@ def test_authenticated_http_etag_tampering_and_public_snapshot(setup, monkeypatc
     response = client.get(path, headers=signed("GET", path))
     assert response.status_code == 200
     assert response.headers["etag"].strip('"') == response.json()["version"]
-    assert response.json()["version"] == digest({k: v for k, v in response.json().items() if k != "version"})
+    assert response.json()["version"] == digest({k: v for k, v in response.json().items() if k not in ("version", "slide_review_status")})
     doc = store.document("a", "講道 test")
     body = json.dumps(
         op(doc, operations=[{"kind": "text", "id": "1", "text": "合法"}])

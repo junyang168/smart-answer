@@ -71,6 +71,7 @@ type Asset = {
     before_text?: string;
   };
 };
+type SlideReviewStatus = Record<string, { status: string; sha256: string; reason: string }>;
 type Decision = { decision: string; sha256: string; actor: string };
 type Verse = { book: string; chapter_verse: string; text: string };
 type Metadata = {
@@ -136,12 +137,14 @@ type Document = {
   published: boolean;
   paragraph_shas: Record<string, string>;
   group_shas: Record<string, string>;
+  slide_review_status?: SlideReviewStatus;
 };
 type Receipt = {
   version: string;
   revision: number;
   paragraph_shas: Record<string, string>;
   group_shas: Record<string, string>;
+  slide_review_status?: SlideReviewStatus;
   reviews: Record<string, Decision>;
   paragraph_bindings?: Context["paragraph_bindings"];
   timing_quality?: Context["timing_quality"];
@@ -551,6 +554,7 @@ function TranscriptProofreader({
         version: result.version,
         paragraph_shas: result.paragraph_shas,
         group_shas: result.group_shas,
+        slide_review_status: result.slide_review_status,
         context: {
           ...current.current.context,
           revision: result.revision,
@@ -1106,11 +1110,15 @@ function TranscriptProofreader({
     });
     return () => cancelAnimationFrame(frame);
   }, [navigationTarget]);
-  const groupsConfirmed = doc.context.groups.filter(
-    (g) =>
-      doc.context.reviews["g:" + g.id]?.decision === "confirmed" &&
-      doc.context.reviews["g:" + g.id]?.sha256 === doc.group_shas[g.id],
-  ).length;
+  const groupStatus = (g: Group) => {
+    const review = doc.context.reviews["g:" + g.id];
+    if (review?.sha256 === doc.group_shas[g.id]) return review.decision === "confirmed" ? "confirmed" : "requires_review";
+    const automatic = doc.slide_review_status?.[g.id];
+    return automatic?.sha256 === doc.group_shas[g.id] ? automatic.status : "requires_review";
+  };
+  const reviewGroups = doc.context.groups.filter(g => groupStatus(g) === "requires_review");
+  const groupsConfirmed = doc.context.groups.length - reviewGroups.length;
+  const automaticGroups = doc.context.groups.filter(g => groupStatus(g) === "automatic").length;
   const pendingSource = timingPending.some(
     (p) => p.index in (doc.context.timing_quality?.source_holds || {}),
   );
@@ -1122,7 +1130,7 @@ function TranscriptProofreader({
       ? timingPending.length ? `${timingLabel} ${timingPending.length} 段` : "稿件的時間核對狀態尚未確認"
       : "",
     pendingParagraph ? `還有 ${spokenRows.length - confirmed} 段口述未核對` : "",
-    pendingGroups ? `還有 ${pendingGroups} 組投影片未核對` : "",
+    pendingGroups ? `還有 ${pendingGroups} 組投影片需人工核對` : "",
     doc.script.some((p) => p.type === "subtitle" && !p.text.replace(/^#+/, "").trim())
       ? "請填寫或移除空白小標題"
       : "",
@@ -1372,10 +1380,7 @@ function TranscriptProofreader({
             {doc.context.groups.map((g, i) => (
               <option key={g.id} value={g.id}>
                 圖片 {i + 1}
-                {doc.context.reviews["g:" + g.id]?.decision ===
-                  "confirmed" &&
-                doc.context.reviews["g:" + g.id]?.sha256 ===
-                  doc.group_shas[g.id]
+                {groupStatus(g) !== "requires_review"
                   ? " ✓"
                   : ""}
                 {g.hidden ? "（隱藏）" : ""}
@@ -1593,11 +1598,10 @@ function TranscriptProofreader({
             />
           </label>
           <p className="my-3 text-xs text-slate-500">
-            確認範圍：代表原圖、文字、閱讀位置及本組中間內容；不等於批准
-            SVG 或文庫來源准入。
+            {groupStatus(group) === "automatic" ? "自動檢查通過，無需逐張確認。原圖、SVG 及閱讀位置的版本均已核實。" : groupStatus(group) === "confirmed" ? "本組已由人工確認。" : "此組需人工核對：" + (doc.slide_review_status?.[group.id]?.reason || "缺少自動核對證據或內容已改動")}
           </p>
           <div className="flex gap-2">
-            <button
+            {groupStatus(group) === "requires_review" && <button
               disabled={disabled || !group.reason.trim()}
               className={button}
               onClick={() =>
@@ -1605,7 +1609,7 @@ function TranscriptProofreader({
               }
             >
               確認本組處置
-            </button>
+            </button>}
             <button
               disabled={disabled}
               className={button}
@@ -1829,7 +1833,7 @@ function TranscriptProofreader({
             口述已核對 {confirmed}/{spokenRows.length}
           </span>
           <span className={doc.context.groups.length ? "" : "hidden lg:inline"}>
-            圖片已處理 {groupsConfirmed}/{doc.context.groups.length}
+            圖片已處理 {groupsConfirmed}/{doc.context.groups.length} · 自動通過 {automaticGroups} · 需人工核對 {pendingGroups}
           </span>
           <button
             className="text-blue-700 disabled:text-slate-400"
@@ -1842,6 +1846,12 @@ function TranscriptProofreader({
           >
             {pendingParagraph ? "前往待核對段落" : "所有段落已核對"}
           </button>
+          {reviewGroups.length > 0 && <button className="text-amber-800" disabled={busy} onClick={() => {
+            const first = reviewGroups[0];
+            if (first.before_paragraph_id) selectParagraph(first.before_paragraph_id);
+            setActiveGroup({ paragraphId: first.before_paragraph_id || selected, groupId: first.id });
+            setInlineSlideOpen(true);
+          }}>前往待核對圖片（{reviewGroups.length}）</button>}
           {timingPending.length > 0 && (
             <button
               className="text-amber-800"

@@ -285,8 +285,13 @@ class ReviewStore:
                 and "assign_item" in permissions
                 and "assign_any_item" not in permissions,
                 "published": self.active_publication(item, meta),
+                "slide_review_status": self.slide_review_status(item, rows, context),
                 **self.target_shas(rows, context),
             }
+
+    def slide_review_status(self, item, rows, context):
+        from .slide_review_policy import slide_review_status
+        return slide_review_status(self, item, rows, context)
 
     def document_value(self, rows, c):
         return {"script": rows, "context": c, **self.target_shas(rows, c)}
@@ -373,6 +378,7 @@ class ReviewStore:
             "revision_sha256": digest(snapshot),
             **self.target_shas(rows, context),
             "reviews": context["reviews"],
+            "slide_review_status": self.slide_review_status(item, rows, context),
         }
         if any(op.get("kind") == "paragraph_timing" for op in request.get("operations", [])):
             result["paragraph_bindings"] = context["paragraph_bindings"]
@@ -724,11 +730,9 @@ class ReviewStore:
                     "sha256"
                 ) != digest(target):
                     missing.append("p:" + p["index"])
+            slide_status = self.slide_review_status(item, rows, c)
             for g in c["groups"]:
-                review = c["reviews"].get("g:" + g["id"], {})
-                if review.get("decision") != "confirmed" or review.get(
-                    "sha256"
-                ) != digest(self.group_target(c, g)):
+                if slide_status[g["id"]]["status"] == "requires_review":
                     missing.append("g:" + g["id"])
             if missing:
                 raise ReviewError(
@@ -770,7 +774,12 @@ class ReviewStore:
                         )
                     ]
                     try:
-                        if (a.get("display_renderer") == "source-glyphs.v1"
+                        if slide_status[g["id"]]["status"] == "automatic":
+                            # Publish the exact automatically checked postimage, not a new rendering.
+                            svg = (self.root / a["svg_path"]).read_text(encoding="utf-8")
+                            if hashlib.sha256(svg.encode()).hexdigest() != a["svg_sha256"]:
+                                raise ValueError("Reviewed SVG changed")
+                        elif (a.get("display_renderer") == "source-glyphs.v1"
                                 and a.get("display_content_sha256") == digest(a["content"])):
                             from backend.pipeline.slide_source_ink import source_ink_svg
                             import cv2
