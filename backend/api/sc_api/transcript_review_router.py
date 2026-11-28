@@ -408,6 +408,18 @@ def create_review_router(root: Path, *, beta_owner: str | None = None, role_root
 
         return call(result)
 
+    @router.get("/slide_sources/{item}")
+    def slide_sources(item: str, request: Request):
+        store = call(lambda: store_for(item))
+        def result():
+            actor = authenticated_actor(request)
+            with store.lock(item):
+                store.require(actor, item)
+                from backend.pipeline.slide_material_source import build_slide_material_package
+                prefix = "/api" + request.url.path.rsplit("/slide_sources/", 1)[0] + "/review_document"
+                return build_slide_material_package(store.root, item, asset_url_prefix=prefix)
+        return JSONResponse(call(result), headers={"Cache-Control": "private, no-store"})
+
     @router.get("/argument_source/{item}")
     def argument_source(item: str, request: Request, include_unconfirmed: bool = False):
         store = call(lambda: store_for(item))

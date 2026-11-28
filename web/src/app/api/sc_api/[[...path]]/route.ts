@@ -69,6 +69,7 @@ async function proxy(request: NextRequest, params: { path?: string[] }) {
       "review_mode",
       "review_public",
       "argument_review",
+      "slide_sources",
     ].includes(reviewEndpoint || "");
   if (guarded && !["GET", "HEAD"].includes(request.method)) {
     const origin = request.headers.get("origin");
@@ -95,7 +96,7 @@ async function proxy(request: NextRequest, params: { path?: string[] }) {
   if (
     guarded &&
     process.env.NODE_ENV === "production" &&
-    (reviewEndpoint === "media_batches" || reviewEndpoint === "argument_review" ||
+    (reviewEndpoint === "media_batches" || reviewEndpoint === "argument_review" || reviewEndpoint === "slide_sources" ||
       (process.env.TRANSCRIPT_EDITOR_CUTOVER === "1" && params.path?.[0] !== "beta")
       ? !hasEditorAccess(session?.user?.role)
       : !hasTranscriptBetaAccess(actor, session?.user?.role))

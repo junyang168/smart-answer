@@ -16,7 +16,7 @@ def implementation():
     code=Path(__file__).resolve().parents[1]
     files=['transcript_gemini_audio.py','transcript_gemini_proofreading.py','transcript_punctuation.py',
            'transcript_word_timing.py','gemini_review.py','media_operations.py','media_model_calls.py',
-           'slide_pilot_models.py','editor_slide_runner.py','slide_editor_alignment.py','slide_fidelity_policy.py',
+           'original_slide_extraction.py','original_slide_runner.py','slide_material_source.py','slide_material_resolution.py','slide_pilot_models.py','editor_slide_runner.py','slide_editor_alignment.py','slide_fidelity_policy.py',
            'media_batch/gemini_plan.py','media_batch/gemini_stages.py','media_batch/gemini_media.py',
            'media_batch/runtime.py','media_batch/worker.py','media_batch/store.py','media_batch/engineering_recovery.py',
            'media_batch/costs.py','codex_subscription_client.py','subscription_process.py','media_flash_subscription.py','agy_subscription_client.py',
@@ -33,7 +33,7 @@ def create(store, manifest, config, actor):
     if manifest.get('schema_version')!='gemini-media-jobs.v1' or not manifest.get('jobs'):
         raise ValueError('Expected a nonempty gemini-media-jobs.v1 manifest')
     if config['budget_usd']<=0 or config['max_calls']<=0:raise ValueError('Explicit bounded budget required')
-    cfg={**config,'pipeline':PIPELINE,'actor':actor,'mode':'gemini','profile':PIPELINE}
+    cfg={**config,'slide_material_policy':'original-png-markdown.v1','pipeline':PIPELINE,'actor':actor,'mode':'gemini','profile':PIPELINE}
     for k in ('artifact_root','review_root','media_root','capacity_root'):
         cfg[k]=str(Path(cfg[k]).resolve())
     cfg['storage_guards']=storage_guards(cfg)
