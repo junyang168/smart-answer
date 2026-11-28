@@ -84,6 +84,12 @@ def state(value,head,tasks):
     active=[t for t in tasks if t['stage']!='existing']
     states={t['state'] for t in active}
     if 'unknown_outcome' in states:return 'unknown_outcome'
+    # A completed slide review may deliberately withhold important candidates.
+    # Keep technical failures distinct from this explicit partial deliverable.
+    if (any(t['stage']=='slides' and t['state']=='complete' and (t.get('result') or {}).get('held') for t in active)
+            and any(t['stage']=='delivery' and t['state']=='failed' and t.get('error')=='ValueError: Important slide candidates remain held; partial delivery' for t in active)
+            and all(t['state']=='complete' or t['stage']=='delivery' and t['state']=='failed' for t in active)):
+        return 'partial_delivery'
     if states & {'failed','needs_resolution'}:return 'failed'
     if any(t['state']=='running' and not t['live'] for t in active):return 'unverified'
     if any(t['live'] for t in active):return 'running'
@@ -141,7 +147,7 @@ def snapshot(store,root,*,search='',series='',status='actionable',source='',offs
             summary['total']+=1;summary['pending']+=current!='complete'
         record={k:value[k] for k in ('item','title','manual','editor','published','synced_at')}
         record.update(local_editor=value.get('local_editor',False),document_version=(current_marker or {}).get('version') or value.get('document_version'))
-        record.update(state=current,groups=memberships,source_count=len(value['sources']),
+        record.update(slide_holds=sum(len((t.get('result') or {}).get('held',[])) for t in tasks if t['stage']=='slides' and t['state']=='complete'),state=current,groups=memberships,source_count=len(value['sources']),
             asset_id=value['sources'][0]['id'] if len(value['sources'])==1 else None,
             batch=head['batch'] if head else None,head_revision=row['revision'],
             editor_href=f'/admin/surmons/{quote(row["item"],safe="")}' if value['editor'] or any(t['stage']=='editor' and t['state']=='complete' for t in tasks) else None,

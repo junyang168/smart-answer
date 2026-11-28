@@ -115,3 +115,21 @@ def test_human_edit_after_delivery_never_restored_to_complete_by_sync(setup):
     assert snapshot(store,root,status='all')['records'][0]['state']=='needs_resolution'
     refresh(store,root,cfg);reconcile_item(store,root,item)
     assert snapshot(store,root,status='all')['records'][0]['state']=='needs_resolution'
+
+
+def test_reviewed_slide_holds_are_partial_delivery_only_for_exact_completed_scope():
+    from backend.pipeline.media_batch.sermon_monitor import state
+    jobs=[{'stage':'editor','state':'complete','live':False},
+          {'stage':'slides','state':'complete','live':False,'result':{'held':[{'id':'held-slide'}]}},
+          {'stage':'delivery','state':'failed','live':False,
+           'error':'ValueError: Important slide candidates remain held; partial delivery'}]
+    assert state({}, {'batch':'current'}, jobs)=='partial_delivery'
+    jobs[-1]['error']='OSError: could not read receipt'
+    assert state({}, {'batch':'current'}, jobs)=='failed'
+    jobs[-1]['error']='ValueError: Important slide candidates remain held; partial delivery'
+    jobs[0]['state']='failed'
+    assert state({}, {'batch':'current'}, jobs)=='failed'
+    jobs[0]['state']='complete';jobs[1]['result']['held']=[]
+    assert state({}, {'batch':'current'}, jobs)=='failed'
+    jobs[1]['state']='unknown_outcome'
+    assert state({}, {'batch':'current'}, jobs)=='unknown_outcome'
