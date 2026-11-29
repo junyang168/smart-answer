@@ -2256,48 +2256,6 @@ function TranscriptProofreader({
                 id={`paragraph-${p.index}`}
                 className={`rounded-xl border bg-white p-4 ${active ? "border-blue-400 ring-1 ring-blue-100" : "border-slate-200"}`}
               >
-                {doc.context.groups
-                  .filter(
-                    (g) =>
-                      !g.hidden &&
-                      g.before_paragraph_id === p.index,
-                  )
-                  .map((g) => {
-                    const thumbAid = doc.context.occurrences[g.slide_id]?.asset_id;
-                    const expanded = inlineSlideOpen && active && activeGroup?.groupId === g.id;
-                    return (
-                      <div key={g.id}>
-                        <button
-                          type="button"
-                          className="mb-3 flex w-full items-center gap-2 rounded-md bg-slate-100 p-2 text-left text-sm"
-                          aria-expanded={expanded}
-                          aria-controls={expanded ? "transcript-inline-slide" : undefined}
-                          onClick={() => {
-                            if (expanded) {
-                              setInlineSlideOpen(false);
-                              return;
-                            }
-                            selectParagraph(p.index);
-                            setActiveGroup({ paragraphId: p.index, groupId: g.id });
-                            setInlineSlideOpen(true);
-                          }}
-                        >
-                          <img
-                            className="h-9 w-14 rounded bg-white object-contain"
-                            alt="投影片錨點"
-                            src={`${base}/assets/${thumbAid}`}
-                          />{" "}
-                          投影片 · 檢視原圖與文字
-                          {groupStatus(g) === "requires_review" && (
-                            <span className="ml-auto rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
-                              需人工核對
-                            </span>
-                          )}
-                        </button>
-                        {expanded && renderSlidePanel(true)}
-                      </div>
-                    );
-                  })}
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <button
                     className="text-blue-700"
@@ -2329,6 +2287,48 @@ function TranscriptProofreader({
                         : "待核對"}
                   </span>
                 </div>
+                {doc.context.groups
+                  .filter(
+                    (g) =>
+                      !g.hidden &&
+                      g.before_paragraph_id === p.index,
+                  )
+                  .map((g) => {
+                    const thumbAid = doc.context.occurrences[g.slide_id]?.asset_id;
+                    const expanded = inlineSlideOpen && active && activeGroup?.groupId === g.id;
+                    return (
+                      <div key={g.id} aria-label={`第 ${i + 1} 段投影片`}>
+                        <button
+                          type="button"
+                          className="mb-3 flex w-full items-center gap-2 rounded-md bg-slate-100 p-2 text-left text-sm"
+                          aria-expanded={expanded}
+                          aria-controls={expanded ? "transcript-inline-slide" : undefined}
+                          onClick={() => {
+                            if (expanded) {
+                              setInlineSlideOpen(false);
+                              return;
+                            }
+                            selectParagraph(p.index);
+                            setActiveGroup({ paragraphId: p.index, groupId: g.id });
+                            setInlineSlideOpen(true);
+                          }}
+                        >
+                          <img
+                            className="h-9 w-14 rounded bg-white object-contain"
+                            alt="投影片錨點"
+                            src={`${base}/assets/${thumbAid}`}
+                          />{" "}
+                          本段投影片 · 檢視原圖與文字
+                          {groupStatus(g) === "requires_review" && (
+                            <span className="ml-auto rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
+                              需人工核對
+                            </span>
+                          )}
+                        </button>
+                        {expanded && renderSlidePanel(true)}
+                      </div>
+                    );
+                  })}
                 {doc.context.transcript_refinement?.issues.filter(q => q.paragraph_id === p.index && q.status === "needs_human").map(q => (
                   <div key={q.id} className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
                     <p className="font-medium">文字疑點：「{q.old}」</p><p className="mt-1">{q.reason}</p>
