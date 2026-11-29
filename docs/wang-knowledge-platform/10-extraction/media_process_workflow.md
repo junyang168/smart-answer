@@ -3,7 +3,7 @@
 > **讀者**：Developer
 > **類型**：流程
 > **狀態**：當前實作方案
-> **與代碼對齊**：2026-11-28（核對到 cee58108）
+> **與代碼對齊**：2026-11-29（本次核對講員標籤排版、清理入口及 Editor／投影片證明；process 串聯沿用既有方案）
 > **權威範圍**：#886 的命令串聯、既有投影片更新與續跑；不改模型提示、內容判準或發布政策
 
 ## 1 入口
@@ -62,3 +62,13 @@ backend/.venv/bin/python -m backend.pipeline.media_batch process \
 `gemini-media-jobs.v1` 已支援 `deliverables: ["transcript_refinement"]`，job 包含 item、expected_version，可選 mode（candidate_only／apply_approved）、paragraph_ids 和 reuse_generation。只取已准入 PNG／Markdown 及明確講解綁定，不讀音訊、不重跑轉錄。既有稿件須由目前認領人啟動；不接管別人的稿件。完整新稿的 editor_draft＋slides 自動接續這一階段，無合格 slide 時記 no_eligible_slide。新稿若需認領，使用現有 claim 權限及版本化操作，不繞過 epoch。
 
 仍使用同一 `media_batch process --manifest ... --config ... --out ... --actor ...`。模型是 Sol subscription 的 v1 生成＋固定獨立複核；保存的相同輸入回答可復用。原子 revision 同時提交正文、來源更動證明、重綁及精確下游交接；不更新公開稿件、不自動重建論證。未決內容只交人工，表面口語雜字作觀察。詳見[聯合精修設計](slide_assisted_transcript_refinement_design.md)。
+
+## 6 講員標籤排版與舊稿清理
+
+轉錄視窗中的臨時 speaker ID 不代表跨視窗換人。相鄰片段已判為 professor 時，`proofreading_speaker_text` 合併展示分區；整段都是教授就不加「教授」標籤。原始 speaker turns 與角色判定仍保留，聽眾插話後教授回答的標籤仍顯示，未明講員不由排版程序重新判為教授。此為確定性排版，不改模型提示、不呼叫模型。
+
+新 layout 帶 `canonical-professor-turns.v2`；實作指紋涵蓋實際排版模組。新程式遇到缺此版本的舊 layout 不會直接當作新版交付；可在獨立輸出目錄從 `layout` 階段重建，復用上游保存回答，零模型呼叫，舊 checkpoint 不改寫。原已凍結的工作仍使用其原 runtime，不暗換正在執行的程式。
+
+既有稿件使用 `backend.pipeline.transcript_speaker_label_cleanup`。命令必須指定 `--root`、精確 `--item`、目前認領人 `--actor`、`--expected-version` 及獨立 `--out`；加 `--apply` 才提交。輸出目錄保留計畫，原命令重跑沿用該計畫及操作回執，不覆寫新版本。舊來源中的完整 speaker turns 必須全為教授，且精確重建舊版程式產生的前綴，才刪除當前稿中相同結構的程式標籤；保留其餘 bytes、人工改字及刪除標記。人工核對過的段落、角色未明、多人對話及標籤結構已改者不自動清理。
+
+清理透過原 Editor 鎖、認領 epoch、版本檢查及多檔 journal 提交；保留原始來源與歷史，附機械變換證明。有效講解綁定與疑點文字 SHA 隨純標籤變換更新，時間、原圖、Markdown、人工裁決與來源 hold 不變。原本缺證明的投影片仍待核，不因清理而取得自動通過。交接標記 `pending_consumers`，不宣稱下游已更新。

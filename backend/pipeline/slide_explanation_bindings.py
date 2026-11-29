@@ -12,7 +12,8 @@ def _valid_provenance(value):
     fields={'model_alignment':('request_sha256','response_sha256','transcript_sha256','slide_evidence_sha256'),
             'saved_model_alignment':('alignment_sha256','transcript_sha256','context_sha256','slide_evidence_sha256'),
             'committed_legacy_alignment_import':('snapshot_sha256','operation_sha256'),
-            'reviewed_transcript_revision':('certificate_sha256','prior_binding_sha256','postimage_sha256')}.get(value.get('basis'))
+            'reviewed_transcript_revision':('certificate_sha256','prior_binding_sha256','postimage_sha256'),
+            'deterministic_speaker_label_normalization':('certificate_sha256','prior_binding_sha256','postimage_sha256')}.get(value.get('basis'))
     return bool(fields and all(isinstance(value.get(k),str) and len(value[k])==64
         and all(c in '0123456789abcdef' for c in value[k]) for k in fields))
 
@@ -48,7 +49,7 @@ def resolve_explanation_bindings(item,rows,context,committed_imports):
     explicit={sid for sid,occ in context['occurrences'].items() if 'explanation_binding' in occ}
     for record in committed_imports:
         snapshot=record['snapshot'];old=snapshot['context']
-        imported={t['id'] for t in snapshot.get('change_targets',[]) if t.get('kind') in ('attach_visual_slides','preserve_visual_slides')}
+        imported={t['id'] for t in snapshot.get('change_targets',[]) if t.get('kind') in ('attach_visual_slides','preserve_visual_slides','preserve_slide_explanations')}
         old_visible={str(p['index']):p for p in spoken_source_rows(snapshot['script'])}
         for group in old['groups']:
             if group['id'] not in imported or group.get('hidden'):continue

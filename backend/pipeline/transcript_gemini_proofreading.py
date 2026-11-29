@@ -20,7 +20,7 @@ from backend.pipeline.slide_change_pilot import file_sha, object_sha, read_json,
 from backend.pipeline.slide_pilot_models import VisionReviewer
 from backend.pipeline.slide_visual_evidence import check_schema, obj
 from backend.pipeline.transcript_proofreading_layout import (
-    mark_repetition, proofreading_blocks, proofreading_speaker_text,
+    mark_repetition, proofreading_blocks, proofreading_speaker_text, SPEAKER_DISPLAY_POLICY,
 )
 
 STAGES = ("transcribe", "flash", "timing", "speakers", "repetitions", "layout")
@@ -206,7 +206,7 @@ def editor_layout(blocks, roles, proposals, protected=None):
             timing_review = bool(cues[0].get("timing_review") or closing.get("timing_review"))
         rows.append({**block, "index": key, "text": text, "cues": cues, "speaker_turns": turns,
                      "timing_review": timing_review})
-    return {"paragraphs": rows, "repetitions_marked": marked}
+    return {"paragraphs": rows, "repetitions_marked": marked, "speaker_display_policy": SPEAKER_DISPLAY_POLICY}
 
 
 def run(cues, media, out, *, start=None, prior=None, protected=None, aligner=None, speaker_name=None, through=None):
@@ -309,6 +309,8 @@ def _run(cues, media, out, *, start=None, prior=None, protected=None, aligner=No
             raise ValueError(f"Invalid {stage} checkpoint")
         if stage == "timing" and saved["value"].get("segmentation") != "combined-punctuation-start-timing.v3":
             raise ValueError("Legacy timing checkpoint: restart at timing in a new output directory")
+        if stage == "layout" and saved["value"].get("speaker_display_policy") != SPEAKER_DISPLAY_POLICY:
+            raise ValueError("Legacy speaker layout checkpoint: restart at layout in a new output directory (no model calls)")
         save_json(checkpoint, saved)
         outputs[stage] = saved["value"]
         if stage == through:
