@@ -2,8 +2,8 @@
 
 > **讀者**：負責人、Developer
 > **類型**：流程
-> **狀態**：負責人已回覆「確認 Criteria 與 Key，執行一輪」；首輪執行中，尚未宣告結果
-> **與代碼對齊**：2026-11-29 核對到 072de4a0 的只讀校準入口及測試；歷史兩次試驗不改寫
+> **狀態**：首輪完成；原 Key 草案已確認；結果另見日期記錄，v1 未直接啟用
+> **與代碼對齊**：2026-11-29；072de4a0 凍結呼叫入口，df1d39b5 修正評分並原答重評；歷史兩次試驗不改寫
 > **權威範圍**：#886 的一次有界、只讀 prompt 調整試驗；不修改正式逐字稿
 
 ## 1 目的與比較
@@ -54,3 +54,5 @@ v1 只有在開發集所針對的缺陷改善、保留集未退步且沒有新�
 先完成負責人的 Criteria／Key 確認，再實作與測試擴大校準入口。正常回放零新增呼叫；全程零正式稿件寫入。結果交付包括每個 prompt 的全文及 SHA、失敗類別／修訂假設、首稿逐例差異、保留集分數、獨立複核結果與採用／保留舊版的理由。試驗記錄另立日期文檔，不把尚未得到的改善寫成已完成。
 
 只讀執行入口：`backend/.venv/bin/python -m backend.pipeline.slide_transcript_prompt_calibration --out <凍結目錄> --database-url <既有媒體佇列 DSN> baseline`；完成開發集失敗分析並凍結一份 tuning-decision.json 及 prompt-v1.txt 後執行 `candidate`，固定入選版本與 comparison.json 後執行 `review`。同階段回放讀取既有回執，不再次 dispatch。
+
+首輪結果見[16 段校準記錄](slide_assisted_transcript_prompt_calibration_20261129.md)。歷史批次使用保存的 runtime/slide_transcript_prompt_calibration.py 回放；修正後代碼拒絕以不同 code SHA 冒充原 intent，不直接用新版入口重開同一批。
