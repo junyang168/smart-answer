@@ -289,9 +289,9 @@ class ReviewStore:
                 **self.target_shas(rows, context),
             }
 
-    def slide_review_status(self, item, rows, context):
+    def slide_review_status(self, item, rows, context, *, committed_imports=None):
         from .slide_review_policy import slide_review_status
-        return slide_review_status(self, item, rows, context)
+        return slide_review_status(self, item, rows, context, committed_imports=committed_imports)
 
     def document_value(self, rows, c):
         return {"script": rows, "context": c, **self.target_shas(rows, c)}

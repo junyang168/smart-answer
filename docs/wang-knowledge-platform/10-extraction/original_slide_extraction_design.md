@@ -36,7 +36,9 @@
 | `item`、`event_id`、`asset_id` | 原講、原事件及原資產；不跨講按相似序號合併事件 |
 | `source_video_sha256`、`image_sha256` | 原影片及擷取 PNG bytes 的 SHA；相同 PNG 可共用資產，事件仍獨立 |
 | `time_ms`、`capture_ms` | 換頁事件時間與實際取圖時間，分開保存 |
-| `paragraph_bindings` | 原 paragraph ID、當次提供的可見正文 SHA；另保留排版錨點 `before_paragraph_id`，不能把排版位置冒充解說範圍 |
+| `paragraph_bindings` | 有來源證明的講解段落候選：原 paragraph ID、可見口述正文及 SHA、時間、對齊說明與來源；沒有證明時為空 |
+| `before_paragraph_id`、`layout_anchor` | 圖片的展示位置及該處文字，與講解段落分開；移動展示位置不移動原講解綁定 |
+| `explanation_binding`、`explanation_status` | 原講解對齊的事件／圖片／段落／文字／時間版本及證明，狀態為 `aligned_candidate` 或 `unbound`；不是人工判定，也不把對齊說明冒充教授原話 |
 | `png_asset` | 經認證的資產引用、`image/png`、SHA 和尺寸；API 由來源端處理路徑，不向消費端洩漏絕對磁碟路徑 |
 | `kind`、`input_form` | `text`／`diagram`；`reviewed_markdown`／`original_png`／`original_png_with_reviewed_markdown` |
 | `markdown` | 下游僅接最終可用文字與原 UTF-8 SHA；初稿、修訂原答及差異留在上游審核資料，圖解可為 null |
@@ -58,6 +60,10 @@ Editor 的主要圖片及縮圖均用原始 PNG，能放大、回原片及跳到
 分類、初稿、覆核分別保存精確圖片 bytes／SHA、提示、schema、模型、傳輸與回答。重試先驗證原請求及回答，只重放已保存結果。unknown 不因新流程重送，舊 intent、預算、拒絕及未知記錄不重置。正式首輪 Eval 沿用已授權的 subscription 工作，凍結獨立的 49 頁來源清單及 Key v3，最多 96 次呼叫、USD 8 保守入場預留（並非 API 帳單），不增加或重置原 2022 批次預算。原批次、未知記錄與正常內容輪次不混用。
 
 接入前核對來源影片、事件／PNG、正文及 Editor 版本。來源漂移、SVG 歷史檔或他人編輯不能被新匯入覆蓋。穩定事件定位及原資產不變時，派生稿可另存版本，匯入仍由既有版本化操作一次提交並回讀。
+
+講解綁定必須從原模型對齊結果一路保留至 Editor 匯入及 API，包含被解說段落的可見口述 SHA、時間、事件及圖片 SHA。讀取時核對原提交快照與當前相關來源，不能只憑 `alignment_provenance` 欄位存在就把當前插入位置當講解段落。歷史匯入曾將 `aligned_paragraph_id`、`helps_reader_understand` 保存成 group 的位置及說明，可從有有效回執的原匯入快照還原；不得從當前可編輯的位置反推。無完整證明、來源已改或綁定未經提交的資料維持 `unbound`。API 分別報材料事件、展示位置及講解綁定數量。
+
+相關回歸與真實來源回放見[講解段落綁定回歸修復記錄](original_slide_explanation_binding_regression_20261128.md)。
 
 ## 6 Eval
 

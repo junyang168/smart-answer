@@ -41,6 +41,10 @@ def produce(video, out, source):
 def assemble(run,snap,out):
     """Replay exact saved materials and decisions. No SVG renderer or fidelity-model calls."""
     paragraph_ids=read_json(out/'context.json')['paragraph_bindings']
+    from backend.pipeline.source_projection import spoken_source_rows
+    from backend.pipeline.slide_explanation_bindings import make_explanation_binding
+    script=read_json(out/'script.json')
+    spoken={str(p['index']):p for p in spoken_source_rows(script.get('script',[]) if isinstance(script,dict) else script)}
     selected=[];occurrences=[];assets={};reports=[];seen=set()
     for part in sorted(run.glob('part-*')):
         evidence=read_json(part/'evidence/slide_evidence.json')
@@ -74,11 +78,21 @@ def assemble(run,snap,out):
                 prior=assets.get(a['asset_id'])
                 if prior is not None and prior!=asset:raise ValueError('Same PNG has conflicting reviewed materials')
                 assets[a['asset_id']]=asset
+                explanation=b.get('explanation_binding')
+                pid=b['aligned_paragraph_id']
+                if not explanation and pid in spoken:
+                    explanation=make_explanation_binding(None,occ,a,pid,spoken[pid]['text'],paragraph_ids[pid],
+                        b['helps_reader_understand'],{'basis':'saved_model_alignment',
+                            'alignment_sha256':file_sha(part/'alignment/editor_slide_bindings.json'),
+                            'transcript_sha256':decisions['transcript_sha256'],
+                            'context_sha256':decisions['context_sha256'],
+                            'slide_evidence_sha256':decisions['slide_evidence_sha256']})
                 selected.append({**b,'time_ms':occ['time_ms'],'capture_ms':occ['capture_ms'],
                                  'original_image':asset['original_image'],'source_role':'visual_source_candidate',
                                  'alignment_provenance':{'transcript_sha256':decisions['transcript_sha256'],
                                      'slide_evidence_sha256':decisions['slide_evidence_sha256'],
-                                     'paragraph_id':b['aligned_paragraph_id']}})
+                                     'paragraph_id':b['aligned_paragraph_id']},
+                                 **({'explanation_binding':explanation} if explanation else {})})
                 occurrences.append(occ);reason='attached'
             reports.append({'event_id':sid,'time_ms':occ['time_ms'],'capture_ms':occ['capture_ms'],
                             'reason':reason,'paragraph':b.get('aligned_paragraph_id'),

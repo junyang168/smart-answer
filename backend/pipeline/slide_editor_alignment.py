@@ -481,6 +481,14 @@ def align_and_filter_important_slides(
     assets_by_id = {a["asset_id"]: a for a in collection["assets"]}
     script_path, resolved_ctx = _resolve_editor_paths(transcript_path, context_path)
     paragraphs = load_transcript_paragraphs(script_path, context_path=resolved_ctx)
+    from backend.pipeline.source_projection import spoken_source_rows
+    from backend.pipeline.slide_explanation_bindings import make_explanation_binding
+    transcript=read_json(script_path)
+    source_rows=transcript.get('script') if isinstance(transcript,dict) else transcript
+    if source_rows is None:source_rows=[{'index':p['paragraph_id'],'text':p['text']} for p in paragraphs]
+    spoken={str(p['index']):p for p in spoken_source_rows(source_rows)}
+    paragraph_times={p['paragraph_id']:p for p in paragraphs}
+    source_item=(read_json(resolved_ctx).get('source_metadata') or {}).get('item') if resolved_ctx else None
     occurrences = collection["occurrences"]
     if not occurrences:
         raise ValueError("No slide occurrences to align")
@@ -576,6 +584,14 @@ def align_and_filter_important_slides(
                 else "excluded"
             )
             asset = assets_by_id[occ["asset_id"]]
+            explanation=None
+            pid=row.get('aligned_paragraph_id')
+            if is_important and pid in spoken and row.get('helps_reader_understand'):
+                explanation=make_explanation_binding(source_item,occ,asset,pid,spoken[pid]['text'],
+                    paragraph_times[pid],row['helps_reader_understand'],
+                    {'basis':'model_alignment','request_sha256':object_sha(request),'response_sha256':object_sha(raw),
+                     'transcript_sha256':file_sha(script_path),'slide_evidence_sha256':file_sha(evidence_path),
+                     'model':model_name,'provider':provider})
             decisions.append({
                 **row,
                 "important": is_important,
@@ -585,6 +601,7 @@ def align_and_filter_important_slides(
                 "asset_id": occ["asset_id"],
                 "svg_path": asset["svg"]["path"] if asset.get("svg") else None,
                 "original_image": asset["original_image"],
+                **({'explanation_binding':explanation} if explanation else {}),
             })
         calls.append({"request_sha256": object_sha(request), **usage})
 
@@ -648,6 +665,9 @@ def import_bindings_to_review(
 
     with store.lock(item):
         rows, context = store.load(item)
+        from backend.pipeline.source_projection import spoken_source_rows
+        from backend.pipeline.slide_explanation_bindings import valid_explanation_binding
+        visible_paragraphs={str(p['index']):p for p in spoken_source_rows(rows)}
         request = {
             "version": expected_version if expected_version is not None else digest(store.document_value(rows, context)),
             "operation_id": op_id,
@@ -693,6 +713,20 @@ def import_bindings_to_review(
                         raise ValueError(f"Conflicting attachment file {aid}/{name}")
                 if aid in context.get("visual_assets", {}):
                     raise ValueError(f"Existing Editor asset {aid} is already in use")
+
+        evidence_assets={a['asset_id']:a for a in evidence['assets']}
+        explanations={}
+        for b in bindings_doc['bindings']:
+            if b.get('explanation_binding') is None:continue
+            explanation=copy.deepcopy(b['explanation_binding'])
+            if explanation.get('item') is None:explanation['item']=item
+            old_occ=evidence_occ_by_id.get(b['event_id'],{})
+            capture=b.get('capture_ms') if b.get('capture_ms') is not None else old_occ.get('capture_ms',b['time_ms'])
+            occurrence={'asset_id':b['asset_id'],'time_ms':b['time_ms'],'capture_ms':capture}
+            if not valid_explanation_binding(explanation,item,b['event_id'],occurrence,evidence_assets[b['asset_id']],
+                    visible_paragraphs,context['paragraph_bindings']):
+                raise ValueError('Stale or mismatched slide explanation binding')
+            explanations[b['event_id']]=explanation
 
         assets_out = review_dir / "assets"
         assets_out.mkdir(parents=True, exist_ok=True)
@@ -743,6 +777,7 @@ def import_bindings_to_review(
                 "capture_ms": capture_ms,
                 **({"alignment_provenance": b["alignment_provenance"]} if b.get("alignment_provenance") else {}),
             }
+            if sid in explanations:next_occurrences[sid]['explanation_binding']=explanations[sid]
             para = b.get("aligned_paragraph_id")
             if para not in valid_paragraphs:
                 para = None

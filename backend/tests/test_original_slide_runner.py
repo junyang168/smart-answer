@@ -12,7 +12,7 @@ def fixture(tmp_path):
     image = part / 'evidence/original.png'
     image.parent.mkdir(parents=True)
     image.write_bytes(b'exact saved PNG bytes')
-    save_json(out / 'script.json', {'paragraphs': ['unchanged words']})
+    save_json(out / 'script.json', [{'index':'p1','text':'原文'}])
     save_json(out / 'context.json', {'paragraph_bindings': {'p1': {'start_ms': 0}}})
     save_json(part / 'evidence/slide_evidence.json', {
         'source_video_sha256': 'source', 'policy': POLICY,
@@ -34,6 +34,8 @@ def fixture(tmp_path):
 def test_replay_rejects_timeline_drift_even_when_transcript_text_is_unchanged(tmp_path):
     run, out, part = fixture(tmp_path)
     assert assemble(run, {'source': 'source'}, out) == 1
+    explanation=read_json(out/'editor_slide_bindings.json')['bindings'][0]['explanation_binding']
+    assert explanation['paragraph_id']=='p1' and explanation['provenance']['basis']=='saved_model_alignment'
     save_json(out / 'context.json', {'paragraph_bindings': {'p1': {'start_ms': 9000}}})
     with pytest.raises(ValueError, match='context or timeline changed'):
         assemble(run, {'source': 'source'}, out)
