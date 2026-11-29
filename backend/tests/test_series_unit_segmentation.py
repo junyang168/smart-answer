@@ -9,7 +9,12 @@ from backend.pipeline import series_unit_segmentation as seg
 
 def _write_lecture(tmp_path: Path, name: str, texts: list[str]) -> Path:
     path = tmp_path / f"{name}.json"
-    doc = {"script": [{"index": i + 1, "text": t} for i, t in enumerate(texts)]}
+    from backend.pipeline import argument_source
+    paragraphs = [dict(paragraph_id=str(i + 1), text=t, start_ms=None, end_ms=None,
+                       timing_status="unresolved") for i, t in enumerate(texts)]
+    doc = dict(schema_version=argument_source.SCHEMA_VERSION, item=f"src-{name}",
+               paragraphs=paragraphs, source_body_sha256=argument_source._sha256_json(paragraphs),
+               visual_content_sha256=None, visual_source_attestations={}, visual_blocks=[])
     path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     return path
 
@@ -222,7 +227,9 @@ def test_cross_vendor_seam_verify_catches_silent_cut_and_ruling_staleness_is_per
     ruling_path.write_text(json.dumps(split_seg, ensure_ascii=False), encoding="utf-8")
     p2_path = Path(series.lectures[1].spec.path)
     doc2 = json.loads(p2_path.read_text(encoding="utf-8"))
-    doc2["script"][2]["text"] += "（修訂錯字）"
+    doc2["paragraphs"][2]["text"] += "（修訂錯字）"
+    from backend.pipeline import argument_source
+    doc2["source_body_sha256"] = argument_source._sha256_json(doc2["paragraphs"])
     p2_path.write_text(json.dumps(doc2, ensure_ascii=False), encoding="utf-8")
     reloaded = seg.load_series("test-series", [lec.spec for lec in series.lectures])
     statuses = seg.evaluate_ruling_staleness(reloaded, ruling_path)
@@ -244,3 +251,66 @@ def test_validate_segmentation_normalizes_unit_ids_and_enforces_72k_default(tmp_
     }
     validated = seg.validate_segmentation(series, raw)
     assert [u["unit_id"] for u in validated["units"]] == ["U01", "U02"]
+
+
+def test_native_slides_reach_cards_segmentation_and_seam_verifier(tmp_path):
+    from base64 import b64encode
+    from hashlib import sha256
+
+    series = _make_two_lecture_series(tmp_path)
+    png = b"\x89PNG\r\n\x1a\nfixture"
+    markdown = "【綠】詞語比較【/綠】"
+    specs = [lec.spec for lec in series.lectures]
+    for spec, paragraph_id, form, binary in [
+        (specs[0], "3", "reviewed_markdown", False),
+        (specs[1], "3", "original_png", True),
+    ]:
+        source = json.loads(spec.path.read_bytes())
+        payload = png if binary else markdown.encode()
+        slide = dict(item=spec.source_id, event_id="event", time_ms=100,
+                     input_form=form, payload_sha256=sha256(payload).hexdigest(),
+                     paragraph_bindings=[{"paragraph_id": paragraph_id}])
+        slide.update({"png_base64": b64encode(png).decode()} if binary else {"markdown": markdown})
+        if not binary:
+            slide["paragraph_bindings"].append({"paragraph_id": "1"})
+        source["native_slides"] = {"events": [slide]}
+        spec.path.write_text(json.dumps(source, ensure_ascii=False))
+    series = seg.load_series("test-series", specs)
+    calls = []
+
+    class Client:
+        model = "offline fixture"
+
+        def generate_json(self, *, system_prompt, user_prompt, json_schema, image_paths=()):
+            payload = json.loads(user_prompt)
+            calls.append((payload["slides"], [path.read_bytes() for path in image_paths]))
+            if json_schema is seg.STEP1_SCHEMA:
+                return {"cards":[{"pk":row["pk"],"summary":"講解",
+                                  "is_pure_shell":row["pk"] in {"L2-S0001","L2-S0002"}}
+                                 for row in payload["paragraphs"]]}
+            if json_schema is seg.STEP2_SCHEMA:
+                return {"units":[
+                    {"unit_id":"U01","title":"一","passage":"","cross_lecture":False,
+                     "seam_evidence":None,"ranges":["L1-S0001..L1-S0003"]},
+                    {"unit_id":"U02","title":"二","passage":"","cross_lecture":False,
+                     "seam_evidence":None,"ranges":["L2-S0003..L2-S0004"]}],
+                    "non_argument_paragraphs":[{"pk":"L2-S0001","reason":"logistics"},{"pk":"L2-S0002","reason":"prayer"}]}
+            return {"should_merge":False,"severity":"none","reason":"fixture","evidence_quote":"fixture"}
+
+    client = Client()
+    cards = seg.build_paragraph_cards(series, client, tmp_path, max_workers=1)
+    split = seg.segment_series(series, cards, client, tmp_path)
+    seg.verify_split_seams(series, split, cards, client, tmp_path)
+    m, p = calls[:2]
+    assert m[1] == [] and m[0][0]["markdown"] == markdown
+    assert m[0][0]["paragraph_keys"] == ["L1-S0001","L1-S0003"]
+    assert not cards["L1"][0]["is_pure_shell"] and "L1-S0001" not in series.empty_pks
+    assert p[1] == [png] and p[0][0]["paragraph_keys"] == ["L2-S0003"]
+    for slides, images in calls[2:]:
+        assert images == [png]
+        assert [s["paragraph_keys"] for s in slides] == [["L1-S0003"],["L2-S0003"]]
+        assert slides[0]["markdown"] == markdown and slides[1]["attachment_index"] == 1
+    assert len(calls) == 4
+    assert cards["L1"][-1]["slide_event_ids"] == ["event"]
+    assert seg.build_paragraph_cards(series, client, tmp_path, max_workers=1) == cards
+    assert len(calls) == 4

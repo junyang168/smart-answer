@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -6,33 +7,35 @@ import pytest
 from backend.pipeline import series_unit_pipeline as P
 
 
-def _write_lecture(path: Path, texts: list[str]) -> Path:
-    doc = {"script": [{"index": i + 1, "text": t} for i, t in enumerate(texts)]}
-    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-    return path
+def _write_catalog(root, items):
+    config = root / "config"
+    config.mkdir()
+    (config / "sermon_series.json").write_text(json.dumps([
+        {"id": "2016 NYSC 專題：馬太福音釋經（五）", "sermons": items}]))
+    for item in items:
+        script = root / "script_review" / f"{item}.json"
+        script.parent.mkdir(exist_ok=True)
+        script.write_text(json.dumps([{"index": "71", "text": "第一講重點論述。"}]))
+        context = root / "transcript_review" / item / "context.json"
+        context.parent.mkdir(parents=True)
+        context.write_text(json.dumps({"script_sha256": hashlib.sha256(script.read_bytes()).hexdigest()}))
 
 
-def test_discover_lecture_specs_sorts_naturally(tmp_path):
-    pub = tmp_path / "script_published"
-    pub.mkdir()
-    _write_lecture(pub / "2016 NYSC 專題：馬太福音釋經（五）3.json", ["c"])
-    _write_lecture(pub / "2016 NYSC 專題：馬太福音釋經（五）1.json", ["a"])
-    _write_lecture(pub / "2016 NYSC 專題：馬太福音釋經（五）2.json", ["b"])
-
+def test_discover_lecture_specs_uses_catalog_order_and_api_items(tmp_path):
+    items = ["第二", "第一", "第三"]
+    _write_catalog(tmp_path, items)
     title, specs = P.discover_lecture_specs("2016-nysc-matthew-5", data_base_dir=tmp_path)
     assert title == "2016 NYSC 專題：馬太福音釋經（五）"
     assert [s.lecture for s in specs] == ["L1", "L2", "L3"]
-    assert [s.path.name for s in specs] == [
-        "2016 NYSC 專題：馬太福音釋經（五）1.json",
-        "2016 NYSC 專題：馬太福音釋經（五）2.json",
-        "2016 NYSC 專題：馬太福音釋經（五）3.json",
-    ]
+    assert [s.source_id for s in specs] == items
+    assert [json.loads(s.path.read_bytes())["item"] for s in specs] == items
+    with pytest.raises(ValueError, match="complete series"):
+        P.discover_lecture_specs("2016-nysc-matthew-5", tmp_path, lecture_paths=[Path("第一.json")])
 
 
 def test_phase_a_runs_without_opus_and_phase_b_reuses_stage1(tmp_path, monkeypatch):
-    pub = tmp_path / "script_published"
-    pub.mkdir()
-    l1 = _write_lecture(pub / "2016 NYSC 專題：馬太福音釋經（五）1.json", ["第一講重點論述。"])
+    item = "2016 NYSC 專題：馬太福音釋經（五）1"
+    _write_catalog(tmp_path, [item])
 
     opus_calls = []
 
@@ -58,7 +61,7 @@ def test_phase_a_runs_without_opus_and_phase_b_reuses_stage1(tmp_path, monkeypat
         lambda series, cards, client, cache_dir: {
             "version": "series_unit_segmentation_v1",
             "series": series.series_name,
-            "sources": [{"lecture": "L1", "source_id": "2016 NYSC 專題：馬太福音釋經（五）1", "file": str(l1), "sha256": "0" * 64, "body_sha256": "1" * 64}],
+            "sources": [{"lecture": "L1", "source_id": "2016 NYSC 專題：馬太福音釋經（五）1", "file": str(series.lectures[0].spec.path), "sha256": series.lectures[0].file_sha256, "body_sha256": series.lectures[0].body_sha256}],
             "units": [{"unit_id": "U01", "title": "單元一", "passage": "太 1", "cross_lecture": False, "seam_evidence": None, "ranges": ["L1-S0001"]}],
             "non_argument_paragraphs": [],
         },
@@ -166,3 +169,45 @@ def test_quota_waiting_client_sleeps_on_quota_and_retries():
         "stage2_judge_artifacts__quota_1",
         "stage2_judge_artifacts__retry_1_1",
     ]
+
+
+def test_explicit_filename_cannot_bypass_the_api(tmp_path):
+    from backend.api.sc_api.transcript_review import ReviewError
+
+    old_file = tmp_path / "script_published" / "missing.json"
+    old_file.parent.mkdir()
+    old_file.write_text('{"script": [{"text":"obsolete"}]}')
+    with pytest.raises(ReviewError, match="圖文審核資料"):
+        P.discover_lecture_specs("missing-series", tmp_path, lecture_paths=[old_file])
+
+
+def test_saved_segmentation_requires_current_api_sources(tmp_path):
+    _write_catalog(tmp_path, ["one"])
+    series_dir = tmp_path / "unit_argument_series" / "2016-nysc-matthew-5"
+    series_dir.mkdir(parents=True)
+    (series_dir / "segmentation.json").write_text(json.dumps({
+        "sources": [{"lecture": "L1", "source_id": "one", "sha256": "0" * 64}]}))
+    with pytest.raises(ValueError, match="differs from current series API sources"):
+        P.run_phase_a("2016-nysc-matthew-5", data_base_dir=tmp_path, gpt_client=object())
+
+
+def test_segment_cli_prepares_manifests_without_generating_units(tmp_path, monkeypatch):
+    called = []
+    def prepare(series, **kwargs):
+        called.append((series, kwargs["offline_dir"], kwargs["include_unconfirmed"]))
+        return {"U01": tmp_path / "U01" / "unit-manifest.json"}
+    monkeypatch.setattr(P, "prepare_series_units", prepare)
+    monkeypatch.setattr(P, "run_phase_a", lambda *a, **kw: pytest.fail("unexpected generation"))
+    assert P.main(["--series", "eight", "--phase", "segment", "--offline-dir", str(tmp_path),
+                   "--include-unconfirmed"]) == 0
+    assert called == [("eight", tmp_path, True)]
+
+
+def test_unit_manifest_rejects_raw_script_even_with_matching_hash(tmp_path):
+    path = tmp_path / "old.json"
+    path.write_text('{"script": [{"text": "old"}]}')
+    manifest = tmp_path / "unit-manifest.json"
+    manifest.write_text(json.dumps({"sources": [{"source_id": "old", "file": path.name,
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "ranges": [{"first": "S0001", "last": "S0001"}]}]}))
+    with pytest.raises(ValueError, match="Unsupported argument source schema"):
+        P.unit_plan.read_unit(manifest)

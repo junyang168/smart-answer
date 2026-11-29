@@ -334,13 +334,14 @@ def check_shape(value, spec):
         for v in value: check_shape(v, spec['items'])
 
 
-def call(root, ports, task, content, contract, prompt, source_check):
+def call(root, ports, task, content, contract, prompt, source_check, *, image_paths=None):
     request = {'identity': ports.identity['gpt'], 'system': prompt,
                'input': {'task': task, **content}, 'schema': contract}
     source_check()
     if len(json.dumps(request, ensure_ascii=False).encode()) > f.GPT_BYTES:
         raise ValueError('complete creation task exceeds payload limit; split source group, never truncate')
-    result = e.recorded_call(root, 'gpt', request, ports.repair,
+    repair = ports.repair if not image_paths else lambda req: ports.repair(req, image_paths=image_paths)
+    result = e.recorded_call(root, 'gpt', request, repair,
                              preflight=getattr(ports, 'preflight', None),gpt_max_bytes=f.GPT_BYTES)
     source_check(); check_shape(result, contract['schema'])
     return deepcopy(result)
@@ -721,6 +722,16 @@ def run(source_id, source_path, root, ports, *, groups=None, compact_audit=False
     with (root/'creation.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         path = Path(source_path).resolve(); raw = path.read_bytes(); source = json.loads(raw)
+        if unit_context_dir is not None:
+            from backend.pipeline.argument_source import project_argument_source
+            api_source = project_argument_source(source)
+            if source["item"] != source_id:
+                raise ValueError("unit context source item mismatch")
+            if api_source.visual_blocks:
+                raise ValueError("use --unit-argument to generate Claims and Evidence with API slides")
+            # This older single-lecture compiler needs script-shaped rows. The
+            # parent file and the unit plan remain bound to the API snapshot.
+            source = {"script": list(api_source.spoken_rows)}
         projection = project_script(source.get('script', []))
         # #812: only a diagram attested as his (professor_displayed_or_drawn_visual_source)
         # may enter; an unattested or editorial one stops the run here.

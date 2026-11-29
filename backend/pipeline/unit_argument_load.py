@@ -15,6 +15,7 @@ Before writing a ChangeSet into ``wang_knowledge``, this loader enforces:
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -136,6 +137,68 @@ def verify_unit_gates(
     }
 
 
+NATIVE_FORMS = {"reviewed_markdown", "original_png"}
+
+
+def _edge_basis(edge: dict[str, Any]) -> tuple[str, tuple[int, ...]]:
+    """Two edges between the same nodes are distinct reasons when their reason or cited positions differ."""
+    return str(edge.get("reason") or ""), tuple(int(p) for p in edge.get("at") or [])
+
+
+def _native_slides(unit_data: dict[str, Any], sentences: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
+    """The unit's frozen slide list keyed by (source_id, locator); older candidates name no source_id."""
+    owners: dict[str, set[str]] = {}
+    for s in sentences:
+        if s.get("native_slide"):
+            owners.setdefault(str(s["visual_locator"]), set()).add(str(s["source_id"]))
+    slides: dict[tuple[str, str], dict[str, Any]] = {}
+    for slide in unit_data.get("native_slide_sources") or []:
+        locator = str(slide["locator"])
+        sid = slide.get("source_id")
+        if sid is None:
+            if len(owners.get(locator, ())) != 1:
+                raise ValueError(f"native slide {locator} cannot be tied to exactly one lecture")
+            sid = next(iter(owners[locator]))
+        key = (str(sid), locator)
+        if key in slides:
+            raise ValueError(f"native slide listed twice: {key}")
+        slides[key] = slide
+    return slides
+
+
+def _native_fragment(slides: dict[tuple[str, str], dict[str, Any]], descriptor: dict[str, Any],
+                     sid: str, locator: str, head: dict[str, Any]) -> dict[str, Any]:
+    """One showing of one native slide as a visual SourceFragment, checked against the unit's frozen list."""
+    slide = slides.get((sid, locator))
+    if slide is None:
+        raise ValueError(f"slide {sid} {locator} is not in this unit's frozen slide list")
+    form = slide.get("input_form")
+    if form not in NATIVE_FORMS or locator != f"slide:{slide['event_id']}":
+        raise ValueError(f"unsupported or mislabelled native slide {sid} {locator}")
+    bound = [str(b["paragraph_id"]) for b in slide.get("paragraph_bindings") or []]
+    if str(head.get("paragraph_id")) not in bound:
+        raise ValueError(f"slide {sid} {locator} is not bound to paragraph {head.get('paragraph_id')}")
+    if form == "reviewed_markdown":
+        text = str(slide.get("markdown") or "")
+        if not text or hashlib.sha256(text.encode()).hexdigest() != slide["payload_sha256"]:
+            raise ValueError(f"slide Markdown changed after the run: {sid} {locator}")
+        excerpt = text
+    else:
+        png = base64.b64decode(slide["png_base64"], validate=True)
+        if hashlib.sha256(png).hexdigest() != slide["payload_sha256"]:
+            raise ValueError(f"slide PNG changed after the run: {sid} {locator}")
+        excerpt = ""  # the PNG is the source; any reading of it belongs to Evidence
+    return dict(
+        source_modality="visual", visual_locator=locator, verbatim_excerpt=excerpt,
+        visual_event_id=slide["event_id"], visual_input_form=form,
+        visual_material_sha256=slide["material_sha256"], visual_payload_sha256=slide["payload_sha256"],
+        visual_asset_id=slide.get("asset_id"), visual_time_ms=slide["time_ms"],
+        visual_capture_ms=slide.get("capture_ms"), visual_paragraph_bindings=slide["paragraph_bindings"],
+        visual_native_version=descriptor.get("native_slide_version"),
+        visual_screening_sha256=descriptor.get("slide_screening_sha256"),
+    )
+
+
 def unit_argument_to_package(
     unit_data: dict[str, Any],
     *,
@@ -154,7 +217,10 @@ def unit_argument_to_package(
     if not sources:
         raise ValueError("unit-argument.json has no sources")
 
+    if any(src.get("preview") for src in sources):
+        raise ValueError("offline preview sources cannot be loaded into the repository")
     source_documents: list[dict[str, Any]] = []
+    visual_by_key = {}
     source_body_sha_by_id: dict[str, str] = {}
     source_idx_by_id: dict[str, int] = {}
     for idx, src in enumerate(sources, start=1):
@@ -176,37 +242,51 @@ def unit_argument_to_package(
             }
         )
 
-    # Group sentences by (source_id, paragraph) into deterministic SourceFragments.
+        if src.get("visual_sources"):
+            source_documents[-1].update(
+                visual_sources=src["visual_sources"], visual_content_sha256=src["visual_content_sha256"],
+                visual_source_attestations=[{"locator": k, "raw_sha256": v}
+                                            for k, v in src["visual_attestations"].items()])
+            visual_by_key.update({(sid, b["locator"]): b for b in src["visual_sources"]})
+
     sentences = unit_data.get("sentences") or []
-    sent_by_id: dict[str, dict[str, Any]] = {}
+    native_slides = _native_slides(unit_data, sentences)
+    descriptor_by_id = {str(src["source_id"]): src for src in sources}
     para_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    keys_by_position = []
     for s in sentences:
-        sent_id = str(s["sentence_id"])
-        sent_by_id[sent_id] = s
-        sid = str(s["source_id"])
-        para = str(s.get("paragraph") or "P0")
-        para_groups.setdefault((sid, para), []).append(s)
+        key = (str(s["source_id"]), str(s.get("visual_locator") or s.get("paragraph") or "P0"))
+        para_groups.setdefault(key, []).append(s)
+        keys_by_position.append(key)
 
     source_fragments: list[dict[str, Any]] = []
     frag_id_by_para: dict[tuple[str, str], str] = {}
     first_frag_by_source: dict[str, str] = {}
     for (sid, para), items in para_groups.items():
-        sidx = source_idx_by_id.get(sid, 0)
+        sidx = source_idx_by_id[sid]
         frag_id = f"{ns}-FR-{sidx}-{para}"
         frag_id_by_para[(sid, para)] = frag_id
         first_frag_by_source.setdefault(sid, frag_id)
-        excerpt = "".join(str(it.get("text") or "") for it in items).strip() or " "
-        source_fragments.append(
-            {
-                "fragment_id": frag_id,
-                "source_id": sid,
-                "paragraph_key": para,
-                "verbatim_excerpt": excerpt,
-                "source_sha256": source_body_sha_by_id.get(sid, ""),
-                "anchor_state": "resolved",
-                "review_status": review_status,
-            }
-        )
+        head = items[0]
+        fragment = dict(fragment_id=frag_id, source_id=sid, paragraph_key=para,
+                        source_sha256=source_body_sha_by_id[sid], anchor_state="resolved",
+                        review_status=review_status)
+        if "paragraph_id" in head:
+            fragment.update(source_segment_index=head["paragraph_id"], media_time=head["time"])
+        if head.get("native_slide"):
+            fragment.update(_native_fragment(native_slides, descriptor_by_id[sid], sid, para, head))
+        elif head.get("visual_locator"):
+            block = visual_by_key[sid, para]
+            if (head.get("confirmed") is not True or block["raw_sha256"] != head["svg_sha256"]
+                    or hashlib.sha256(block["raw_svg"].encode()).hexdigest() != head["svg_sha256"]):
+                raise ValueError(f"unconfirmed or changed SVG event {para}")
+            fragment.update(source_modality="visual", visual_locator=para, verbatim_excerpt=block["raw_svg"],
+                            visual_block_sha256=block["raw_sha256"], visual_canonical_sha256=block["canonical_sha256"],
+                            visual_renderer_version=block["renderer_version"], visual_facts=block["literal_facts"],
+                            visual_source_path=block["source_path"], visual_source_file_sha256=block["source_file_sha256"])
+        else:
+            fragment["verbatim_excerpt"] = "".join(str(it.get("text") or "") for it in items).strip() or " "
+        source_fragments.append(fragment)
 
     default_source_id = str(sources[0]["source_id"])
     default_frag_id = first_frag_by_source.get(default_source_id)
@@ -228,10 +308,10 @@ def unit_argument_to_package(
         found: list[str] = []
         seen: set[str] = set()
         for raw_sid in at_list or []:
-            s = sent_by_id.get(str(raw_sid))
-            if not s:
-                continue
-            key = (str(s["source_id"]), str(s.get("paragraph") or "P0"))
+            position = int(raw_sid)
+            if not 1 <= position <= len(keys_by_position):
+                raise ValueError(f"unknown sentence position {position}")
+            key = keys_by_position[position - 1]
             fid = frag_id_by_para.get(key)
             if fid and fid not in seen:
                 seen.add(fid)
@@ -368,7 +448,7 @@ def unit_argument_to_package(
     questions_by_id = {q["question_id"]: q for q in questions}
     knowledge_relations: list[dict[str, Any]] = []
     claim_relations: list[dict[str, Any]] = []
-    seen_edges: set[tuple[str, str, str, str]] = set()
+    seen_edges: dict[tuple[str, str, str, str], tuple[dict[str, Any], set]] = {}
     kr_idx = 0
     cr_idx = 0
 
@@ -401,44 +481,35 @@ def unit_argument_to_package(
             if to_id not in claims_by_id[from_id]["opposed_position_ids"]:
                 claims_by_id[from_id]["opposed_position_ids"].append(to_id)
 
-        if from_col == "claims" and to_col == "claims":
-            sig = ("claim_relations", from_id, to_id, rel_type)
-            if sig in seen_edges:
+        collection = "claim_relations" if from_col == "claims" and to_col == "claims" else "knowledge_relations"
+        sig = (collection, from_id, to_id, rel_type)
+        basis = _edge_basis(edge)
+        entry = {"reason": basis[0], "at": list(edge.get("at") or []),
+                 **({"source_fragment_ids": _fragments_for_at(edge["at"])} if edge.get("at") else {})}
+        prior = seen_edges.get(sig)
+        if prior is not None:
+            # The repository keeps one relation per endpoints and type; each further reason is kept inside it.
+            row, bases = prior
+            if basis in bases:
                 continue
-            seen_edges.add(sig)
+            bases.add(basis)
+            if "reasons" not in row:
+                row["reasons"] = [{k: row[k] for k in ("reason", "at", "source_fragment_ids") if k in row}]
+            row["reasons"].append(entry)
+            row["source_fragment_ids"] = list(dict.fromkeys(
+                [*row.get("source_fragment_ids", []), *entry.get("source_fragment_ids", [])]))
+            continue
+        if collection == "claim_relations":
             cr_idx += 1
-            claim_relations.append(
-                {
-                    "claim_relation_id": f"{ns}-CR{cr_idx:04d}",
-                    "from_id": from_id,
-                    "to_id": to_id,
-                    "unit_from_id": raw_from,
-                    "unit_to_id": raw_to,
-                    "relation_type": rel_type,
-                    "reason": str(edge.get("reason") or ""),
-                    "at": list(edge.get("at") or []),
-                    "review_status": review_status,
-                }
-            )
+            row = {"claim_relation_id": f"{ns}-CR{cr_idx:04d}"}
+            claim_relations.append(row)
         else:
-            sig = ("knowledge_relations", from_id, to_id, rel_type)
-            if sig in seen_edges:
-                continue
-            seen_edges.add(sig)
             kr_idx += 1
-            knowledge_relations.append(
-                {
-                    "relation_id": f"{ns}-KR{kr_idx:04d}",
-                    "from_id": from_id,
-                    "to_id": to_id,
-                    "unit_from_id": raw_from,
-                    "unit_to_id": raw_to,
-                    "relation_type": rel_type,
-                    "reason": str(edge.get("reason") or ""),
-                    "at": list(edge.get("at") or []),
-                    "review_status": review_status,
-                }
-            )
+            row = {"relation_id": f"{ns}-KR{kr_idx:04d}"}
+            knowledge_relations.append(row)
+        row.update(from_id=from_id, to_id=to_id, unit_from_id=raw_from, unit_to_id=raw_to,
+                   relation_type=rel_type, **entry, review_status=review_status)
+        seen_edges[sig] = (row, {basis})
 
     package = {
         "schema_version": "wang_shared_knowledge_v1.2",

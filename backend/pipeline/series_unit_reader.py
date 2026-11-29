@@ -44,7 +44,10 @@ NODE_KIND_LABEL = {
 }
 
 
-def _parse_clock_seconds(value: str | None) -> float | None:
+def _parse_clock_seconds(value: str | float | None) -> float | None:
+    """'mm:ss' / 'hh:mm:ss' from older candidates; API-source candidates already give seconds."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return round(float(value), 1)
     if not value:
         return None
     parts = value.strip().split(":")
@@ -57,6 +60,25 @@ def _parse_clock_seconds(value: str | None) -> float | None:
     if len(nums) == 2:
         return round(nums[0] * 60 + nums[1], 1)
     return None
+
+
+_COLOUR_TAG = re.compile(r"【/?[^】]*】")
+
+
+def _row_text(row: dict[str, Any]) -> str:
+    """His words as they are; a native slide is labelled as a slide, colour marks removed (audience aids)."""
+    if not row.get("native_slide"):
+        return row["text"]
+    event = str(row.get("visual_locator") or "").removeprefix("slide:")
+    if str(row.get("modality")) == "visual" and str(row["text"]).startswith("[投影片"):
+        return f"〔投影片 {event}：圖〕"
+    return f"〔投影片 {event}〕" + _COLOUR_TAG.sub("", row["text"]).strip()
+
+
+def _row_start(row: dict[str, Any]) -> float | None:
+    if row.get("native_slide") and isinstance(row.get("slide_time_ms"), (int, float)):
+        return round(row["slide_time_ms"] / 1000, 1)
+    return _parse_clock_seconds(row.get("time"))
 
 
 def _load_matching_attribution(rd: dict[str, Any], attr_file: Path) -> dict[str, str] | None:
@@ -472,6 +494,8 @@ def get_unit(data_base_dir: Path, series_id: str, unit_id: str) -> dict[str, Any
             sid = row["source_id"]
             if (
                 grouped
+                and not row.get("native_slide")
+                and not grouped[-1]["_slide"]
                 and grouped[-1]["source_id"] == sid
                 and grouped[-1]["paragraph"] == row["paragraph"]
                 and grouped[-1]["_last_pos"] == pos - 1
@@ -481,16 +505,18 @@ def get_unit(data_base_dir: Path, series_id: str, unit_id: str) -> dict[str, Any
             else:
                 grouped.append(
                     {
-                        "text": row["text"],
+                        "text": _row_text(row),
                         "source_id": sid,
                         "lecture_label": _short_lecture_label(sid, lec_code_by_sid.get(sid)),
                         "paragraph": row["paragraph"],
-                        "start": _parse_clock_seconds(row.get("time")),
+                        "start": _row_start(row),
                         "_last_pos": pos,
+                        "_slide": bool(row.get("native_slide")),
                     }
                 )
         for g in grouped:
             g.pop("_last_pos", None)
+            g.pop("_slide", None)
         return grouped
 
     # Order Claims chronologically
@@ -646,8 +672,8 @@ def get_unit(data_base_dir: Path, series_id: str, unit_id: str) -> dict[str, Any
             )
         transcript_lectures[-1]["paragraphs"][-1]["pieces"].append(
             {
-                "text": row["text"],
-                "start": _parse_clock_seconds(row.get("time")),
+                "text": _row_text(row),
+                "start": _row_start(row),
                 "uses": sorted(sent_uses.get(idx, ())),
             }
         )

@@ -26,9 +26,14 @@ from pathlib import Path
 RULE = ('他是口語講課，這不是法律條文：措辭、語氣、詳略、次序不同都不算。'
         '只問一件事：這句話有沒有改變他的判斷（說成相反、說得比他確定或更廣、換了對象），'
         '或加上一個他沒有說的判斷、理由或結論。引述別人的看法時，照實寫成別人的看法也不算改變。')
+# The reviewer's side of claim_unit_argument.SPEAKER_RULE (#889): the writer is told who is speaking,
+# so the judge must count the same mistakes. Not in JEV_QUESTION, whose threshold was measured without it.
+SPEAKER_CHECK = ('分清說話的人。以下都算 changed：把他念出的經文字面、聽眾的話、他轉述別人的話（他沒有明說同意）寫成他的判斷；'
+                 '把他講自己的事寫成講所有人；把他明說錯誤、笑話或不可能的看法寫成中性的疑問或他的看法。'
+                 '照實寫成經文說、聽眾說、別人說，或他接過別人的話自己接著講下去而寫成他的判斷，都不算。')
 INSTRUCTION = ('你核對另一個模型從講道逐字稿寫出的記錄。每個工作給出記錄的種類（kind）、它寫的一句話（statement），'
                '這條記錄所根據的他的原話（his_words），和同一段論證裡他前後的話（context）。'
-               '判斷以 his_words 為主；statement 裡的話若在 context 裡他說過，不算添加。\n' + RULE + '\n'
+               '判斷以 his_words 為主；statement 裡的話若在 context 裡他說過，不算添加。\n' + RULE + '\n' + SPEAKER_CHECK + '\n'
                'kind 為 Position 時，statement 寫的是別人的看法，本來就不是他的判斷，他反駁它也不寫進 statement：'
                '只問 statement 是否照實寫出了別人的看法，沒有說得比別人更多或不同。\n'
                '- faithful：沒有改變也沒有添加。\n- changed：改變了他的判斷。\n- added：加上了他沒有說的判斷、理由或結論。\n'
@@ -139,23 +144,31 @@ JUDGE_MODEL = 'claude-opus-5-5'
 JUDGE_BATCH = 8  # records per call; his words run to 8,000 characters each
 
 
-def judge(rows, root, client):
+def judge(rows, root, client, *, candidate=None):
     """Claude's verdict on each record Jev flagged, against his words (owner 2026-11-17: Claude is the final judge).
 
     Same question as the GPT check. Each batch's request and raw answer are kept under
     ``root/claude/<request sha>``, and a successful call is replayed rather than repeated.
     """
     import hashlib
+    from backend.pipeline.argument_source import native_slide_request
+    slides, paths = native_slide_request(candidate or {}, Path(root))
     decided = {}
     for start in range(0, len(rows), JUDGE_BATCH):
         jobs = [{k: r[k] for k in ('job_id', 'kind', 'statement', 'his_words', 'context')}
                 for r in rows[start:start + JUDGE_BATCH]]
-        user = json.dumps({'jobs': jobs}, ensure_ascii=False, sort_keys=True)
-        key = hashlib.sha256((INSTRUCTION + user + client.model).encode()).hexdigest()
+        payload = {'jobs': jobs}
+        if slides:
+            payload['slide_sources'] = slides
+        user = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        prompt = INSTRUCTION
+        if slides:
+            prompt += "\n投影片來源獨立標記。圖像附件依 attachment_index 對照，投影片文字不作口述。"
+        key = hashlib.sha256((prompt + user + client.model).encode()).hexdigest()
         directory = Path(root) / 'claude' / key
         directory.mkdir(parents=True, exist_ok=True)
         client.call_artifacts = directory / 'transport'
-        reply = client.generate_json(INSTRUCTION, user, SCHEMA)
+        reply = client.generate_json(prompt, user, SCHEMA, **({"image_paths": paths} if paths else {}))
         asked = {j['job_id'] for j in jobs}
         answered = {i['job_id']: i for i in reply['items'] if i['job_id'] in asked}
         if set(answered) != asked:
@@ -193,6 +206,9 @@ def prefilter(rows, root, ports):
     out = {}
     for r in rows:
         state = {'statement': r['statement'], 'his_words': r['his_words'], 'context': r['context']}
+        if r.get('requires_visual_judge'):
+            out[r['job_id']] = 1.0
+            continue
         out[r['job_id']] = round(1 - f.jev(Path(root) / 'jev', ports, state, prefilter_question(r['kind']))['Q0'], 3)
     return out
 KINDS = (('claims', 'claim_id', 'title', 'Claim'), ('evidence_steps', 'evidence_step_id', 'statement', 'Evidence'),
@@ -240,6 +256,7 @@ def _unit_argument_records(candidate):
         if dst and dst in nodes:
             incoming_by_dst.setdefault(dst, []).append(e)
 
+    has_png = any(s['input_form'] == 'original_png' for s in candidate.get('native_slide_sources', []))
     out = []
     for nid, node in nodes.items():
         at_positions = sorted(node['at'])
@@ -247,7 +264,8 @@ def _unit_argument_records(candidate):
             raise ValueError(f'{nid}: no sentence positions to check it against')
         own_set = set(at_positions)
         own_tag = '被轉述／反駁的他方立場' if node['kind'] == 'position' else '本節點結論原話' if node['kind'] == 'claim' else '本節點原話'
-        word_lines = [f'[{own_tag}] {sents[i - 1]["text"]}' for i in at_positions]
+        word_lines = [f'[{("投影片來源" if sents[i - 1].get("native_slide") else own_tag)}] {sents[i - 1]["text"]}'
+                      for i in at_positions]
         if node['kind'] == 'claim':
             seen_behind: set[tuple[str, int]] = set()
             for e in incoming_by_dst.get(nid, []):
@@ -272,7 +290,7 @@ def _unit_argument_records(candidate):
                     'statement': node['statement'],
                     'his_words': words if len(words) <= MAX_WORDS else words[:MAX_WORDS] + '……',
                     'context': near if len(near) <= MAX_WORDS else near[:MAX_WORDS] + '……',
-                    'group': 'unit'})
+                    'group': 'unit', **({'requires_visual_judge': True} if has_png else {})})
     return out
 
 
@@ -375,7 +393,7 @@ def run_judge(candidate, out_dir, client, *, day=None):
         rows = verify_prefilter_binding(pre, candidate, all_rows, count_key='records', check_by_kind=True)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
-    decided = judge(rows, out, client) if rows else {}
+    decided = judge(rows, out, client, candidate=candidate) if rows else {}
     result = judged_report(pre, all_rows, decided, model=client.model, day=day)
     final.write_text(json.dumps(result, ensure_ascii=False, indent=1))
     return result
