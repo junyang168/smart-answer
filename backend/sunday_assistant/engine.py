@@ -514,7 +514,7 @@ class Assistant:
             # Availability includes absence changes within the same proposal.
             combined_workers = {**workers, **worker_updates}
             for day, entry in validated.items():
-                for name in [entry.presider, entry.worship_leader, entry.pianist, entry.sermon_speaker, *entry.scripture_readers]:
+                for name in [entry.presider, entry.worship_leader, entry.pianist, entry.technical_support, entry.sermon_speaker, *entry.scripture_readers]:
                     if name in combined_workers and not combined_workers[name].is_available_on(day):
                         raise ValueError(f"{day} 的同工 {name} 不能服事，請先調整安排")
             for name, worker in worker_updates.items():
@@ -766,7 +766,7 @@ class Assistant:
         for day, service in self.services().items():
             if day < datetime.now(ZONE).date().isoformat():
                 continue
-            for label, name in [("司會", service.presider), ("領詩", service.worship_leader), ("司琴", service.pianist),
+            for label, name in [("司會", service.presider), ("領詩", service.worship_leader), ("司琴", service.pianist), ("後台", service.technical_support),
                                 ("講員", service.sermon_speaker), *[("讀經", n) for n in service.scripture_readers]]:
                 if name in workers and not workers[name].is_available_on(day):
                     issues.append({"date": day, "role": label, "worker": name})

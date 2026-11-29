@@ -255,7 +255,7 @@ class FellowshipAnalysisJob(BaseModel):
 
 
 SongSource = Literal["custom", "hymnal"]
-SundayWorkerRole = Literal["司會", "領詩", "證道講員", "讀經經文", "司琴"]
+SundayWorkerRole = Literal["司會", "領詩", "證道講員", "讀經經文", "司琴", "後台"]
 
 
 class SundaySong(BaseModel):
@@ -421,6 +421,7 @@ class SundayServiceEntry(BaseModel):
     presider: Optional[str] = None
     worship_leader: Optional[str] = Field(None, alias="worshipLeader")
     pianist: Optional[str] = None
+    technical_support: Optional[str] = Field(None, alias="technicalSupport")
     scripture: List[str] = Field(default_factory=list)
     sermon_speaker: Optional[str] = Field(None, alias="sermonSpeaker")
     sermon_title: Optional[str] = Field(None, alias="sermonTitle")
@@ -484,6 +485,7 @@ class SundayServiceResources(BaseModel):
     displayLabels: dict[str, str] = Field(default_factory=dict)
     workers: List[SundayWorker] = Field(default_factory=list)
     songs: List[SundaySong] = Field(default_factory=list)
+    technicalSupportOrder: list[str] = Field(default_factory=list)
 
 
 class SundayServiceEmailBody(BaseModel):

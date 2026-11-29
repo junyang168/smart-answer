@@ -5,6 +5,14 @@ from backend.api.models import SundayServiceEntry
 from backend.sunday_data_lock import sunday_data_lock
 
 REQUIRED = {'sermonSpeaker': '講員', 'presider': '司會', 'worshipLeader': '領詩'}
+TECHNICAL_SUPPORT_ORDER = ('孫劍雯', '姜節超')
+
+
+def default_technical_support(entry, workers):
+    occupied = {entry.presider, entry.worship_leader, entry.sermon_speaker,
+                entry.pianist, *entry.scripture_readers}
+    return next((name for name in TECHNICAL_SUPPORT_ORDER
+                 if name in workers and name not in occupied and workers[name].is_available_on(entry.date)), None)
 
 
 def next_two_sundays(as_of: date):
@@ -39,10 +47,35 @@ def maintain_skeletons(repository, store, as_of):
                 repository.create_sunday_service(entry)
                 entries[key] = entry
             entry = entries[key]
+            tech_key = 'auto_technicalSupport:' + key
+            tech_receipt = store.get(tech_key)
+            tech_owned = (tech_receipt and tech_receipt.get('status') in {'applied', 'applying'}
+                          and tech_receipt.get('after') == entry.technical_support)
+            if not entry.technical_support or tech_owned:
+                presider_receipt = store.get('auto_presider:' + key)
+                presider_owned = (entry.presider and presider_receipt
+                                  and presider_receipt.get('status') in {'applied', 'applying'}
+                                  and presider_receipt.get('after') == entry.presider)
+                available_entry = entry.model_copy(update={'presider': None}) if presider_owned else entry
+                chosen = default_technical_support(available_entry, workers)
+                if chosen != entry.technical_support:
+                    receipt = {'before': entry.technical_support, 'after': chosen, 'status': 'applying'}
+                    store.put(tech_key, receipt)
+                    updates = {'technical_support': chosen}
+                    if chosen and presider_owned and chosen == entry.presider:
+                        updates['presider'] = None
+                    updated = entry.model_copy(update=updates)
+                    try:
+                        repository.update_sunday_service(key, updated)
+                    except ValueError as exc:
+                        store.put(tech_key, {**receipt, 'status': 'blocked', 'error': str(exc)})
+                    else:
+                        entries[key] = entry = updated
+                        store.put(tech_key, {**receipt, 'status': 'applied'})
             rotation = store.settings().worship_rotation or sorted(name for name, worker in workers.items() if '領詩' in worker.preferred_roles)
             leader_receipt = store.get('auto_worshipLeader:' + key)
             leader_owned = leader_receipt and leader_receipt.get('status') in {'applied', 'applying'} and leader_receipt.get('after') == entry.worship_leader
-            occupied_roles = {entry.presider, entry.sermon_speaker, entry.pianist, *entry.scripture_readers}
+            occupied_roles = {entry.presider, entry.sermon_speaker, entry.pianist, entry.technical_support, *entry.scripture_readers}
             needs_leader = not entry.worship_leader or (leader_owned and entry.worship_leader in workers and
                 (not workers[entry.worship_leader].is_available_on(key) or entry.worship_leader in occupied_roles))
             if needs_leader and rotation:
@@ -68,7 +101,7 @@ def maintain_skeletons(repository, store, as_of):
                         store.put('auto_worshipLeader:' + key, {**receipt, 'status': 'applied'})
             ownership = store.get('auto_presider:' + key)
             owned = ownership and ownership.get('status') in {'applied', 'applying'} and ownership.get('after') == entry.presider
-            occupied = {entry.worship_leader, entry.sermon_speaker, entry.pianist, *entry.scripture_readers}
+            occupied = {entry.worship_leader, entry.sermon_speaker, entry.pianist, entry.technical_support, *entry.scripture_readers}
             adjacent = {
                 entries[neighbor.isoformat()].presider
                 for neighbor in (day - timedelta(days=7), day + timedelta(days=7))

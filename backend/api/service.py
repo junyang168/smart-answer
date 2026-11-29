@@ -1628,7 +1628,12 @@ def list_sunday_services() -> list[SundayServiceEntry]:
 
 def create_sunday_service(entry: SundayServiceEntry) -> SundayServiceEntry:
     try:
-        return repository.create_sunday_service(entry)
+        from backend.sunday_service_skeletons import default_technical_support
+        with sunday_data_lock():
+            if not entry.technical_support:
+                workers = {worker.name: worker for worker in repository.list_sunday_workers()}
+                entry = entry.model_copy(update={'technical_support': default_technical_support(entry, workers)})
+            return repository.create_sunday_service(entry)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -1638,8 +1643,12 @@ def update_sunday_service(
 ) -> SundayServiceEntry:
     try:
         with sunday_data_lock():
-            if original_scripture is not None:
+            current = None
+            if original_scripture is not None or 'technical_support' not in entry.model_fields_set:
                 current = repository.get_sunday_service(date)
+            if current is not None and 'technical_support' not in entry.model_fields_set:
+                entry = entry.model_copy(update={'technical_support': current.technical_support})
+            if original_scripture is not None:
                 if entry.scripture == original_scripture:
                     entry = entry.model_copy(update={"scripture": current.scripture})
                 elif current.scripture not in (original_scripture, entry.scripture):
@@ -1709,11 +1718,12 @@ def delete_sunday_song(song_id: str) -> None:
 
 
 def sunday_service_resources() -> SundayServiceResources:
+    from backend.sunday_service_skeletons import TECHNICAL_SUPPORT_ORDER
     from backend.sunday_text import traditional
     workers, songs = list_sunday_workers(), list_sunday_songs()
     names = {worker.name for worker in workers} | {song.title for song in songs}
     names.update(entry.sermon_speaker for entry in repository.list_sunday_services() if entry.sermon_speaker)
-    return SundayServiceResources(workers=workers, songs=songs,
+    return SundayServiceResources(workers=workers, songs=songs, technicalSupportOrder=list(TECHNICAL_SUPPORT_ORDER),
                                   displayLabels={name: traditional(name) for name in names})
 
 

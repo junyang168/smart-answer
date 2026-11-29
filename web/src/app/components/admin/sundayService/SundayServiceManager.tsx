@@ -60,6 +60,7 @@ interface FormState {
   presider: string;
   worshipLeader: string;
   pianist: string;
+  technicalSupport: string;
   hymn: string;
   hymnNotes: string;
   responseHymnNotes: string;
@@ -82,6 +83,7 @@ function createEmptyForm(): FormState {
     presider: "",
     worshipLeader: "",
     pianist: "",
+    technicalSupport: "",
     hymn: "",
     hymnNotes: "",
     responseHymnNotes: "",
@@ -294,6 +296,7 @@ function toForm(entry: SundayServiceEntry | null): FormState {
     presider: entry.presider ?? "",
     worshipLeader: entry.worshipLeader ?? "",
     pianist: entry.pianist ?? "",
+    technicalSupport: entry.technicalSupport ?? "",
     hymn: entry.hymn ?? "",
     hymnNotes: entry.hymnNotes ?? "",
     responseHymnNotes: entry.responseHymnNotes ?? "",
@@ -326,6 +329,7 @@ function fromForm(form: FormState): SundayServiceEntry {
     presider: optional(form.presider),
     worshipLeader: optional(form.worshipLeader),
     pianist: optional(form.pianist),
+    technicalSupport: optional(form.technicalSupport),
     hymn: optional(form.hymn),
     hymnNotes: optional(form.hymnNotes),
     responseHymnNotes: optional(form.responseHymnNotes),
@@ -681,7 +685,7 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
   };
 
   const unavailableAssignments = Array.from(new Set([
-    form.presider, form.worshipLeader, form.pianist, form.sermonSpeaker, ...form.scriptureReaders,
+    form.presider, form.worshipLeader, form.pianist, form.technicalSupport, form.sermonSpeaker, ...form.scriptureReaders,
   ].filter((name) => name && unavailableWorkerNames.has(name))));
 
   const roleFilteredWorkerOptions = useMemo(() => {
@@ -699,6 +703,10 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
   const presiderOptions = roleFilteredWorkerOptions.get(WORKER_ROLE_FIELD_MAP.presider) ?? [];
   const worshipLeaderOptions = roleFilteredWorkerOptions.get(WORKER_ROLE_FIELD_MAP.worshipLeader) ?? [];
   const pianistOptions = roleFilteredWorkerOptions.get(WORKER_ROLE_FIELD_MAP.pianist) ?? [];
+  const technicalSupportOptions = Array.from(new Set([
+    ...(resources.technicalSupportOrder ?? []).filter((name) => workersByName.has(name)),
+    ...(roleFilteredWorkerOptions.get("後台") ?? []),
+  ]));
   const sermonSpeakerOptions = roleFilteredWorkerOptions.get(WORKER_ROLE_FIELD_MAP.sermonSpeaker) ?? [];
   const readerOptions = roleFilteredWorkerOptions.get("讀經經文") ?? [];
 
@@ -832,6 +840,7 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
     checkAvailability(form.presider, "司會");
     checkAvailability(form.worshipLeader, "領詩");
     checkAvailability(form.pianist, "司琴");
+    checkAvailability(form.technicalSupport, "後台");
     checkAvailability(form.sermonSpeaker, "證道");
     form.scriptureReaders.forEach((reader, index) => {
       checkAvailability(reader, `讀經同工${index + 1}`);
@@ -1242,6 +1251,7 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
                 <th className="w-24 px-3 py-2">司會</th>
                 <th className="w-24 px-3 py-2">領詩</th>
                 <th className="w-24 px-3 py-2">司琴</th>
+                <th className="w-24 px-3 py-2">後台</th>
                 <th className="w-40 px-3 py-2">詩歌 / 回應</th>
                 <th className="w-40 px-3 py-2">講員 / 題目</th>
                 <th className="w-56 px-3 py-2">讀經</th>
@@ -1277,6 +1287,7 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
                     <td className="px-3 py-2 text-gray-700">{displayLabel(entry.presider)}</td>
                     <td className="px-3 py-2 text-gray-700">{displayLabel(entry.worshipLeader)}</td>
                     <td className="px-3 py-2 text-gray-700">{displayLabel(entry.pianist)}</td>
+                    <td className="px-3 py-2 text-gray-700">{displayLabel(entry.technicalSupport)}</td>
                     <td className="px-3 py-2 text-gray-700">
                       <div className="flex flex-col">
                         <span>{displayLabel(entry.hymn)}</span>
@@ -1335,7 +1346,7 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
               })}
               {visibleServices.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="px-3 py-6 text-center text-sm text-gray-500">
+                  <td colSpan={11} className="px-3 py-6 text-center text-sm text-gray-500">
                     {view === "history" ? "尚無歷史主日紀錄。" : "尚未建立本週或未來的主日安排。"}
                   </td>
                 </tr>
@@ -1519,7 +1530,7 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
                   {savedAssignmentOption(form.presider, presiderOptions)}
                   <option value="">未指定</option>
                   {presiderOptions.map((name) => (
-                    <option key={`presider-${name}`} value={name} disabled={unavailableWorkerNames.has(name)}>
+                    <option key={`presider-${name}`} value={name} disabled={unavailableWorkerNames.has(name) || name === form.technicalSupport}>
                       {workerOptionLabel(name)}
                     </option>
                   ))}
@@ -1554,6 +1565,23 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
                   <option value="">未指定</option>
                   {pianistOptions.map((name) => (
                     <option key={`pianist-${name}`} value={name} disabled={unavailableWorkerNames.has(name)}>
+                      {workerOptionLabel(name)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-semibold text-gray-700">後台</label>
+                <select
+                  className="w-full rounded border border-gray-300 px-3 py-2 text-sm focus:border-blue-400 focus:outline-none"
+                  value={form.technicalSupport}
+                  onChange={handleInputChange("technicalSupport")}
+                  disabled={saving}
+                >
+                  {savedAssignmentOption(form.technicalSupport, technicalSupportOptions)}
+                  <option value="">未指定</option>
+                  {technicalSupportOptions.map((name) => (
+                    <option key={name} value={name} disabled={unavailableWorkerNames.has(name) || name === form.presider}>
                       {workerOptionLabel(name)}
                     </option>
                   ))}
