@@ -616,7 +616,10 @@ class ArticleRepository:
         check("司會", entry.presider)
         check("領詩", entry.worship_leader)
         check("司琴", entry.pianist)
+        check("後台", entry.technical_support)
         check("證道", entry.sermon_speaker)
+        if entry.technical_support and entry.technical_support == entry.presider:
+            raise ValueError("同一位同工不可同時負責司會和後台")
 
         for index, reader in enumerate(entry.scripture_readers or [], start=1):
             check(f"讀經同工{index}", reader)
@@ -869,6 +872,9 @@ class ArticleRepository:
                 if service.pianist == target:
                     service.pianist = new_name
                     changed = True
+                if service.technical_support == target:
+                    service.technical_support = new_name
+                    changed = True
                 if service.sermon_speaker == target:
                     service.sermon_speaker = new_name
                     changed = True
@@ -902,6 +908,9 @@ class ArticleRepository:
                 changed = True
             if service.pianist == target:
                 service.pianist = None
+                changed = True
+            if service.technical_support == target:
+                service.technical_support = None
                 changed = True
             if service.sermon_speaker == target:
                 service.sermon_speaker = None

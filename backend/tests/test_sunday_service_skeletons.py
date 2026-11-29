@@ -1,7 +1,7 @@
 from datetime import date,datetime,timezone
 import pytest
 
-from backend.api.models import SundayServiceEntry,SundayWorker
+from backend.api.models import SundayServiceEntry,SundayWorker,UnavailableDateRange
 from backend.sunday_service_skeletons import maintain_skeletons,next_two_sundays,skeleton_status
 from backend.tests.test_sunday_assistant import agent
 
@@ -37,6 +37,27 @@ def test_existing_prepopulated_assignments_and_optional_data_are_preserved(agent
     maintain_skeletons(agent.repository,agent.store,date(2026,11,1))
     assert agent.repository.services['2026-11-08'].model_dump()==before
     assert skeleton_status(agent.repository,date(2026,11,1))[0]['complete']
+
+
+def test_technical_support_defaults_and_replaces_conflicting_auto_presider(agent):
+    enable(agent)
+    primary, backup = '孫劍雯', '姜節超'
+    agent.repository.workers[primary] = SundayWorker(name=primary)
+    agent.repository.workers[backup] = SundayWorker(name=backup, preferredRoles=['司會', '後台'])
+    day = '2026-11-15'
+    agent.repository.services[day] = SundayServiceEntry(date=day, presider=backup)
+    agent.store.put('auto_presider:' + day, {'status': 'applied', 'after': backup})
+    anchor = date(2026, 11, 1)
+    maintain_skeletons(agent.repository, agent.store, anchor)
+    assert agent.repository.services['2026-11-08'].technical_support == primary
+    assert agent.repository.services[day].technical_support == primary
+    assert agent.repository.services[day].presider == backup
+
+    agent.repository.workers[primary].unavailable_ranges = [UnavailableDateRange(startDate=day, endDate=day)]
+    maintain_skeletons(agent.repository, agent.store, anchor)
+    assert agent.repository.services[day].technical_support == backup
+    assert agent.repository.services[day].presider in {'王明', '李芳'}
+    assert agent.repository.services['2026-11-08'].technical_support == primary
 
 
 def test_historical_presider_with_no_current_role_is_not_reenrolled(agent):

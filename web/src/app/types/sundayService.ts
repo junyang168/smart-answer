@@ -1,5 +1,5 @@
 export type SundaySongSource = "custom" | "hymnal";
-export type SundayWorkerRole = "司會" | "領詩" | "證道講員" | "讀經經文" | "司琴";
+export type SundayWorkerRole = "司會" | "領詩" | "證道講員" | "讀經經文" | "司琴" | "後台";
 
 export const SUNDAY_WORKER_ROLE_OPTIONS: SundayWorkerRole[] = [
   "司會",
@@ -7,6 +7,7 @@ export const SUNDAY_WORKER_ROLE_OPTIONS: SundayWorkerRole[] = [
   "證道講員",
   "讀經經文",
   "司琴",
+  "後台",
 ];
 
 export interface UnavailableDateRange {
@@ -51,6 +52,7 @@ export interface SundayServiceEntry {
   presider?: string | null;
   worshipLeader?: string | null;
   pianist?: string | null;
+  technicalSupport?: string | null;
   hymn?: string | null;
   hymnNotes?: string | null;
   responseHymnNotes?: string | null;
@@ -70,6 +72,7 @@ export interface SundayServiceEntry {
 }
 
 export interface SundayServiceResources {
+  technicalSupportOrder?: string[];
   displayLabels?: Record<string, string>;
   workers: SundayWorker[];
   songs: SundaySong[];

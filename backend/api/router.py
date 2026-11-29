@@ -401,7 +401,7 @@ def write_sunday_service_email_body(date: str, payload: SundayServiceEmailBody) 
 @sunday_service_router.put("/{date:path}", response_model=SundayServiceEntry)
 def update_sunday_service_entry(date: str, entry: SundayServiceUpdate) -> SundayServiceEntry:
     return update_sunday_service(
-        date, SundayServiceEntry.model_validate(entry.model_dump()),
+        date, SundayServiceEntry.model_validate(entry.model_dump(exclude_unset=True)),
         original_scripture=entry.original_scripture,
     )
 

@@ -32,7 +32,7 @@ def assign_readers(repository, store, days):
             required = required_reader_count(entry.scripture)
             if len(candidates) < required:
                 continue
-            occupied = {entry.sermon_speaker, entry.pianist, entry.presider, entry.worship_leader}
+            occupied = {entry.sermon_speaker, entry.pianist, entry.presider, entry.worship_leader, entry.technical_support}
             if owned and len(entry.scripture_readers) == required and receipt.get('scripture') == entry.scripture and all(name in candidates and name not in occupied for name in entry.scripture_readers):
                 continue
             previous = entries.get((date.fromisoformat(day)-timedelta(days=7)).isoformat())
