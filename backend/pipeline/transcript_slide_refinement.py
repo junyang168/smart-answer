@@ -246,7 +246,9 @@ def apply(store,plan,certificate,operation):
             for issue in issues:
                 pid=issue['paragraph_id']
                 if pid not in holds:holds[pid]={'reason':'transcript_content_ambiguity','policy':POLICY,'operation_id':operation,
-                    'issue_ids':[q['id'] for q in issues if q['paragraph_id']==pid]}
+                    'issue_ids':[q['id'] for q in issues if q['paragraph_id']==pid],
+                    'prior_paragraph_state':copy.deepcopy(timing.get('paragraph_states',{}).get(pid))}
+                if holds[pid].get('reason')=='transcript_content_ambiguity':timing.setdefault('paragraph_states',{})[pid]={'status':'withheld','reason':'transcript_content_ambiguity'}
         if preserved!=target_groups:raise ValueError('Slide preservation write set drift')
         cert_path=store.folder(item)/'corrections'/(operation+'.json')
         committed=store.commit(item,actor,operation,request,newrows,updated,'apply_transcript_corrections',extra={cert_path:certificate})
@@ -301,4 +303,8 @@ def resolve_issue(context,rows,issue_id,actor,decision):
     issue.update(status='resolved',decision='keep_original',actor=actor)
     holds=(context.get('timing_quality') or {}).get('source_holds') or {}
     hold=holds.get(pid,{})
-    if hold.get('reason')=='transcript_content_ambiguity' and not any(q['paragraph_id']==pid and q['status']=='needs_human' for q in context['transcript_refinement']['issues']):holds.pop(pid,None)
+    if hold.get('reason')=='transcript_content_ambiguity' and not any(q['paragraph_id']==pid and q['status']=='needs_human' for q in context['transcript_refinement']['issues']):
+        holds.pop(pid,None)
+        states=context['timing_quality'].setdefault('paragraph_states',{})
+        if hold.get('prior_paragraph_state') is not None:states[pid]=hold['prior_paragraph_state']
+        else:states.pop(pid,None)

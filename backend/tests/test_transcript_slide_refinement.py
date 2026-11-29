@@ -147,3 +147,11 @@ def test_unknown_dispatch_is_saved_and_never_resent(setup,tmp_path,monkeypatch):
     with pytest.raises(TimeoutError):flow.execute(plan,out,max_calls=2,budget_usd=1)
     with pytest.raises(ValueError,match='never resend'):flow.execute(plan,out,max_calls=2,budget_usd=1)
     assert calls==[1] and store.load(plan['item'])[1]['revision']==read_json(out/'source-context.json')['revision']
+
+def test_argument_source_never_marks_source_hold_qualified(setup,tmp_path):
+    from backend.pipeline.argument_source import build_argument_source_package
+    store,root,out,plan,cert,pid=prepared(setup,tmp_path);rows,c=store.load(plan['item'])
+    c['timing_quality']={'status':'qualified','paragraph_states':{pid:{'status':'qualified'}},'source_holds':{pid:{'reason':'transcript_content_ambiguity'}}}
+    store.commit(plan['item'],'a','fixture-source-hold-only',{'operations':[]},rows,c,'fixture')
+    p=next(p for p in build_argument_source_package(root,plan['item'])['paragraphs'] if p['paragraph_id']==pid)
+    assert p['timing_status']=='withheld' and p['source_hold']['reason']=='transcript_content_ambiguity'
