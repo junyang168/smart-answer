@@ -16,7 +16,8 @@ def implementation():
     code=Path(__file__).resolve().parents[1]
     files=['transcript_gemini_audio.py','transcript_gemini_proofreading.py','transcript_punctuation.py',
            'transcript_word_timing.py','gemini_review.py','media_operations.py','media_model_calls.py',
-           'original_slide_extraction.py','original_slide_runner.py','slide_material_source.py','slide_material_resolution.py','slide_material_adoption.py','slide_explanation_bindings.py','slide_pilot_models.py','editor_slide_runner.py','slide_editor_alignment.py','slide_fidelity_policy.py',
+           'original_slide_extraction.py','original_slide_runner.py','slide_material_source.py','slide_material_resolution.py','slide_material_adoption.py','slide_refresh.py','slide_explanation_bindings.py','slide_pilot_models.py','editor_slide_runner.py','slide_editor_alignment.py','slide_fidelity_policy.py',
+           'media_batch/process.py','media_batch/__main__.py',
            'media_batch/gemini_plan.py','media_batch/gemini_stages.py','media_batch/gemini_media.py',
            'media_batch/runtime.py','media_batch/worker.py','media_batch/store.py','media_batch/engineering_recovery.py',
            'media_batch/costs.py','codex_subscription_client.py','subscription_process.py','media_flash_subscription.py','agy_subscription_client.py',

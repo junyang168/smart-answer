@@ -1,6 +1,6 @@
 """Freeze committed worker code for long jobs without creating another git tree."""
 from pathlib import Path
-import io,json,os,shutil,subprocess,sys,tarfile,tempfile
+import errno,io,json,os,shutil,subprocess,sys,tarfile,tempfile
 from .store import Conflict
 
 
@@ -32,7 +32,8 @@ def runtime_root(config,root):
         (temporary/'runtime-snapshot.json').write_text(json.dumps({'git_commit':commit,'implementation':expected,
             'source_checkout':str(root),'schema_version':'media-runtime-snapshot.v1'}))
         try:temporary.rename(target)
-        except FileExistsError:
+        except OSError as error:
+            if error.errno not in (errno.EEXIST,errno.ENOTEMPTY):raise
             if fingerprint(target)!=expected:raise Conflict('Concurrent runtime snapshot differs')
         return target
     finally:

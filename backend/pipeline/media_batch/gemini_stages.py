@@ -13,6 +13,9 @@ from .gemini_plan import PIPELINE, implementation
 
 def execute(stage,payload):
     cfg=payload['config'];ensure_storage(cfg)
+    if payload.get('slide_refresh'):
+        from .process import execute as execute_refresh
+        return execute_refresh(stage,payload)
     if cfg['implementation'] != implementation():
         from .engineering_recovery import verify
         verify(payload, implementation())
@@ -105,5 +108,8 @@ def execute(stage,payload):
             raise ValueError('Important slide candidates remain held; partial delivery')
         result={'pipeline':PIPELINE,'receipts':receipts,'source_sha256':file_sha(source),
                 'editor_href':read_json(out/'editor-receipt.json').get('editor_href') if (out/'editor-receipt.json').exists() else None}
+        if (review.folder(item)/'context.json').exists():
+            rows,context=review.load(item)
+            result['editor_version']=digest(review.document_value(rows,context))
         atomic(out/'delivery-receipt.json',result);return result
     raise ValueError('Unknown Gemini stage')

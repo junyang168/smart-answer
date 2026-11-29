@@ -142,6 +142,8 @@ def _run_task(store, batch, task, resources):
         "MEDIA_BATCH_DATABASE_URL": store.dsn,
     }
     code = Path(__file__).resolve().parents[3]
+    from .runtime_snapshot import runtime_root
+    code = runtime_root(p['config'], code)
     with (folder / "stdout.log").open("w") as stdout, (folder / "stderr.log").open(
         "w"
     ) as stderr:

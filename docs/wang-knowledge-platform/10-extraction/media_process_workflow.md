@@ -1,0 +1,58 @@
+# 單命令影音處理與投影片更新
+
+> **讀者**：Developer
+> **類型**：流程
+> **狀態**：當前實作方案
+> **與代碼對齊**：2026-11-28（核對到 cee58108）
+> **權威範圍**：#886 的命令串聯、既有投影片更新與續跑；不改模型提示、內容判準或發布政策
+
+## 1 入口
+
+`python -m backend.pipeline.media_batch process --manifest jobs.json --config pipeline.json --out run-directory --actor owner` 一次建立計畫、接受計畫、執行持久佇列、核對交付回執。同一命令及目錄重跑沿用已凍結批次，不能重建預算。`gemini-media-jobs.v1` 沿用既有影音全流程；`slide-refresh-jobs.v1` 處理已有逐字稿的投影片，jobs 每筆包含 item，可選 source_run 與 reuse_materials 目錄。source_run 是先前 editor_slide_runner 的保存輸出；reuse_materials 是有原請求及原回答的 original_slide_extraction 輸出。
+
+既有 Editor 的 PNG／事件與有效講解綁定直接重用。保存影片流程中尚未插入的重要事件，必須核對原逐字稿、時間及圖片後恢復；不能只從當前插入位置推論講解綁定。已有新版材料與人工裁決保留，不重跑。需要的新材料仍沿用已核准 Sol subscription 分類、初稿、一次獨立覆核，無 Flash 或 API fallback。
+
+## 2 交付與恢復
+
+每筆更新凍結來源版本、事件、圖片及講解證明。提交前再次核對，新增 PNG 使用不覆寫的保存方式；一次 context 提交同時更新既有材料與補入事件，口述／發布檔與原有展示位置不變。提交回執可重放，不能因回執檔尚未落盤便二次寫入。來源漂移或其他人的認領會停止。關鍵疑點可在 Editor 待人工裁決，下游仍只收到 pending 身分；命令明示 pending，不能報全部已核實。
+
+模型請求仍由共用 saved_call、PostgreSQL reservation、Sol 容量鎖及磁碟預留管理。unknown、拒絕或人工 hold 不因重跑命令自動重送／清除；同一 process 目錄的輸入或設定改變直接報錯。成功回執後核對實際 Editor 版本及原圖，無須追加模型。
+
+## 3 實作前設計檢查
+
+分離命令編排、來源凍結、材料驗證與 Editor 提交，不新增工作流服務。主要失敗模式是：只更新已插入頁而遺漏舊 hold、用插入位置冒充講解綁定、已有新版仍付出模型呼叫、重試重置預算、提交後崩潰導致第二次提交，以及把模型未報疑點冒充人工批准。上述情形都列為反例；不得透過改模型提示解決命令串聯。
+
+## 4 Eval
+
+模型步驟、提示與負責人已簽署的系列八第一講 Key 均不改，本次為工程串聯驗收。執行前凍結以下預期：
+
+| 來源 | 預期 |
+|---|---|
+| 已完成系列八四講＋系列九第一講 | 190 事件、171 Markdown、19 PNG 圖解、190 講解綁定；正常命令及重跑新增模型呼叫 0、Editor 寫入 0 |
+| 系列九第一講舊 Editor 與保存影片流程 | 原 32 加回 13，共 45 事件、43 Markdown、2 圖解；298 段原文／時間與 9 筆 source_holds 不變；沿用已保存新版回答，不新增呼叫 |
+| 新材料及關鍵疑點夾具 | 分類／初稿／獨立覆核串聯，僅待定事件進人工；缺 SVG 正常，段落綁定可回讀 |
+| 故障反例 | PNG／正文／時間漂移、無對齊證明、未知請求、錯誤 provenance、變更命令設定、提交後中斷均不能重送、錯配或覆寫 |
+
+報告逐項成功與失敗、事件 covered／missing／extra、模型呼叫／寫入增量、pending 及保存回執；模擬模型測試不冒充新的真實內容 Eval。真實來源僅讀取或在隔離副本回放，不重跑已完成生產稿件。
+
+## 5 使用設定
+
+先設定 `MEDIA_BATCH_DATABASE_URL`，使用既有 media_ingest 資料庫；首次建置用 `media_batch install`。config 文件至少包含 review_root、media_root、capacity_root、max_calls、budget_usd。完整影音流程另外沿用既有 aligner_python 等設定；process 自動將 artifact_root 放在所指定 out 之下。capacity_root 必須與同一資料庫的其他批次一致。
+
+僅更新既有投影片的 jobs.json：
+
+```json
+{"schema_version":"slide-refresh-jobs.v1","jobs":[{"item":"講道的精確 item ID"}]}
+```
+
+同一 jobs 可列多講。需要補回舊流程尚未插入的重要頁時，該筆加上 `"source_run":"/path/to/editor-slides"`；已有完整新版模型產物時加上 `"reuse_materials":"/path/to/extraction"`。後者逐項核對保存請求、回答、圖片與初稿，不能拿只有 Markdown、只有評分或缺原答的目錄冒充已複核。config 的 `"offline":true` 禁止缺材料時發出新模型呼叫，可用於離線回放。
+
+```bash
+backend/.venv/bin/python -m backend.pipeline.media_batch process \
+  --manifest jobs.json --config pipeline.json --out /path/to/run \
+  --actor junyang168@gmail.com
+```
+
+同一行重跑即續跑。退出碼 0 代表佇列完成且無投影片待核，1 代表未完成／錯誤，2 代表投影片仍需人工裁決。未知請求、明確拒絕、來源變動及已失敗的內容步驟不會自動重試；錯誤原因與既有 batch ID 會保留。正常中斷且沒有未知模型請求的任務，經原有鎖／心跳查核後續跑；暫停中的批次不會被命令自行恢復。已完成的其他同工稿件可只讀核驗；更新其材料仍受認領限制，不會自行接手。
+
+工程實測與曾發生的失敗見[單命令串聯驗收記錄](media_process_validation_20261128.md)。
