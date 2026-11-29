@@ -2,8 +2,8 @@
 
 > **讀者**：負責人、Developer、Solution architect
 > **類型**：規範
-> **狀態**：設計草案，待審閱；正式精修階段尚未實作或啟用
-> **與代碼對齊**：2026-11-29 核對至 8c73fbd6 的試驗入口及現有來源包、Editor、media_batch；下述正式階段與提交契約為擬新增
+> **狀態**：已接入單命令流程，隔離驗證完成；正式資料交付另見執行記錄
+> **與代碼對齊**：2026-11-29 核對正式 transcript_slide_refinement、transcript_correction_contract、media_batch/refinement 及 Editor；模型使用已凍結的 v1 prompt
 > **權威範圍**：#886 的純文字與投影片逐字稿精修；不改投影片抽取判準，不直接生成或維護 Claim／CVP，不發布
 
 ## 目錄
@@ -88,7 +88,7 @@ flowchart TD
 
 ## 4 資料與裁決契約
 
-以下為擬新增契約，並非現有 API 已提供的功能。
+以下為設計概念與實際儲存的對照；正式程式使用 plan、每段 request/raw、certificate、receipt 四類產物，不宣稱下表概念名稱都是公開 API schema。
 
 | 物件 | 必要資料 |
 |---|---|
@@ -106,7 +106,7 @@ flowchart TD
 
 ### 5.1 Editor 提交
 
-未來增加專用的 `apply_transcript_corrections` 操作，經現有 ReviewStore 版本檢查、認領權限與 assignment epoch 提交。模型本身沒有寫入權；寫入者與批准者身分分開，所有實際改動必須恰為批准寫集。沒有批准修正就不建立空修訂。
+已增加內部專用的 `apply_transcript_corrections` revision，經現有 ReviewStore 版本檢查、認領權限與 assignment epoch 提交。模型本身沒有寫入權；寫入者與批准者身分分開，所有實際改動必須恰為批准寫集。沒有批准修正就不建立空修訂。
 
 不能用投影片材料的 metadata-only `import_slide_bindings` 提交來冒充口述改稿：那條路不寫 script_review。本操作必須在同一版本化提交中寫正文、更新 script_sha256、保存修正依據並處理受影響綁定；沿用既有 prepared journal 與操作回執恢復，不另造寫檔框架。
 
@@ -116,9 +116,9 @@ flowchart TD
 
 現在的 explanation_binding 綁段落可見文字 SHA；即使只改兩字，舊綁定也會失效。因此，不能只改正文，再把「綁定消失」交給下游或要求重跑整講對齊。
 
-擬新增可核驗的文字修訂重綁證明：保存原有效綁定、原／新文字 SHA、確切修改組、裁決與提交回執；核對事件、PNG、段落 ID、來源時間及講解對應不變。獨立複核同時確認修正後的講解關係仍成立，消費端驗證完整證明後才接受新綁定。只刷新 text_sha256 不算證明。
+已新增可核驗的文字修訂重綁證明：保存原有效綁定、原／新文字 SHA、確切修改組、裁決與提交回執；核對事件、PNG、段落 ID、來源時間及講解對應不變。獨立複核同時確認修正後的講解關係仍成立，消費端驗證完整證明後才接受新綁定。只刷新 text_sha256 不算證明。
 
-無法證明關係保留時，對該組修正先保留原稿並列內容疑點；不默默套用後退化成 unbound。需要新增 provenance basis／validator 及相應提交、讀取測試，舊的歷史綁定證明維持原契約。
+無法證明關係保留時，對該組修正先保留原稿並列內容疑點；不默默套用後退化成 unbound。已新增 `reviewed_transcript_revision` provenance、已提交 certificate validator 及相應提交／讀取測試，舊的歷史綁定證明維持原契約。
 
 ### 5.3 時間及人工記錄
 
@@ -130,7 +130,7 @@ flowchart TD
 
 候選及未決改文不進來源 API，也不傳給 Claim／Evidence。原稿沿用其既有資格；不能因一個未證實的建議就把整講標為不可用。若明確發現原稿某個關鍵位置本身無法確定，按既有局部 source_hold 機制處理，不以一般確認略過。
 
-只有實際提交的新正文才形成來源新版本。交接包含 source identity、前後正文／段落 SHA、修正範圍、綁定證明和回執；透過既有來源版本及精確依賴索引標記受影響引用需更新，不把改 SHA 當成舊引文仍逐字成立。未受影響引用保留，舊來源和舊引用可追溯。
+只有實際提交的新正文才形成來源新版本。交接包含 source identity、前後正文／段落 SHA、修正範圍、綁定證明和回執；本階段保存 `source_handoff.status=pending_consumers` 及精確前後段落／文字 SHA，交由既有來源版本與消費端依賴索引接續；尚未宣稱已執行 Claim／CVP 更新，不把改 SHA 當成舊引文仍逐字成立。未受影響引用保留，舊來源和舊引用可追溯。
 
 消費端由 #889 配合[來源修訂流程](../20-knowledge/source_reconciliation_workflow_v1.md)及 [CanonicalViewpoint 設計](../20-knowledge/canonical_viewpoint_design.md)接續。本階段不重新生成 Claim／CVP、不另建文庫，不自動擴充維護範圍或預算。
 
@@ -138,17 +138,17 @@ flowchart TD
 
 段落中只對候選範圍顯示原文／改文及理由，旁邊提供對應 PNG、覆核 Markdown、標色與講解關係。一般已批准修正可自動套用，摘要報改了幾處、哪些段落、哪些仍有疑點；不要求逐張 slide 或逐處無疑修正按確認。
 
-人工隊列只顯示 `needs_human`，提供「採用候選」「保留原文」「填入裁決文字」「稍後處理」。每個問題須指出哪個詞、哪些來源及為什麼仍有兩種解讀；不能只寫 confidence 不足。格式、來源版本、缺綁定、權限、額度與 unknown 等工程狀態放在 pipeline 進度，不能包裝成人工審稿問題。
+人工隊列只顯示 `needs_human`，提供原文、理由、對應原圖及「判決保留原文」；未決項可保留稍後處理。需要替換成其他用詞時須接入明確的來源修訂，現有按鈕不冒充已批准一個未提交的新詞。每個問題須指出哪個詞、哪些來源及為什麼仍有兩種解讀；不能只寫 confidence 不足。格式、來源版本、缺綁定、權限、額度與 unknown 等工程狀態放在 pipeline 進度，不能包裝成人工審稿問題。
 
 進度分列：已檢查段落、候選數、批准／套用數、駁回數、真正人工待定數、工程阻塞與未處理數。生成候選完成、精修已提交、下游來源交接完成分開顯示，不用一個「完成」掩蓋未結案工作。
 
 ## 7 單命令、批次與恢復
 
-接入既有 `media_batch process`，在 `gemini-media-jobs.v1` 擬新增 deliverable `transcript_refinement`，不新增另一套總入口。**這個 deliverable 目前尚未實作，現有 CLI 不接受它。**
+接入既有 `media_batch process`，在 `gemini-media-jobs.v1` 已新增 deliverable `transcript_refinement`，不新增另一套總入口。已有 Editor 可只指定這個 deliverable，無須提供或讀取音訊／影片；須為目前認領人並帶 expected_version。新建完整 Editor 圖文稿會自動把它接在 slides 之後。
 
 新影片順序為：既有轉錄與 Editor 草稿 → 投影片材料／綁定 → 本階段候選、獨立複核與提交 → 回讀／來源交接。已有逐字稿的講道可只要求本 deliverable，不重跑 ASR、影片壓縮或投影片 Markdown。新稿輸入版本必須取本批 Editor 和 slides 的實際提交後像，不誤用建計畫時的舊版本。
 
-先實作 `candidate_only`，只保存候選及複核；正式 Eval 通過且明確啟用後，再開 `apply_approved`。模式在計畫中凍結，重跑不能把只讀計畫升級成改稿。候選已生成而未套用時，回執須明示，不可顯示「已精修」。
+支援 `candidate_only`（只保存候選及複核）與 `apply_approved`。負責人已指示 go，首輪在隔離副本驗收後，有界啟用系列九第一講；每講仍由明確計畫啟動，不自動擴跑全庫。模式在計畫中凍結，重跑不能把只讀計畫升級成改稿。候選已生成而未套用時，回執須明示，不可顯示「已精修」。
 
 每講在原有任務下按完整段落分包，跨講共用 Sol 容量限制。計畫凍結段落／事件清單及有限 max_calls、保守預留；新呼叫依包數與兩個模型階段估算，無模型的機械步驟不消耗呼叫。沒有新候選的包可記錄複核不適用，不能以此省略有改文包的獨立複核。
 
@@ -211,7 +211,7 @@ flowchart TD
 |---|---|
 | `slide_transcript_trial.py` | 保留已完成 A/B 試驗及回放，不把試驗腳本直接當正式寫入器 |
 | `slide_material_source.py`、`source_projection.py` | 重用准入事件與口述邊界；需要時補精確定位映射，不另造來源身分 |
-| 擬新增 `transcript_slide_refinement.py` | 準備有界包、生成／複核契約、寫集及校訂回執；不直接改資料庫或任意檔案 |
+| `transcript_slide_refinement.py` | 準備有界包、生成／複核契約、寫集及校訂回執；不直接改資料庫或任意檔案 |
 | `media_batch` | 計畫、兩個模型階段、提交、恢復及進度；沿用已存在總入口與資源管理 |
 | `ReviewStore`、`slide_explanation_bindings.py` | 實際改稿權限、原子提交、舊批准失效及有證明的綁定更新；不把更新 SHA 當成批准 |
 | Editor | 展示變更及真正人工問題，不新增 SVG 確認工作 |
@@ -226,3 +226,5 @@ flowchart TD
 3. 實作只讀候選＋獨立複核，接入同一命令及進度；分開報首稿與審核後評分。
 4. 實作及隔離驗收專用提交、綁定重綁、來源新版本交接和回執恢復，補上全部反例。
 5. 在明確批准的範圍啟用自動套用；只將仍有實質歧義者交人工。發布及下游內容生成維持各自既有流程。
+
+口語雜字觀察：模型的原 needs_human 判斷保留；若疑點為非否定／非判斷詞的獨立單字，明確處於兩次相同長語句之間，且模型理由只剩口語重複／中斷起語的不確定，程式保留原字並列 observation，不加入強制 source hold。不放寬實質內容疑點，否定、數字及關鍵關係不得套用此表面容差。

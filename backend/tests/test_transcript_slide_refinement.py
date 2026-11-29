@@ -155,3 +155,9 @@ def test_argument_source_never_marks_source_hold_qualified(setup,tmp_path):
     store.commit(plan['item'],'a','fixture-source-hold-only',{'operations':[]},rows,c,'fixture')
     p=next(p for p in build_argument_source_package(root,plan['item'])['paragraphs'] if p['paragraph_id']==pid)
     assert p['timing_status']=='withheld' and p['source_hold']['reason']=='transcript_content_ambiguity'
+
+def test_repeated_filler_uncertainty_is_observation_but_negation_is_not():
+    q={'old':'放','occurrence':1,'reason':'可能是口語重複，也可能是中斷起語'}
+    assert flow.repeated_filler_observation('立約的雙方，放，立約的雙方站在同等地位。',q)
+    assert not flow.repeated_filler_observation('立約的雙方，不，立約的雙方站在同等地位。',{**q,'old':'不'})
+    assert not flow.repeated_filler_observation('立約的雙方，放，另一方站在同等地位。',q)

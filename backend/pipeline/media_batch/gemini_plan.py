@@ -55,7 +55,8 @@ def create(store, manifest, config, actor):
         pr=probe(source);video=any(s['codec_type']=='video' for s in pr['streams'])
         if video and abs(float(pr['format'].get('start_time',0)))>.001:
             raise ValueError('Nonzero video origin requires a verified mapping')
-        wanted=job.get('deliverables',['editor_draft','playback','slides'])
+        wanted=list(job.get('deliverables',['editor_draft','playback','slides','transcript_refinement']))
+        if 'editor_draft' in wanted and 'slides' in wanted and 'transcript_refinement' not in wanted:wanted.append('transcript_refinement')
         if not wanted or set(wanted)-{'rough','editor_draft','playback','slides','candidate','transcript_refinement'}:
             raise ValueError('Unsupported deliverables')
         if 'transcript_refinement' in wanted and not set(wanted)&{'editor_draft','slides'}:raise ValueError('Use refinement-only process planning for existing Editor')
@@ -177,6 +178,10 @@ def accept(store,batch):
                     raise Conflict('Current delivery has a live or unresolved worker')
                 if replacing_tasks and c.execute("SELECT 1 FROM media_ingest.calls WHERE task=ANY(%s) AND state='unknown' LIMIT 1",(replacing_tasks,)).fetchone():
                     raise Conflict('Current delivery has an unresolved model call')
+            if prior:
+                # Current requirements use replacement roots; immutable old task history stays in its batch.
+                for want in set(deliveries)-set(e['wanted']):
+                    deliveries[want]={**deliveries[want],'tasks':[t for t in deliveries[want]['tasks'] if t not in replacing_tasks]}
             deliveries.update(references(batch,e['wanted']))
             final=c.execute("SELECT t.id FROM media_ingest.tasks t JOIN media_ingest.batch_tasks b ON b.task=t.id WHERE b.batch=%s AND t.payload->>'item'=%s AND t.stage='delivery'",
                             (batch,e['item'])).fetchone()['id']

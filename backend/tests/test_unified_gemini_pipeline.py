@@ -56,7 +56,7 @@ def test_existing_metadata_only_full_delivery_and_retry_preserves_human_edit(set
         store.update(task,state='complete',result=result)
     with store.connection() as c:
         tasks=list(c.execute('SELECT t.* FROM media_ingest.tasks t JOIN media_ingest.batch_tasks b ON b.task=t.id WHERE b.batch=%s',(batch,)))
-    assert len(tasks)==11 and all(t['state']=='complete' for t in tasks)
+    assert len(tasks)==12 and all(t['state']=='complete' for t in tasks)
     review=ReviewStore(root);rows,context=review.load(item)
     assert rows[0]['text']=='原文~~重複~~。'
     assert context['timing_quality']['policy']=='gemini-paragraph-start.v1'

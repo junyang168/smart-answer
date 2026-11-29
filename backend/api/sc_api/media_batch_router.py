@@ -93,7 +93,7 @@ def create_media_batch_router(root, store_factory=Store):
                 sources=row['value']['sources']
                 if len(sources)!=1:raise ValueError('來源缺失或多版本待核實：'+row['item'])
                 path=Path(sources[0]['path'])
-                wanted={'editor_draft':['editor_draft','playback','slides'],'candidate':['candidate','playback'],
+                wanted={'editor_draft':['editor_draft','playback','slides','transcript_refinement'],'candidate':['candidate','playback'],
                         'playback':['playback'],'slides':['slides'],'rough':['rough']}[body.mode]
                 jobs.append({'item':row['item'],'source':str(path),'source_sha256':file_sha(path),
                              'deliverables':wanted,'expected_version':body.expected_versions.get(row['item'])})

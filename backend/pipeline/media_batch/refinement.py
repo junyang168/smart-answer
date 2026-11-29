@@ -40,6 +40,10 @@ def execute(payload):
     from backend.pipeline.transcript_slide_refinement import prepare,execute as refine
     from backend.pipeline.slide_change_pilot import read_json
     cfg=payload['config'];out=Path(payload['out']);path=out/'refinement-plan.json'
+    receipt=out/'refinement-receipt.json'
+    if receipt.exists():
+        from backend.pipeline.transcript_slide_refinement import verify_delivery
+        return verify_delivery(read_json(receipt))
     if path.exists():plan=read_json(path)
     else:
         review=ReviewStore(Path(cfg['review_root']));rows,c=review.load(payload['item'])
@@ -51,5 +55,16 @@ def execute(payload):
             if prior.get('version') and prior['version']!=expected:raise Conflict('Parent Editor postimage drift')
         else:
             review.version(rows,c,payload.get('expected_version'))
+        from backend.pipeline.slide_material_source import build_slide_material_package
+        package=build_slide_material_package(review.root,payload['item'])
+        if not package['events']:
+            from .runtime import atomic
+            result={'schema_version':'transcript-refinement-receipt.v1','root':str(review.root),'item':payload['item'],'version':expected,
+                'status':'no_eligible_slide','checked':0,'applied':0,'issues':0,'operation_id':None,'explanations':0,'events':package['stats']['event_count'],'slide_pending':package['stats']['pending_event_count']}
+            atomic(receipt,result);return result
+        meta=review.meta(payload['item'])[1]
+        if not meta.get('assigned_to'):
+            claimed=review.claim(cfg['actor'],payload['item'],{'version':expected,'operation_id':'claim-refinement-'+key([payload['item'],expected])[:28],'action':'claim'})
+            expected=claimed['version']
         plan=prepare(cfg['review_root'],payload['item'],out,cfg['actor'],expected,mode=cfg.get('refinement_mode','apply_approved'))
     return refine(plan,out,max_calls=cfg['max_calls'],budget_usd=cfg['budget_usd'])

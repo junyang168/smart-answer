@@ -224,7 +224,7 @@ def apply(store,plan,certificate,operation):
                     updated['occurrences'][sid]['explanation_binding']=newb
                 for g in c['groups']:
                     if g.get('before_paragraph_id')==pid or any(prior_bindings.get(sid,{}).get('paragraph_id')==pid for sid in g['member_ids']):preserved.add(g['id'])
-            for q in questions:issues.append({'id':object_sha([operation,pid,q])[:24],'paragraph_id':pid,'old':q['old'],'occurrence':q['occurrence'],'reason':q['reason'],'slide_event_ids':q['slide_event_ids'],'status':'needs_human','text_sha256':text_sha(postimage(visible[pid]['text'],edits))})
+            for q in questions:issues.append({'id':object_sha([operation,pid,q])[:24],'paragraph_id':pid,'old':q['old'],'occurrence':q['occurrence'],'reason':q['reason'],'slide_event_ids':q['slide_event_ids'],'status':'observation' if repeated_filler_observation(visible[pid]['text'],q) else 'needs_human','model_decision':'needs_human','text_sha256':text_sha(postimage(visible[pid]['text'],edits))})
         if not changes and len(issues)==prior_issue_count:
             p=build_slide_material_package(store.root,item)
             return {'schema_version':'transcript-refinement-receipt.v1','root':str(store.root.resolve()),'item':item,'version':plan['version'],
@@ -244,9 +244,10 @@ def apply(store,plan,certificate,operation):
         if issues:
             timing=updated['timing_quality']=updated.get('timing_quality') or {'status':'qualified'};holds=timing.setdefault('source_holds',{})
             for issue in issues:
+                if issue['status']!='needs_human':continue
                 pid=issue['paragraph_id']
                 if pid not in holds:holds[pid]={'reason':'transcript_content_ambiguity','policy':POLICY,'operation_id':operation,
-                    'issue_ids':[q['id'] for q in issues if q['paragraph_id']==pid],
+                    'issue_ids':[q['id'] for q in issues if q['paragraph_id']==pid and q['status']=='needs_human'],
                     'prior_paragraph_state':copy.deepcopy(timing.get('paragraph_states',{}).get(pid))}
                 if holds[pid].get('reason')=='transcript_content_ambiguity':timing.setdefault('paragraph_states',{})[pid]={'status':'withheld','reason':'transcript_content_ambiguity'}
         if preserved!=target_groups:raise ValueError('Slide preservation write set drift')
@@ -262,7 +263,7 @@ def delivery(store,plan,version,operation):
     return {'schema_version':'transcript-refinement-receipt.v1','root':str(store.root.resolve()),'item':plan['item'],'version':version,
         'operation_id':operation,'checked':value.get('checked',0),'applied':value.get('applied',0),'issues':len([q for q in value.get('issues',[]) if q['status']=='needs_human']),
         'explanations':p['stats']['explanation_bound_count'],'events':p['stats']['event_count'],'slide_pending':p['stats']['pending_event_count'],
-        'source_handoff_status':value.get('source_handoff',{}).get('status'),'status':'pending_human' if value.get('issues') else 'complete'}
+        'source_handoff_status':value.get('source_handoff',{}).get('status'),'status':'pending_human' if any(q['status']=='needs_human' for q in value.get('issues',[])) else 'complete'}
 
 def verify_delivery(receipt):
     store=ReviewStore(Path(receipt['root']));rows,c=store.load(receipt['item']);store.version(rows,c,receipt['version'])
@@ -308,3 +309,17 @@ def resolve_issue(context,rows,issue_id,actor,decision):
         states=context['timing_quality'].setdefault('paragraph_states',{})
         if hold.get('prior_paragraph_state') is not None:states[pid]=hold['prior_paragraph_state']
         else:states.pop(pid,None)
+
+
+def repeated_filler_observation(text,question):
+    """Retain a surface token between repeated clauses without asserting its spelling."""
+    import re
+    from backend.pipeline.transcript_correction_contract import locate
+    old=question['old'];reason=question['reason']
+    if len(old)!=1 or old in '不未非無没沒有只才必勿否是能可要得錯对對':return False
+    if not any(term in reason for term in ('口語重複','口語中斷','中斷起語')):return False
+    start,end=locate(text,old,question['occurrence'])
+    if start==0 or end==len(text) or text[start-1] not in '，,；;。' or text[end] not in '，,；;。':return False
+    left=[s.strip() for s in re.split(r'[，,。；;！？!?\n]',text[:start]) if s.strip()]
+    right=text[end:].lstrip('，,。；;！？!? \n')
+    return bool(left and len(left[-1])>=4 and right.startswith(left[-1]))

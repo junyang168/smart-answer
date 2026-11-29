@@ -56,3 +56,9 @@ backend/.venv/bin/python -m backend.pipeline.media_batch process \
 同一行重跑即續跑。退出碼 0 代表佇列完成且無投影片待核，1 代表未完成／錯誤，2 代表投影片仍需人工裁決。未知請求、明確拒絕、來源變動及已失敗的內容步驟不會自動重試；錯誤原因與既有 batch ID 會保留。正常中斷且沒有未知模型請求的任務，經原有鎖／心跳查核後續跑；暫停中的批次不會被命令自行恢復。已完成的其他同工稿件可只讀核驗；更新其材料仍受認領限制，不會自行接手。
 
 工程實測與曾發生的失敗見[單命令串聯驗收記錄](media_process_validation_20261128.md)。
+
+## 5 投影片輔助逐字稿精修
+
+`gemini-media-jobs.v1` 已支援 `deliverables: ["transcript_refinement"]`，job 包含 item、expected_version，可選 mode（candidate_only／apply_approved）、paragraph_ids 和 reuse_generation。只取已准入 PNG／Markdown 及明確講解綁定，不讀音訊、不重跑轉錄。既有稿件須由目前認領人啟動；不接管別人的稿件。完整新稿的 editor_draft＋slides 自動接續這一階段，無合格 slide 時記 no_eligible_slide。新稿若需認領，使用現有 claim 權限及版本化操作，不繞過 epoch。
+
+仍使用同一 `media_batch process --manifest ... --config ... --out ... --actor ...`。模型是 Sol subscription 的 v1 生成＋固定獨立複核；保存的相同輸入回答可復用。原子 revision 同時提交正文、來源更動證明、重綁及精確下游交接；不更新公開稿件、不自動重建論證。未決內容只交人工，表面口語雜字作觀察。詳見[聯合精修設計](slide_assisted_transcript_refinement_design.md)。
