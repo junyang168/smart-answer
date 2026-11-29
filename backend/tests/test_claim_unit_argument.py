@@ -214,3 +214,21 @@ def test_connect_batches_reject_node_id_collision_across_batches(tmp_path, monke
     run.mkdir()
     with pytest.raises(ValueError, match="redefined existing node N1"):
         argument.connect(run, ctx, claims, CollidingPorts(None))
+
+
+def test_connection_request_sends_speaker_and_digression_rules(tmp_path, monkeypatch):
+    """#889: the rules once reached only the size estimate, not the request the model received."""
+    seen = []
+    monkeypatch.setattr(argument.creation, "call", lambda root, ports, task, content, contract, prompt, verify, **kw:
+                        seen.append(prompt) or (_ for _ in ()).throw(RuntimeError("stop")))
+    rows = [dict(source_id="A", paragraph="S0001", time="00:00", sentence_id="S0001#001",
+                 start=0, end=3, modality="spoken", text="結論。")]
+    reading = SimpleNamespace(sentences=rows, sources=[{"source_id": "A"}], verify=lambda: None)
+    ctx = SimpleNamespace(reading=reading, plan={"runs": [{"first": 1, "group": "g1"}], "questions": []})
+    claims = {"C001": dict(statement="結論", group="g1", at=[1], answers_question="", support_hint="")}
+    from backend.tests.test_claim_creation_flash import Ports
+    try:
+        argument.connect(tmp_path, ctx, claims, Ports(None))
+    except RuntimeError:
+        pass
+    assert seen and argument.SPEAKER_RULE in seen[0] and argument.DIGRESSION_RULE in seen[0]

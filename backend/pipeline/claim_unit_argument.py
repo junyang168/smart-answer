@@ -191,6 +191,13 @@ SPEAKER_RULE = (
 )
 
 
+# The Claim prompt (creation.CLAIMS) already treats bare criticism as a digression; the connection step adds
+# new nodes too, and without this it wrote 「十八世紀末英國一群人想出來的」 back in as evidence (#889).
+DIGRESSION_RULE = (
+    "他批評別人卻沒有給經文或推理、只是評論，不建節點；說出對方為什麼錯（動機、身份、來歷、不懂什麼）不算依據，"
+    "依據是證明對方說法錯的經文或推理。他教聽眾讀經的原則（如「看前文後理」）不是題外話，照常保留。"
+)
+
 TEXT = {"type": "string"}
 POSITIONS = creation.array({"type": "integer"})
 EDGE_TYPES = ["supports", "answers", "refutes", "qualifies", "illustrates", "contextualizes"]
@@ -237,6 +244,8 @@ GRAPH_PROMPT = (
     "所有question都填状态，未答的保留未答，不补答案。gaps只列读过原文后仍无法落实的必要承接。"
     "不要为把图连满而强加关系，不用任何外部资料。"
 )
+# What the connection step actually sends; _request_bytes measures the same text.
+CONNECTION_PROMPT = GRAPH_PROMPT + SPEAKER_RULE + DIGRESSION_RULE
 
 
 def check_positions(values, length):
@@ -308,7 +317,7 @@ def _encode_sentence_lines(rows, start_idx, end_idx):
 
 
 def _request_bytes(ports, content):
-    prompt = GRAPH_PROMPT + SPEAKER_RULE + (SLIDE_INSTRUCTION if content.get("slide_images") or content.get("slide_markdown") else "")
+    prompt = CONNECTION_PROMPT + (SLIDE_INSTRUCTION if content.get("slide_images") or content.get("slide_markdown") else "")
     req = dict(identity=ports.identity["gpt"], system=prompt,
                input={"task": "creation_unit_connections", **content}, schema=GRAPH)
     return len(json.dumps(req, ensure_ascii=False).encode())
@@ -326,7 +335,7 @@ def connect(root, context, claims, ports, slides=None):
     full_content = {"sentences": full_lines, "claims": compact, "questions": questions, **slides.for_rows(rows)}
     if _request_bytes(ports, full_content) <= creation.f.GPT_BYTES:
         answer = slides.call(root / "connections", ports, "creation_unit_connections",
-                               full_content, GRAPH, GRAPH_PROMPT, context.reading.verify)
+                               full_content, GRAPH, CONNECTION_PROMPT, context.reading.verify)
         try:
             nodes = bind_graph(context.reading, claims, questions, answer)
         except ValueError as exc:
@@ -334,7 +343,7 @@ def connect(root, context, claims, ports, slides=None):
             if _request_bytes(ports, retry_content) > creation.f.GPT_BYTES:
                 raise
             answer = slides.call(root / "connections-retry-01", ports, "creation_unit_connections",
-                                   retry_content, GRAPH, GRAPH_PROMPT, context.reading.verify)
+                                   retry_content, GRAPH, CONNECTION_PROMPT, context.reading.verify)
             nodes = bind_graph(context.reading, claims, questions, answer)
     else:
         merged_nodes = {}
@@ -370,7 +379,7 @@ def connect(root, context, claims, ports, slides=None):
                     high = mid - 1
             end = low
             part = slides.call(root / f"connections-{batch:02d}", ports, "creation_unit_connections",
-                                 batch_content(end), GRAPH, GRAPH_PROMPT, context.reading.verify)
+                                 batch_content(end), GRAPH, CONNECTION_PROMPT, context.reading.verify)
             for node in part["new_nodes"]:
                 nid = node["id"]
                 if nid in claims or nid in questions:
