@@ -17,7 +17,8 @@ from backend.api.sc_api.transcript_review import ReviewStore, digest
 from backend.pipeline import slide_editor_alignment as alignment
 from backend.pipeline.slide_source_ink import source_ink_svg
 from backend.pipeline.editor_slide_display import measure
-from backend.pipeline.full_video_transcript import classify_slides
+from backend.pipeline.slide_fidelity_policy import punctuation_width_only
+from backend.pipeline.media_operations import classify_slides
 from backend.pipeline.slide_change_pilot import (
     file_sha,
     object_sha,
@@ -124,6 +125,23 @@ def produce(video, out, source):
         audit_material(part, evidence, decisions["bindings"])
 
 
+def effective_alignment_requests(out):
+    """Count one authorized answer, preserving its unknown parent as history."""
+    from backend.pipeline.media_batch.timeout_recovery import covered
+    from backend.pipeline.media_batch.credit_recovery import setup_covered
+    for path in (out/'calls').glob('*/request.json'):
+        request=read_json(path)
+        if request.get('stage')!='slide_editor_alignment':continue
+        state=path.with_name('state.json')
+        if state.exists() and read_json(state).get('status')=='sent_outcome_unknown':
+            if covered(out,path.parent,None):continue
+            raise ValueError('Unresolved alignment request remains quarantined')
+        if state.exists() and read_json(state).get("status")=="rejected":
+            if setup_covered(out,path.parent):continue
+            raise ValueError("Unresolved rejected alignment request remains quarantined")
+        yield request
+
+
 def collect(run, snap):
     report = read_json(run / "slides/report.json")
     if report["source_sha256"] != snap["source"]:
@@ -143,12 +161,10 @@ def collect(run, snap):
         ):
             raise ValueError("Alignment input changed")
         covered = []
-        for path in (part / "alignment/calls").glob("*/request.json"):
-            request = read_json(path)
-            if request.get("stage") == "slide_editor_alignment":
-                if request["context_sha256"] != snap["context"]:
-                    raise ValueError("Editor timing context changed")
-                covered.extend(request["event_ids"])
+        for request in effective_alignment_requests(part/'alignment'):
+            if request["context_sha256"] != snap["context"]:
+                raise ValueError("Editor timing context changed")
+            covered.extend(request["event_ids"])
         if sorted(covered) != sorted(b["event_id"] for b in aligned["bindings"]):
             raise ValueError("Incomplete alignment requests")
         audited = {}
@@ -205,26 +221,6 @@ def svg_for(a):
     )
 
 
-def punctuation_width_only(severity, issues):
-    """Conservatively accept a width-only report; all other words require review."""
-    if severity != "minor" or not issues:
-        return False
-    for issue in issues:
-        text = unicodedata.normalize("NFKC", issue).strip().lower()
-        if not re.search(r"全形|半形|全角|半角|full[- ]?width|half[- ]?width", text):
-            return False
-        if not re.search(r"標點|标点|冒號|逗號|句號|punctuation|colon|comma", text):
-            return False
-        tokens = (
-            r"標點符號|標點|标点符号|标点|冒號|逗號|句號|分號|問號|驚嘆號|"
-            r"全形|半形|全角|半角|誤提取為|被擷取為|被轉為|轉為|混用|與|及|和|僅|部分|差異|"
-            r"full[- ]?width|half[- ]?width|punctuation|colon|comma|instead of|only|and|"
-            r"[\s,、.:;。]"
-        )
-        if re.sub(tokens, "", text):
-            return False
-    return True
-
 
 def display_assets(assets, out):
     svgs = {}
@@ -271,6 +267,19 @@ def display_assets(assets, out):
                     r["bbox"][1] += shifts[r["id"]]
                     r["bbox"][3] += shifts[r["id"]]
             svgs[aid] = svg_for(a)
+    checks = measure(svgs)
+    # Keep source glyph positions when font shaping or mixed RTL/LTR text
+    # makes an otherwise faithful reconstruction overflow or collide.
+    for aid, issues in checks.items():
+        if not (issues["outside"] or issues["overlaps"]):
+            continue
+        a = assets[aid]
+        if a["fidelity_review"]["status"] != "passed":
+            continue
+        traced = source_ink_svg(cv2.imread(a["original_image"]), a["content"], a["image_sha256"])
+        if traced:
+            svgs[aid] = traced
+            a["display_note"] = "source-glyphs.v1"
     checks = measure(svgs)
     for aid, svg in svgs.items():
         a = assets[aid]
@@ -514,9 +523,13 @@ def run(args):
     with (out / "workflow.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         snap = snapshot(store, args.item, out, source)
-        if args.replay is None:
-            produce(args.video, out, source)
-        count = assemble(args.replay.resolve() if args.replay else out, snap, out)
+        if getattr(args, 'material_policy', 'legacy_svg') == 'original-png-markdown.v1':
+            from backend.pipeline.original_slide_runner import produce as produce_originals, assemble as assemble_originals
+            if args.replay is None:produce_originals(args.video, out, source)
+            count = assemble_originals(args.replay.resolve() if args.replay else out, snap, out)
+        else:
+            if args.replay is None:produce(args.video, out, source)
+            count = assemble(args.replay.resolve() if args.replay else out, snap, out)
         if args.apply and count:
             alignment.import_bindings_to_review(
                 out,
@@ -533,6 +546,8 @@ def main():
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--item", required=True)
     parser.add_argument("--sha256", required=True)
+    parser.add_argument("--material-policy", choices=['legacy_svg','original-png-markdown.v1'],
+                        default='original-png-markdown.v1')
     parser.add_argument(
         "--replay",
         type=Path,

@@ -149,6 +149,43 @@ def test_alignment_supports_agy_subscription_with_zero_api_cost(tmp_path, monkey
     assert bindings["bindings"][0]["aligned_paragraph_id"] == "10"
 
 
+@pytest.mark.parametrize('format',['script','paragraphs'])
+def test_sol_alignment_includes_original_image_and_never_uses_token_count_api(tmp_path,monkeypatch,format):
+    ev=_write_fake_evidence(tmp_path)
+    data=json.loads((ev/'slide_evidence.json').read_text())
+    a=data['assets'][0];a['image_sha256']=file_sha(ev/a['original_image'])
+    a['source_material']={'kind':'text','input_form':'reviewed_markdown'};a['svg']=None;a['content']=None
+    save_json(ev/'slide_evidence.json',data)
+    transcript=tmp_path/'sermon.json'
+    save_json(transcript,{'script':[{'index':10,'start_time':230,'end_time':290,'text':'原文解釋'}]}
+        if format=='script' else {'paragraphs':[{'paragraph_id':'10','start_ms':230000,'end_ms':290000,'text':'原文解釋'}]})
+    seen=[]
+    class Sol:
+        model='gpt-6.1-sol'
+        def __init__(self,provider,prompt,schema):
+            assert provider=='openai'
+            self.provider=provider;self.prompt=prompt;self.config={}
+        def contents(self,ids,paths):
+            assert paths==[ev/a['original_image']]
+            return [{'role':'user','content':[{'type':'input_image','image_url':'test-only'}]}]
+        def count(self,*args):raise AssertionError('No token-count API for subscription')
+        def generate(self,contents):
+            seen.append(contents)
+            return {'results':[{'event_id':'e-00','category':'exegetical_evidence_text','important':True,
+                'aligned_paragraph_id':'10','helps_reader_understand':'原圖與口述對應','cross_channel_notes':''}]}
+        def text(self,raw):return json.dumps(raw)
+        def usage(self,raw):return {'estimated_usd_upper':0}
+    monkeypatch.setattr(align,'VisionReviewer',Sol)
+    result=align.align_and_filter_important_slides(ev,transcript,tmp_path/'sol-alignment',provider='openai')
+    assert result['important_count']==1 and result['model']=='gpt-6.1-sol'
+    explanation=result['bindings'][0]['explanation_binding']
+    assert explanation['paragraph_id']=='10' and explanation['reason']=='原圖與口述對應'
+    assert explanation['provenance']['basis']=='model_alignment'
+    assert seen[0][0]['content'][0]['type']=='input_image'
+    payload=seen[0][0]['content'][1]['text']
+    assert 'original_png' in payload and 'shape_count' not in payload and 'svg_xml' not in payload
+
+
 @pytest.mark.parametrize("repair_id", ["a1", "wrong-asset"])
 def test_fidelity_auto_repair_updates_text_svg_and_annotates_review(tmp_path, monkeypatch, repair_id):
     ev = _write_fake_evidence(tmp_path)

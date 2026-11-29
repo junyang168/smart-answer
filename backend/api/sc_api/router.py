@@ -440,9 +440,12 @@ def generate_subtitles(payload: GenerateSubtitlesRequest):
 @router.get("/sermon/{user_id}/{item}/{changes}")
 def get_sermon(user_id: str, item: str, http_request: Request, changes: Optional[str] = None):
     user_id=review_reader(user_id,item,http_request)
-    header, script, script_sha256 = sermon_manager.get_sermon_detail(
-        user_id, item, changes
-    )
+    try:
+        header, script, script_sha256 = sermon_manager.get_sermon_detail(
+            user_id, item, changes
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="此環境尚未載入這篇講道的稿件或時間軸") from exc
     return {
         "header": header,
         "script": script,

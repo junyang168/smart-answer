@@ -184,10 +184,10 @@ def create_review_router(root: Path, *, beta_owner: str | None = None, role_root
         access = {
             k: v
             for k, v in doc.items()
-            if k not in ("script", "context", "version", "paragraph_shas", "group_shas")
+            if k not in ("script", "context", "version", "paragraph_shas", "group_shas", "slide_review_status")
         }
         return JSONResponse(
-            {k: doc[k] for k in ("script", "context", "version", "paragraph_shas", "group_shas")},
+            {k: doc[k] for k in ("script", "context", "version", "paragraph_shas", "group_shas", "slide_review_status")},
             headers={
                 "ETag": '"' + doc["version"] + '"',
                 "X-Review-Access": json.dumps(access, ensure_ascii=True),
@@ -407,6 +407,18 @@ def create_review_router(root: Path, *, beta_owner: str | None = None, role_root
                 }
 
         return call(result)
+
+    @router.get("/slide_sources/{item}")
+    def slide_sources(item: str, request: Request):
+        store = call(lambda: store_for(item))
+        def result():
+            actor = authenticated_actor(request)
+            with store.lock(item):
+                store.require(actor, item)
+                from backend.pipeline.slide_material_source import build_slide_material_package
+                prefix = "/api" + request.url.path.rsplit("/slide_sources/", 1)[0] + "/review_document"
+                return build_slide_material_package(store.root, item, asset_url_prefix=prefix)
+        return JSONResponse(call(result), headers={"Cache-Control": "private, no-store"})
 
     @router.get("/argument_source/{item}")
     def argument_source(item: str, request: Request, include_unconfirmed: bool = False):
