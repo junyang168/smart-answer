@@ -1592,6 +1592,10 @@ function TranscriptProofreader({
                   <ReactMarkdown remarkPlugins={[remarkGfm, remarkSlideColors]} components={{img: ({alt}) => <span>{alt}</span>, a: ({children}) => <span>{children}</span>}} skipHtml>{slideText}</ReactMarkdown>
                 </div>
                 <details className="rounded border p-2 text-xs text-stone-600">
+                  <summary className="cursor-pointer">查看 Markdown 原文（含標色標記）</summary>
+                  <pre aria-label="Markdown 原文（含標色標記）" className="mt-2 whitespace-pre-wrap break-words rounded bg-stone-50 p-2">{slideText}</pre>
+                </details>
+                <details className="rounded border p-2 text-xs text-stone-600">
                   <summary className="cursor-pointer">初稿與覆核差異</summary>
                   <ReviewTextDiff before={asset.source_material.markdown.draft.markdown} after={asset.source_material.markdown.reviewed.markdown} />
                   {asset.source_material.markdown.reviewed.changes.map((change, i) => <p key={i} className="mt-2">{change.reason}</p>)}
