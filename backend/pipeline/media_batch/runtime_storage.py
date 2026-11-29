@@ -50,8 +50,9 @@ def reattach(store,batch,operation,revision,reason):
         sources=[]
         for entry in cfg['scope']:
             info=entry['info'];source=Path(info['source'])
-            if file_sha(source)!=info['source_sha']:raise Conflict('Source SHA changed during remount')
-            sources.append({'item':entry['item'],'path':str(source),'sha256':info['source_sha']})
+            expected=info.get('source_snapshot_sha256',info['source_sha'])
+            if file_sha(source)!=expected:raise Conflict('Source SHA changed during remount')
+            sources.append({'item':entry['item'],'path':str(source),'sha256':expected})
         result={'schema_version':'media-storage-reattachment.v1','action':'reattach-storage','input':intent,
                 'original_configuration_sha256':key(cfg),'previous_guards':old,'guards':guards,
                 'volumes':volumes,'sources':sources,'model_calls':0}

@@ -18,6 +18,11 @@ def main():
     )
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("install", help="Install isolated media_ingest schema")
+    process = sub.add_parser("process", help="Plan, execute and verify a durable run in one command; repeat to resume")
+    for name in ('manifest','config','out'):
+        process.add_argument('--'+name,type=Path,required=True)
+    process.add_argument('--actor',required=True)
+    process.add_argument('--workers',type=int,default=4)
     rough = sub.add_parser(
         "rough-plan", help="Freeze ASR-first preflight groups; never call models"
     )
@@ -99,6 +104,14 @@ def main():
             cmd.add_argument("--reason", required=True)
     args = p.parse_args()
     store = Store()
+    if args.command == 'process':
+        from .process import process
+        result=process(store,args.manifest,args.config,args.out,args.actor,args.workers)
+        print(json.dumps(result,ensure_ascii=False,indent=2,default=str))
+        if result['snapshot']['summary'].get('complete',0)+result['snapshot']['summary'].get('reused',0)!=result['snapshot']['summary']['total']:
+            raise SystemExit(1)
+        if any(d.get('pending') for d in result['deliveries']):raise SystemExit(2)
+        return
     if args.command == "rough-plan":
         from .retirement import require_cli_retired
         require_cli_retired()
