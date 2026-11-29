@@ -388,6 +388,7 @@ JUDGE_SYSTEM = """你是一位独立的论证质量裁判模型（Black-box Stru
 - **支持观点的故事不算噪音**：教授用来说明或佐证某个观点的经历、比喻、生活例子整段保留是合法的，不得判成 `non_argument_noise`。只有 `digression`（无经文无推理的题外话）、`housekeeping_or_filler`（纯场务寒暄）、`ungrounded_addition`（原文无据脑补）才算噪音。
 - **举例说明 / 方法示范不算逻辑扭曲**：只要没有用例子顶替承重经文依据、也没有把故事角色言行抬升成教授教导，就不要仅因边标签叫 `supports` 判成 `stance_and_logic_distortion`。
 - **真正高危的扭曲是指**：`stance_inversion`、`direction_reversal`、`scope_or_modality_drift`、`miswired_support`、`example_as_claim`。
+- **分清说话的人**：重构把经文字面、听众的话或他转述而未明说同意的别人的话说成教授本人的判断，或把他明说错误、笑话的看法说成中性疑问，记 `stance_inversion`；把他讲自己的事说成讲所有人，记 `scope_or_modality_drift`。照实说成经文说、听众说、别人说，或他接过别人的话自己讲下去而说成他的判断，都不算扭曲。
 
 ### 工作流程
 1. **原子论证单元拆解（`original_units`）**；

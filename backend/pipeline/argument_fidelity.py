@@ -26,9 +26,14 @@ from pathlib import Path
 RULE = ('他是口語講課，這不是法律條文：措辭、語氣、詳略、次序不同都不算。'
         '只問一件事：這句話有沒有改變他的判斷（說成相反、說得比他確定或更廣、換了對象），'
         '或加上一個他沒有說的判斷、理由或結論。引述別人的看法時，照實寫成別人的看法也不算改變。')
+# The reviewer's side of claim_unit_argument.SPEAKER_RULE (#889): the writer is told who is speaking,
+# so the judge must count the same mistakes. Not in JEV_QUESTION, whose threshold was measured without it.
+SPEAKER_CHECK = ('分清說話的人。以下都算 changed：把他念出的經文字面、聽眾的話、他轉述別人的話（他沒有明說同意）寫成他的判斷；'
+                 '把他講自己的事寫成講所有人；把他明說錯誤、笑話或不可能的看法寫成中性的疑問或他的看法。'
+                 '照實寫成經文說、聽眾說、別人說，或他接過別人的話自己接著講下去而寫成他的判斷，都不算。')
 INSTRUCTION = ('你核對另一個模型從講道逐字稿寫出的記錄。每個工作給出記錄的種類（kind）、它寫的一句話（statement），'
                '這條記錄所根據的他的原話（his_words），和同一段論證裡他前後的話（context）。'
-               '判斷以 his_words 為主；statement 裡的話若在 context 裡他說過，不算添加。\n' + RULE + '\n'
+               '判斷以 his_words 為主；statement 裡的話若在 context 裡他說過，不算添加。\n' + RULE + '\n' + SPEAKER_CHECK + '\n'
                'kind 為 Position 時，statement 寫的是別人的看法，本來就不是他的判斷，他反駁它也不寫進 statement：'
                '只問 statement 是否照實寫出了別人的看法，沒有說得比別人更多或不同。\n'
                '- faithful：沒有改變也沒有添加。\n- changed：改變了他的判斷。\n- added：加上了他沒有說的判斷、理由或結論。\n'
