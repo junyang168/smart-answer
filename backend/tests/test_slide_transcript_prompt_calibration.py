@@ -72,3 +72,25 @@ def test_selection_requires_better_raw_generation_without_holdout_regression():
     assert choose({'v0':{'development':old,'holdout':old},'v1':{'development':improved,'holdout':old}})=='v1'
     assert choose({'v0':{'development':old,'holdout':old},'v1':{'development':improved,'holdout':{**old,'extra':1}}})=='v0'
     assert choose({'v0':{'development':old,'holdout':old},'v1':{'development':old,'holdout':old}})=='v0'
+
+def test_edit_effect_equivalence_accepts_narrower_or_split_span_but_not_extra_change():
+    from backend.pipeline.slide_transcript_edit_grading import equivalent_edits
+    text='主這主這'
+    expected=[{'start':0,'end':2,'old':'主這','new':'指這'}]
+    narrow=[{'start':0,'end':1,'old':'主','new':'指'}]
+    assert equivalent_edits(text,narrow,expected,normalized)==({0},[])
+    wrong_occurrence=[{**narrow[0],'start':2,'end':3}]
+    covered,extra=equivalent_edits(text,wrong_occurrence,expected,normalized)
+    assert not covered and extra==wrong_occurrence
+    extra_letter=[{'start':0,'end':2,'old':'主這','new':'指那'}]
+    covered,extra=equivalent_edits(text,extra_letter,expected,normalized)
+    assert not covered and extra==extra_letter
+    split=[{'start':0,'end':1,'old':'主','new':'指'},{'start':1,'end':2,'old':'這','new':'那'}]
+    both=[{**expected[0],'new':'指那'}]
+    assert equivalent_edits(text,split,both,normalized)==({0},[])
+
+def test_actual_grader_credits_narrow_exact_equivalent_key_edit():
+    c={**CASE,'target_paragraph':{'index':'1','text':'主這主這'}}
+    k={'expected_corrections':[{'old':'主這','new':'指這','occurrence':1}], 'expected_ambiguities':[]}
+    r=grade(answer([('主','指')]),c,k)
+    assert (r['covered'],r['missing'],r['extra'],r['exact'])==(1,0,0,True)

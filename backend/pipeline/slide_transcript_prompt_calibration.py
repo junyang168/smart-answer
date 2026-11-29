@@ -104,15 +104,9 @@ def grade(answer,case,key):
     a=validate(answer,case);text=case['target_paragraph']['text'];expected=[]
     for p in key['expected_corrections']:
         lo,hi=locate(text,p['old'],p['occurrence']);expected.append({**p,'start':lo,'end':hi})
-    covered=set();extra=[];format_only=0
-    for p in a['proposals']:
-        if normalized(p['old'])==normalized(p['new']):format_only+=1;continue
-        indices=[i for i,e in enumerate(expected) if p['start']<=e['start'] and e['end']<=p['end']]
-        new=text[p['start']:p['end']]
-        for i in reversed(indices):
-            e=expected[i];new=new[:e['start']-p['start']]+e['new']+new[e['end']-p['start']:]
-        if indices and normalized(new)==normalized(p['new']):covered.update(indices)
-        else:extra.append(p)
+    from backend.pipeline.slide_transcript_edit_grading import equivalent_edits
+    covered,extra=equivalent_edits(text,a['proposals'],expected,normalized)
+    format_only=sum(normalized(p['old'])==normalized(p['new']) for p in a['proposals'])
     hits=set();unnecessary=[]
     for p in a['issues']:
         matched=[i for i,e in enumerate(key['expected_ambiguities']) if e['old'] in p['old']]
@@ -181,7 +175,7 @@ def run(out,database_url,phase):
         with s.connection() as conn:
             capacity=conn.execute("SELECT config->>'capacity_root' root FROM media_ingest.batches LIMIT 1").fetchone()['root']
             rec=conn.execute('SELECT id FROM media_ingest.recordings WHERE item=%s',(data['item'],)).fetchone()
-        code_paths=[Path(__file__),Path('backend/pipeline/slide_pilot_models.py'),Path('backend/pipeline/codex_subscription_client.py'),Path('backend/pipeline/media_model_calls.py')]
+        code_paths=[Path(__file__),Path('backend/pipeline/slide_pilot_models.py'),Path('backend/pipeline/codex_subscription_client.py'),Path('backend/pipeline/media_model_calls.py'),Path('backend/pipeline/slide_transcript_edit_grading.py')]
         cfg={'pipeline':'slide-transcript-prompt-calibration.v1','capacity_root':capacity,'max_calls':MAX_CALLS,'budget_usd':BUDGET,
             'artifact_root':str(out),'input_sha256':file_sha(out/'input.json'),'approved_key_sha256':file_sha(out/'key-approved.json'),
             'code_sha256s':{p.name:file_sha(p) for p in code_paths},'baseline_prompt_sha256':object_sha(V0),'reviewer_prompt_sha256':object_sha(REVIEW)}
