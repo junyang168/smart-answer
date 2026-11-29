@@ -35,11 +35,14 @@ def test_handover_only_on_last_page_of_reader(tmp_path):
     deck=Presentation();sl=deck.slides.add_slide(deck.slide_layouts[6])
     sl.shapes.add_textbox(Inches(.65),Inches(1.55),Inches(12.03),Inches(5.1)).text='{scriptureVerses}'
     sl.shapes.add_textbox(Inches(8.7),Inches(6.85),Inches(4),Inches(.3)).text='{reader}'
+    sl.shapes.add_textbox(Inches(8.7),Inches(.5),Inches(4),Inches(.3)).text='{scriptureVersesReader}'
     template=tmp_path/'template.pptx';out=tmp_path/'output.pptx';deck.save(template)
-    sections=[{'lines':['1:1 經文'],'reader':name} for name in ['甲','甲','刘纳','刘纳','丙','丙']]
+    names=['甲','甲','余克宇','余克宇','刘纳','刘纳']
+    sections=[{'lines':['1:1 經文'],'reader':name} for name in names]
     generate_presentation_from_template(template,{},out,section_configs={'scriptureVerses':{'sections':sections,'style':'scripture'}})
-    cues=[s.shapes[1].text for s in Presentation(out).slides]
-    assert cues==['','⇉讀經 by 劉納','','⇉讀經 by 丙','','']
+    slides=Presentation(out).slides
+    assert [s.shapes[1].text for s in slides]==['','⇉讀經 by 余克宇','','⇉讀經 by 刘纳','','']
+    assert [s.shapes[2].text for s in slides]==names
 
 
 def test_cached_chinese_scripture_avoids_network_and_keeps_chinese_label(tmp_path,monkeypatch):
@@ -62,7 +65,7 @@ def test_summary_uses_one_row_per_reader_and_does_not_collide_with_footer(tmp_pa
     from backend.api.config import PPT_TEMPLATE_FILE
     sections=[{'book':'列王紀上','display':'列王紀上 19:1-18','verses':[
         {'chapter':19,'verse':n,'text':'這是需要舒適閱讀的完整經文。'*4} for n in range(1,19)]}]
-    pages,summary,_=service._prepare_scripture_sections(sections,['支勇','刘纳','李建午'])
+    pages,summary,_=service._prepare_scripture_sections(sections,['余克宇','刘纳','李建午'])
     out=tmp_path/'summary.pptx'
     generate_presentation_from_template(PPT_TEMPLATE_FILE,{},out,section_configs={'scriptureVerses':{'sections':pages,'style':'scripture'}},scripture_summary=summary)
     deck=Presentation(out)
@@ -70,7 +73,7 @@ def test_summary_uses_one_row_per_reader_and_does_not_collide_with_footer(tmp_pa
     assert len(tables)==1
     slide,shape=tables[0]
     assert [[cell.text for cell in row.cells] for row in shape.table.rows]==[
-        ['列王紀上 19:1-6','支勇'],['列王紀上 19:7-12','劉納'],['列王紀上 19:13-18','李建午']]
+        ['列王紀上 19:1-6','余克宇'],['列王紀上 19:7-12','刘纳'],['列王紀上 19:13-18','李建午']]
     bottom=shape.top+sum(row.height for row in shape.table.rows)
     footer=next(s for s in slide.shapes if s.has_text_frame and '{reader}' in s.text)
     assert bottom<footer.top
