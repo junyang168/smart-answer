@@ -56,7 +56,11 @@ def process(store,manifest_path,config_path,out,actor,workers=4):
         else:
             manifest=read_json(Path(manifest_path));config={**read_json(Path(config_path)),'artifact_root':str(out/'artifacts')}
             if manifest.get('schema_version')=='slide-refresh-jobs.v1':batch=create_refresh(store,manifest,config,actor)
-            elif manifest.get('schema_version')=='gemini-media-jobs.v1':batch=create(store,manifest,config,actor)
+            elif manifest.get('schema_version')=='gemini-media-jobs.v1':
+                if all(j.get('deliverables')==['transcript_refinement'] for j in manifest.get('jobs',[])):
+                    from .refinement import create as create_refinement
+                    batch=create_refinement(store,manifest,config,actor)
+                else:batch=create(store,manifest,config,actor)
             else:raise ValueError('Unsupported media manifest')
             save_json(checkpoint,{'schema_version':'media-process.v1','request':request,'batch':batch})
         # Existing reconciliation preserves unknown calls and live worker leases.

@@ -37,6 +37,7 @@ def build_argument_source_package(
     rows, context = store.load(item)
     bindings = context.get("paragraph_bindings") or {}
     timing_states = (context.get("timing_quality") or {}).get("paragraph_states") or {}
+    source_holds = (context.get("timing_quality") or {}).get("source_holds") or {}
 
     paragraphs: list[dict[str, Any]] = []
     for row in rows:
@@ -52,7 +53,8 @@ def build_argument_source_package(
             "start_ms": int(tb["start_ms"]) if tb and isinstance(tb.get("start_ms"), (int, float)) else None,
             "end_ms": int(tb["end_ms"]) if tb and isinstance(tb.get("end_ms"), (int, float)) else None,
             "text": text,
-            "timing_status": (timing_states.get(pid) or {}).get("status", "qualified" if tb else "unresolved"),
+            **({"source_hold": source_holds[pid]} if pid in source_holds and source_holds[pid].get("reason") == "transcript_content_ambiguity" else {}),
+            "timing_status": "withheld" if pid in source_holds else (timing_states.get(pid) or {}).get("status", "qualified" if tb else "unresolved"),
         })
 
     occurrences = context.get("occurrences") or {}

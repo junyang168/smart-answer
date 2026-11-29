@@ -385,6 +385,9 @@ class ReviewStore:
         if any(op.get("kind") == "paragraph_timing" for op in request.get("operations", [])):
             result["paragraph_bindings"] = context["paragraph_bindings"]
             result["timing_quality"] = context.get("timing_quality")
+        if any(op.get("kind") == "resolve_transcript_refinement_issue" for op in request.get("operations", [])):
+            result["transcript_refinement"] = context.get("transcript_refinement")
+            result["timing_quality"] = context.get("timing_quality")
         files = {}
         if kind != "import_slide_bindings":
             files[self.root / "script_review" / f"{item}.json"] = rows
@@ -459,6 +462,9 @@ class ReviewStore:
                     rows[:] = [p for p in rows if p["index"] != key]
                     by_id.pop(key)
                     c["reviews"].pop("p:" + key, None)
+                elif kind == "resolve_transcript_refinement_issue":
+                    from backend.pipeline.transcript_slide_refinement import resolve_issue
+                    resolve_issue(c, rows, key, actor, op.get("decision"))
                 elif kind == "paragraph_timing":
                     self.confirm_paragraph_timing(item, actor, c, by_id.get(key), op)
                 elif kind == "paragraph_review":

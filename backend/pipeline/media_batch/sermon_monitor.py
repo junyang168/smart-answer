@@ -162,6 +162,9 @@ def snapshot(store,root,*,search='',series='',status='actionable',source='',offs
             tasks=[{k:t.get(k) for k in ('id','stage','state','live','progress','error','attempt','heartbeat','batch')} for t in tasks])
         for task in record['tasks']:
             task['model_calls']=call_counts.get(task['id'],{})
+            if task['stage']=='transcript_refinement':
+                result=next(t for t in tasks if t['id']==task['id']).get('result') or {}
+                task['refinement']={k:result.get(k) for k in ('checked','applied','issues','status','source_handoff_status')}
         candidate=next((t['result'] for t in tasks if t['stage']=='candidate' and t['state']=='complete'),None)
         record['candidate_href']=(f'/api/sc_api/media_batches/sermons/{quote(row["item"],safe="")}/candidates/{candidate["candidate_id"]}' if candidate else None)
         if (search and search.casefold() not in (value['title']+' '+row['item']+' '+' '.join(g['name'] for g in memberships)).casefold()
@@ -208,6 +211,20 @@ def reconcile_item(store,root,item):
                   (Jsonb(value),str(root.resolve()),item))
         head=c.execute('SELECT value FROM media_ingest.pipeline_heads WHERE root=%s AND item=%s FOR UPDATE',
                        (str(root.resolve()),item)).fetchone()
+        if head and 'transcript_refinement' in head['value'].get('wanted',[]):
+            refinements=c.execute("SELECT t.result FROM media_ingest.tasks t JOIN media_ingest.batch_tasks b ON b.task=t.id WHERE b.batch=%s AND t.payload->>'item'=%s AND t.stage='transcript_refinement' AND t.state='complete'",(head['value']['batch'],item)).fetchall()
+            for refinement in refinements:
+                result=refinement['result'] or {};current=json.loads(marker.read_text()) if marker.exists() else {}
+                if result.get('version')!=current.get('version') or not result.get('operation_id'):continue
+                from backend.api.sc_api.transcript_review import digest,ReviewStore
+                from backend.pipeline.transcript_slide_refinement import valid_committed_revision
+                op=json.loads((folder/'operations'/(result['operation_id']+'.json')).read_text())
+                rev=json.loads((folder/'revisions'/f"{op['result']['revision']:08}.json").read_text())
+                if op['state']!='committed' or digest(rev)!=op['result']['revision_sha256'] or not valid_committed_revision(ReviewStore(root),item,rev):raise Conflict('Refinement delivery proof changed')
+                saved={**head['value'],'delivered_document_marker':{k:current[k] for k in ('script_sha256','timings_sha256')}}
+                if saved!=head['value']:
+                    c.execute('UPDATE media_ingest.pipeline_heads SET value=%s,revision=revision+1,updated_at=now() WHERE root=%s AND item=%s',(Jsonb(saved),str(root.resolve()),item))
+                    head['value']=saved
         if head and 'delivered_document_marker' not in head['value']:
             ids=head['value'].get('task_ids')
             unfinished=(c.execute("SELECT 1 FROM media_ingest.tasks WHERE id=ANY(%s) AND state<>'complete' LIMIT 1",(ids,)).fetchone() if ids is not None else

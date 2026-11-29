@@ -92,6 +92,7 @@ type Metadata = {
   core_bible_verse?: Verse[];
 };
 type Context = {
+  transcript_refinement?: { applied: number; checked: number; issues: { id: string; paragraph_id: string; old: string; reason: string; status: string }[] };
   source_notices?: { start_ms: number; end_ms: number; note: string; paragraph_ids: string[]; status: string }[];
   speaker_attribution?: {
     pipeline_release?: string;
@@ -160,6 +161,7 @@ type Receipt = {
   visual_assets?: Context["visual_assets"];
   paragraph_bindings?: Context["paragraph_bindings"];
   timing_quality?: Context["timing_quality"];
+  transcript_refinement?: Context["transcript_refinement"];
 };
 type Packet = {
   operation_id: string;
@@ -572,6 +574,7 @@ function TranscriptProofreader({
           ...current.current.context,
           revision: result.revision,
           reviews: result.reviews,
+          ...(result.transcript_refinement && {transcript_refinement: result.transcript_refinement, timing_quality: result.timing_quality}),
           ...(result.visual_assets && {visual_assets: result.visual_assets}),
           ...(result.paragraph_bindings && {
             paragraph_bindings: result.paragraph_bindings,
@@ -2305,9 +2308,9 @@ function TranscriptProofreader({
                   {pendingTiming.includes(p.index) && (
                     <span
                       className="rounded bg-amber-50 px-2 py-1 text-amber-800"
-                      title={doc.context.timing_quality?.source_holds?.[p.index]?.reason === "asr_coverage_unverified" ? "此區間的轉錄覆蓋待核，請聽原聲確認；不能當作靜音或完整轉錄。" : doc.context.timing_quality?.source_holds?.[p.index] ? "原音與粗稿保留；來源仍不清楚，不能確認或發佈。" : "本段的起點或結尾尚待確認；文字校對狀態保留。"}
+                      title={doc.context.timing_quality?.source_holds?.[p.index]?.reason === "transcript_content_ambiguity" ? "投影片與逐字稿仍有具體歧義，原文保留，請判決。" : doc.context.timing_quality?.source_holds?.[p.index]?.reason === "asr_coverage_unverified" ? "此區間的轉錄覆蓋待核，請聽原聲確認；不能當作靜音或完整轉錄。" : doc.context.timing_quality?.source_holds?.[p.index] ? "原音與粗稿保留；來源仍不清楚，不能確認或發佈。" : "本段的起點或結尾尚待確認；文字校對狀態保留。"}
                     >
-                      {doc.context.timing_quality?.source_holds?.[p.index]?.reason === "asr_coverage_unverified" ? "轉錄覆蓋待核" : doc.context.timing_quality?.source_holds?.[p.index] ? "音源不清・粗稿未確認" : "時間待核對"}
+                      {doc.context.timing_quality?.source_holds?.[p.index]?.reason === "transcript_content_ambiguity" ? "文字疑點待判決" : doc.context.timing_quality?.source_holds?.[p.index]?.reason === "asr_coverage_unverified" ? "轉錄覆蓋待核" : doc.context.timing_quality?.source_holds?.[p.index] ? "音源不清・粗稿未確認" : "時間待核對"}
                     </span>
                   )}
                   {active && doc.can_edit && (
@@ -2326,6 +2329,13 @@ function TranscriptProofreader({
                         : "待核對"}
                   </span>
                 </div>
+                {doc.context.transcript_refinement?.issues.filter(q => q.paragraph_id === p.index && q.status === "needs_human").map(q => (
+                  <div key={q.id} className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+                    <p className="font-medium">文字疑點：「{q.old}」</p><p className="mt-1">{q.reason}</p>
+                    {doc.can_edit && <button className="mt-2 rounded border bg-white px-3 py-2" disabled={disabled}
+                      onClick={() => enqueue({kind: "resolve_transcript_refinement_issue", id: q.id, decision: "keep_original"})}>判決保留原文</button>}
+                  </div>
+                ))}
                 {active && doc.can_edit && !doc.context.timing_quality?.source_holds?.[p.index] && (
                   <div className="mb-3 text-sm">
                     {timingEdit?.id === p.index ? (
