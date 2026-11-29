@@ -395,7 +395,7 @@ def connect(root, context, claims, ports, slides=None):
                   question_states=answer["question_states"], gaps=answer["gaps"], production_writes=0)
     if getattr(context.reading, "native_slides", None):
         result["native_slide_sources"] = [
-            dict(slide, locator=locator) for (_, locator), slide in context.reading.native_slides.items()
+            dict(slide, locator=locator, source_id=sid) for (sid, locator), slide in context.reading.native_slides.items()
         ]
     context.reading.verify()
     artifacts.save(root / "unit-argument.json", result)

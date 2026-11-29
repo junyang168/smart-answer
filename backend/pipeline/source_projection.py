@@ -439,6 +439,10 @@ def visual_fragment_display_text(fragment: Mapping[str, Any]) -> str:
 
     if str(fragment.get("source_modality") or "spoken") != "visual":
         return str(fragment.get("verbatim_excerpt") or "").strip()
+    if fragment.get("visual_input_form") in {"reviewed_markdown", "original_png"}:
+        text = str(fragment.get("verbatim_excerpt") or "").strip()
+        locator = str(fragment.get("visual_locator") or "")
+        return f"投影片（非口述，{locator}）" + (f"：{text}" if text else "")
     label_tags = {"text", "tspan", "title", "desc"}
     labels: list[str] = []
     for row in fragment.get("visual_facts") or []:
