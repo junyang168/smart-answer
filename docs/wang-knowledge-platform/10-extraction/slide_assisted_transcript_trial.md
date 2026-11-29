@@ -2,7 +2,7 @@
 
 > **讀者**：Developer、負責人
 > **類型**：流程
-> **狀態**：試驗材料及 Key 草案已準備，待負責人確認；尚未執行新模型請求
+> **狀態**：負責人於 2026-11-29 回覆「可以」確認單段 Key；限兩次 Sol subscription 對照
 > **與代碼對齊**：2026-11-29（核對現有 CodexSubscriptionClient、正式來源包及 saved_call）
 > **權威範圍**：#886 的單段候選對照，不修改正式逐字稿、不發布、不擴成批次
 
@@ -33,7 +33,7 @@
 | syntheke是普通 | syntheke是合同 |
 | diatheke是一定 | diatheke是遺命 |
 
-其他口述全部保留，特別是 syntheke、diatheke、berit 及「希臘文只有這兩個字」。不得從投影片補入希臘原文、berith 的 h 或其他未說內容。草案由 agent 提出，在負責人確認前不作正式 Key、不執行首次模型實驗。
+其他口述全部保留，特別是 syntheke、diatheke、berit 及「希臘文只有這兩個字」。不得從投影片補入希臘原文、berith 的 h 或其他未說內容。草案由 agent 提出，負責人已於 2026-11-29 回覆「可以」確認這兩處預期及候選對照範圍；approved 檔另存，不覆寫原草案。
 
 ### 3.3 對照及 Grading
 
@@ -44,3 +44,5 @@
 ## 4 凍結材料
 
 本機 SSD 目錄：`/Volumes/Jun SSD/sermon-media-batches/wkp886-slide-transcript-trial-20261129/`。input.json、key-draft.json、兩張原 PNG 與 paragraph-190.mp3 分別保存；沒有正式稿的寫入路徑。這是新模型輸入組合，依 AGENTS.md「The owner signs the key」要求，在首跑前確認上述具體 Key。
+
+確認後的重現入口為 `python -m backend.pipeline.slide_transcript_trial --out <上述目錄> --database-url <既有媒體佇列 DSN>`。使用共用 PostgreSQL 呼叫預留、Sol 容量鎖、內部磁碟鏡像及 saved_call，最多兩次請求、保守預留 0.30（不是 API 帳單）。沒有額外改稿、仲裁或格式修復呼叫。
