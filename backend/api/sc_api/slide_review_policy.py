@@ -3,7 +3,29 @@ import json
 from backend.pipeline.slide_fidelity_policy import punctuation_width_findings_only
 
 
-def slide_review_status(store, item, rows, context):
+def committed_slide_imports(store, item):
+    """Read each committed import once, verifying its immutable receipt/postimage."""
+    from .transcript_review import digest, file_hash
+    folder=store.folder(item);result=[]
+    for path in (folder/'operations').glob('*.json'):
+        try:
+            op=json.loads(path.read_text())
+            if op.get('state')!='committed':continue
+            receipt=op['result']
+            rev_path=folder/'revisions'/f"{int(receipt['revision']):08}.json"
+            rev=json.loads(rev_path.read_text())
+            if (rev.get('kind')!='import_slide_bindings'
+                    or int(rev.get('revision',-1))!=int(receipt['revision'])
+                    or digest(rev)!=receipt.get('revision_sha256')
+                    or rev.get('operation_id')!=op.get('operation_id',path.stem)):
+                continue
+            result.append({'snapshot':rev,'snapshot_sha256':receipt['revision_sha256'],
+                           'operation_sha256':file_hash(path),'operation_id':rev['operation_id']})
+        except (OSError,ValueError,KeyError,TypeError):continue
+    return sorted(result,key=lambda r:int(r['snapshot']['revision']),reverse=True)
+
+
+def slide_review_status(store, item, rows, context, *, committed_imports=None):
     from .transcript_review import digest, file_hash
     from backend.pipeline.slide_material_resolution import valid_resolution
 
@@ -55,17 +77,9 @@ def slide_review_status(store, item, rows, context):
     # Current mutable flags alone cannot restore approval after an OCR/placement edit.
     proven = {}
     folder = store.folder(item)
-    for path in (folder / 'operations').glob('*.json'):
+    for imported_record in committed_slide_imports(store,item) if committed_imports is None else committed_imports:
         try:
-            op = json.loads(path.read_text())
-            if op.get('state') != 'committed':
-                continue
-            result = op['result']
-            rev = json.loads((folder / 'revisions' / f"{int(result['revision']):08}.json").read_text())
-            if (rev.get('kind') != 'import_slide_bindings'
-                    or digest(rev) != result.get('revision_sha256')
-                    or rev.get('operation_id') != op.get('operation_id', path.stem)):
-                continue
+            rev=imported_record['snapshot']
             c = rev['context']
             imported = {t.get('id') for t in rev.get('change_targets', []) if t.get('kind') == 'attach_visual_slides'}
             for g in c['groups']:

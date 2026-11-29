@@ -5,6 +5,8 @@ from backend.api.sc_api.transcript_review import ReviewStore, ReviewError, diges
 from backend.pipeline.source_projection import spoken_source_rows
 from backend.pipeline.slide_material_resolution import valid_resolution, consumer_markdown
 from backend.pipeline.slide_change_pilot import object_sha
+from backend.api.sc_api.slide_review_policy import committed_slide_imports
+from backend.pipeline.slide_explanation_bindings import resolve_explanation_bindings
 import hashlib
 
 
@@ -12,14 +14,17 @@ def build_slide_material_package(root,item,*,asset_url_prefix='/api/sc_api/revie
     root=Path(root);store=ReviewStore(root)
     rows,context=store.load(item)
     visible={str(p['index']):p for p in spoken_source_rows(rows)}
-    statuses=store.slide_review_status(item,rows,context)
+    imports=committed_slide_imports(store,item)
+    statuses=store.slide_review_status(item,rows,context,committed_imports=imports)
+    explanations=resolve_explanation_bindings(item,rows,context,imports)
+    version=digest(store.document_value(rows,context))
     events=[];pending=[];excluded=[]
     for group in context['groups']:
         anchor=group.get('before_paragraph_id')
         for sid in group['member_ids']:
             occ=context['occurrences'][sid];aid=occ['asset_id'];asset=context['visual_assets'][aid]
             identity={'item':item,'event_id':sid,'group_id':group['id'],'asset_id':aid,
-                      'source_version':digest(store.document_value(rows,context))}
+                      'source_version':version}
             if group.get('hidden'):
                 excluded.append({**identity,'status':'excluded','reason':group.get('reason','')});continue
             material=asset.get('source_material')
@@ -34,14 +39,24 @@ def build_slide_material_package(root,item,*,asset_url_prefix='/api/sc_api/revie
             final_markdown=consumer_markdown(asset) if material else None
             paragraph=visible.get(str(anchor))
             binding=context['paragraph_bindings'].get(str(anchor),{})
+            explanation=explanations.get(sid)
+            semantic_paragraph=visible[explanation['paragraph_id']] if explanation else None
+            layout_anchor={'paragraph_id':str(anchor),'text':paragraph['text'],
+                'text_sha256':hashlib.sha256(paragraph['text'].encode()).hexdigest(),
+                'start_ms':binding.get('start_ms'),'end_ms':binding.get('end_ms'),
+                'role':'layout_anchor_only'} if paragraph else None
             events.append({'item':item,'event_id':sid,'group_id':group['id'],'asset_id':aid,
                 'source_video_sha256':context.get('source_video_sha256'),
                 'image_sha256':asset['image_sha256'],'time_ms':occ.get('time_ms'),
                 'capture_ms':occ.get('capture_ms',occ.get('time_ms')),
                 'before_paragraph_id':anchor,
-                'paragraph_bindings':[{'paragraph_id':str(anchor),'text':paragraph['text'],
-                    'text_sha256':hashlib.sha256(paragraph['text'].encode()).hexdigest(),'start_ms':binding.get('start_ms'),
-                    'end_ms':binding.get('end_ms'),'role':'aligned_paragraph_candidate' if occ.get('alignment_provenance') else 'layout_anchor_only'}] if paragraph else [],
+                'layout_anchor':layout_anchor,
+                'explanation_status':'aligned_candidate' if explanation else 'unbound',
+                'explanation_binding':explanation,
+                'paragraph_bindings':[{'paragraph_id':explanation['paragraph_id'],'text':semantic_paragraph['text'],
+                    'text_sha256':explanation['text_sha256'],'start_ms':explanation['start_ms'],
+                    'end_ms':explanation['end_ms'],'role':'aligned_paragraph_candidate',
+                    'reason':explanation['reason'],'provenance':explanation['provenance']}] if explanation else [],
                 'png_asset':{'href':f'{asset_url_prefix}/{quote(item,safe="")}/assets/{aid}',
                     'mime_type':'image/png','sha256':asset['image_sha256'],
                     'width':asset['width'],'height':asset['height']},
@@ -55,9 +70,14 @@ def build_slide_material_package(root,item,*,asset_url_prefix='/api/sc_api/revie
                 'hidden':group['hidden'],'reason':group.get('reason',''),
                 'provenance':material.get('provenance') if material else {'legacy':True},
                 'material_sha256':object_sha(material) if material else None,
-                'alignment_provenance':occ.get('alignment_provenance')})
+                'alignment_provenance':explanation['provenance'] if explanation else None})
     return {'schema_version':'slide-source-package.v1','item':item,
             'hash_scheme':{'structured':'sha256-canonical-json-utf8','text':'sha256-utf8','image':'sha256-bytes','editor_version':'native-review-document-version'},
-            'editor_version':digest(store.document_value(rows,context)),
+            'editor_version':version,
+            'stats':{'event_count':len(events)+len(pending)+len(excluded),'admitted_event_count':len(events),
+                     'pending_event_count':len(pending),'excluded_event_count':len(excluded),
+                     'explanation_bound_count':sum(bool(e['paragraph_bindings']) for e in events),
+                     'explanation_unbound_count':sum(not e['paragraph_bindings'] for e in events),
+                     'layout_anchor_count':sum(e['layout_anchor'] is not None for e in events)},
             'events':events,'events_sha256':object_sha(events),'pending_events':pending,'excluded_events':excluded}
 
