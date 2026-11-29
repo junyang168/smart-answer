@@ -71,6 +71,10 @@ def process(store,manifest_path,config_path,out,actor,workers=4):
             tasks=c.execute("SELECT t.payload,t.state,t.result FROM media_ingest.tasks t JOIN media_ingest.batch_tasks b ON b.task=t.id WHERE b.batch=%s AND t.stage='slides'",(batch,)).fetchall()
         from backend.pipeline.slide_refresh import verify_delivery
         deliveries=[verify_delivery(t['result']) for t in tasks if t['state']=='complete' and t['payload'].get('slide_refresh')]
+        from backend.pipeline.slide_refresh import delivery_result
+        for task in tasks:
+            if task['state']=='complete' and not task['payload'].get('slide_refresh') and not task['result'].get('not_applicable'):
+                deliveries.append(delivery_result(Path(task['payload']['config']['review_root']),task['payload']['item'],task['result'].get('selected',0)))
         with store.connection() as c:
             completed=c.execute("SELECT t.payload,t.result FROM media_ingest.tasks t JOIN media_ingest.batch_tasks b ON b.task=t.id WHERE b.batch=%s AND t.stage='delivery' AND t.state='complete'",(batch,)).fetchall()
         for task in completed:
