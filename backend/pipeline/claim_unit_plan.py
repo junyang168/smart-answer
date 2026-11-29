@@ -9,6 +9,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.pipeline import argument_source
+from backend.pipeline import slide_screening
 from backend.pipeline import claim_creation_flash as creation
 from backend.pipeline import detailed_knowledge_extraction_runner as extraction
 from backend.pipeline import evidence_refresh as artifacts
@@ -87,7 +88,7 @@ def _read_sources(manifest, base_dir):
                    else sentence.segment_index)
             by_row.setdefault(key, []).append(sentence)
         native_by_paragraph = {}
-        for slide in source.get("native_slides", {}).get("events", []):
+        for slide in slide_screening.admitted_events(source, source_path):
             for binding in slide["paragraph_bindings"]:
                 native_by_paragraph.setdefault(binding["paragraph_id"], []).append(slide)
         entries, bounds = [], {}
@@ -142,6 +143,9 @@ def _read_sources(manifest, base_dir):
             descriptor["visual_sources"] = [block.descriptor() for block in projection.visual_blocks]
         if "native_slides" in source:
             descriptor["native_slide_version"] = source["native_slides"]["editor_version"]
+            screening = slide_screening.screening_path(source_path)
+            if screening.exists():
+                descriptor["slide_screening_sha256"] = hashlib.sha256(screening.read_bytes()).hexdigest()
             descriptor["pending_slide_events"] = source["native_slides"]["pending_events"]
             if source["native_slides"].get("unbound_events"):
                 descriptor["unbound_slide_events"] = source["native_slides"]["unbound_events"]
@@ -225,6 +229,10 @@ def run(manifest_path, root, ports):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         manifest_path = Path(manifest_path).resolve()
         manifest = UnitManifest.model_validate_json(manifest_path.read_bytes())
+        for item in manifest.sources:
+            source_path = (manifest_path.parent / item.file).resolve()
+            if json.loads(source_path.read_bytes()).get("native_slides", {}).get("events"):
+                slide_screening.screen(source_path, ports)
         reading = _read_sources(manifest, manifest_path.parent)
         artifacts.save(root / "unit-sources.json", {"sources": reading.sources,
             "sentences": reading.sentences, "empty_paragraphs": reading.empty_paragraphs})
