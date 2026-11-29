@@ -162,3 +162,25 @@ def test_normal_process_entry_and_retry_keep_batch_budget_and_saved_answers(stor
     main();assert read_json(out/'process.json')==first and s.load(ITEM)[1]['revision']==version and len(Vision.calls)==calls==3
     value=read_json(config);value['max_calls']=12;save_json(config,value)
     with pytest.raises(ValueError,match='input/config changed'):main()
+
+
+def test_parallel_runtime_snapshot_directory_winner_is_reused(tmp_path,monkeypatch):
+    import errno,io,tarfile
+    from backend.pipeline.media_batch import runtime_snapshot as runtime
+    repo=tmp_path/'repo';repo.mkdir();(repo/'.git').touch()
+    archive=io.BytesIO()
+    with tarfile.open(fileobj=archive,mode='w'):pass
+    expected='a'*64;target=tmp_path/'artifacts/.runtime'/expected
+    def output(args,**kwargs):
+        if args[:2]==['git','archive']:return archive.getvalue()
+        if args[:2]==['git','rev-parse']:return 'b'*40+'\n'
+        return expected+'\n'
+    monkeypatch.setattr(runtime.subprocess,'check_output',output)
+    original=Path.rename
+    def raced(path,dest):
+        if path.name.startswith('.preparing-'):
+            target.mkdir(exist_ok=True)
+            raise OSError(errno.ENOTEMPTY,'a concurrent worker already installed this snapshot')
+        return original(path,dest)
+    monkeypatch.setattr(Path,'rename',raced)
+    assert runtime.runtime_root({'pipeline':'gemini-transcript-v1','artifact_root':str(tmp_path/'artifacts'),'implementation':expected},repo)==target
