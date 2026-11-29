@@ -279,6 +279,12 @@ def _populate_scripture_summary(presentation: Presentation, summary_rows: list[d
         target = _find_summary_table_row(slide, token_reader)
         if not target:
             continue
+        from backend.sunday_text import traditional
+        # Convert the template guidance before inserting names from the roster.
+        for frame in _iter_text_frames(slide.shapes):
+            for paragraph in frame.paragraphs:
+                for run in paragraph.runs:
+                    run.text = traditional(run.text)
         table, row_index = target
         template_row = table.rows[row_index]
         insert_index = row_index
@@ -289,13 +295,6 @@ def _populate_scripture_summary(presentation: Presentation, summary_rows: list[d
             new_row = table.rows[insert_index]
             _fill_summary_row(new_row, entry)
         _fill_summary_row(template_row, summary_rows[0])
-        from backend.sunday_text import traditional
-        # The overview is displayed in traditional Chinese; preserve the
-        # template's per-run fonts and colours, including its static guidance.
-        for frame in _iter_text_frames(slide.shapes):
-            for paragraph in frame.paragraphs:
-                for run in paragraph.runs:
-                    run.text = traditional(run.text)
         return
 
 
@@ -318,12 +317,10 @@ def _insert_row_from_template(table, template_xml, insert_index: int):
 
 
 def _fill_summary_row(row, entry: dict[str, str]) -> None:
-    label = entry.get("label", "")
     from backend.sunday_text import traditional
-    reader = traditional(entry.get("reader", ""))
     replacements = {
-        "scriptureLabel": label,
-        "scriptureReader": reader,
+        "scriptureLabel": traditional(entry.get("label", "")),
+        "scriptureReader": entry.get("reader", ""),
     }
     for cell in row.cells:
         if getattr(cell, "text_frame", None):
@@ -487,10 +484,6 @@ def _render_section(
             lines = []
     reader = section.get("reader") if isinstance(section, dict) else None
     label = section.get("label") if isinstance(section, dict) else None
-    if style == "scripture":
-        from backend.sunday_text import traditional
-        reader, next_reader = traditional(reader), traditional(next_reader)
-
     for text_frame in _iter_text_frames(slide.shapes):
         content = _text_frame_content(text_frame)
         if token in content:

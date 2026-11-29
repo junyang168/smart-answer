@@ -669,15 +669,15 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
     return set;
   }, [resources.workers, form.date]);
 
-  const displayLabel = (name: string | null | undefined) => name ? resources.displayLabels?.[name] ?? name : "-";
+  const displaySong = (title: string | null | undefined) => title ? resources.displayLabels?.[title] ?? title : "-";
 
   const workerOptionLabel = (name: string): string => {
     const worker = workersByName.get(name);
     const ranges = worker ? getWorkerUnavailableRanges(worker)
       .filter((range) => isRangeActiveOnDate(range, form.date)) : [];
     return ranges.length > 0
-      ? `${displayLabel(name)}（外出：${ranges.map((range) => `${range.startDate} 至 ${range.endDate}`).join("、")}）`
-      : displayLabel(name);
+      ? `${name}（外出：${ranges.map((range) => `${range.startDate} 至 ${range.endDate}`).join("、")}）`
+      : name;
   };
 
   const unavailableAssignments = Array.from(new Set([
@@ -705,7 +705,7 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
   // Retain a saved value without making a retired worker a dropdown choice.
   const savedAssignmentOption = (value: string, names: string[]) =>
     value && !names.includes(value) ? (
-      <option value={value} hidden disabled>{displayLabel(value)}</option>
+      <option value={value} hidden disabled>{value}</option>
     ) : null;
 
   const handleInputChange = (field: keyof FormState) =>
@@ -1274,19 +1274,19 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-gray-700">{displayLabel(entry.presider)}</td>
-                    <td className="px-3 py-2 text-gray-700">{displayLabel(entry.worshipLeader)}</td>
-                    <td className="px-3 py-2 text-gray-700">{displayLabel(entry.pianist)}</td>
+                    <td className="px-3 py-2 text-gray-700">{entry.presider || "-"}</td>
+                    <td className="px-3 py-2 text-gray-700">{entry.worshipLeader || "-"}</td>
+                    <td className="px-3 py-2 text-gray-700">{entry.pianist || "-"}</td>
                     <td className="px-3 py-2 text-gray-700">
                       <div className="flex flex-col">
-                        <span>{displayLabel(entry.hymn)}</span>
-                        <span className="text-xs text-gray-500">回應：{displayLabel(entry.responseHymn)}</span>
+                        <span>{displaySong(entry.hymn)}</span>
+                        <span className="text-xs text-gray-500">回應：{displaySong(entry.responseHymn)}</span>
                         {(entry.hymnNotes || entry.responseHymnNotes) && <span className="text-xs text-amber-700">{[entry.hymnNotes, entry.responseHymnNotes].filter(Boolean).join("；")}</span>}
                       </div>
                     </td>
                     <td className="px-3 py-2 text-gray-700">
                       <div className="flex flex-col">
-                        <span>{displayLabel(entry.sermonSpeaker)}</span>
+                        <span>{entry.sermonSpeaker || "-"}</span>
                         <span className="text-xs text-gray-500">{entry.sermonTitle ?? ""}</span>
                       </div>
                     </td>
@@ -1303,7 +1303,7 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
                     </td>
                     <td className="px-3 py-2 text-gray-700">
                       {(entry.scriptureReaders && entry.scriptureReaders.length > 0
-                        ? entry.scriptureReaders.map(displayLabel).join("、")
+                        ? entry.scriptureReaders.join("、")
                         : "-")}
                     </td>
                     <td className="px-3 py-2 text-right text-gray-700">
