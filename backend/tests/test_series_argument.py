@@ -72,3 +72,21 @@ def test_assemble_links_answers_refutations_and_places_and_counts_units():
     assert [(e["from_id"], e["to_id"]) for e in edges] == [
         ("A1", "Q"), ("A2", "Q"), ("R1", "A1"), ("U01/C002", "A1"), ("U02/C002", "A2")]
     assert warnings == ["A2 is supported by 1 unit(s)", "R1 is supported by 1 unit(s)"]
+
+
+def test_a_claim_that_answers_or_refutes_inside_its_unit_is_still_top_level(tmp_path):
+    import json
+    unit = tmp_path / "units" / "U01"
+    unit.mkdir(parents=True)
+    rows = [{"source_id": "L1", "paragraph": "S0001", "text": t} for t in ("a", "b", "c")]
+    nodes = {"C001": {"kind": "claim", "statement": "x", "at": [1]},
+             "C002": {"kind": "claim", "statement": "y", "at": [2]},
+             "Q001": {"kind": "question", "statement": "q", "at": [3]},
+             "N1": {"kind": "position", "statement": "p", "at": [3]}}
+    edges = [{"from_id": "C001", "to_id": "Q001", "relation": "answers"},
+             {"from_id": "C001", "to_id": "N1", "relation": "refutes"},
+             {"from_id": "C002", "to_id": "C001", "relation": "supports"}]
+    (unit / "unit-argument.json").write_text(json.dumps({"sentences": rows, "nodes": nodes, "edges": edges}))
+    (tmp_path / "segmentation.json").write_text(json.dumps({"units": [{"unit_id": "U01"}], "sources": [{"source_id": "L1"}]}))
+    _, _, _, claims, _ = s.load_series(tmp_path)
+    assert claims["U01/C001"]["top"] and not claims["U01/C002"]["top"]

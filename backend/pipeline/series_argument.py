@@ -36,8 +36,11 @@ QUESTION = creation.schema("series_question", {
     "parts": creation.array(creation.object_schema({"id": TEXT, "statement": TEXT}))})
 QUESTION_PROMPT = (
     "你是系列讲课的论证整理者。这一步只回答一件事：整个系列在回答什么问题。"
-    "找教授自己交代这几讲要讲什么、要回答什么的地方。若某条Claim已写出这个问题，existing_claim填它的编号，"
-    "statement照抄它的陈述；否则existing_claim留空，照他的话写。at列他交代问题的句子。"
+    "units只列各单元Claim的陈述。opening是第一讲开头按录音顺序的原文。先在这里找教授自己交代这几讲要讲什么、为什么要讲的话，"
+    "再看他接着讲的是什么；他若说要处理某个流行的看法对不对，问题就是这个看法对不对。"
+    "分清他要回答的问题和他用来回答的方法（例如先分清经文里的提问）；方法不是总问题。"
+    "若某条Claim已写出这个问题，existing_claim填它的编号，statement照抄它的陈述；否则existing_claim留空，"
+    "照他的话写。at列他交代问题的句子，可用opening里的句子编号。"
     "问题若由几部分组成（例如他说有两个问题），parts逐一列出，编号P1、P2；只有一部分就列一条。"
     "不要回答问题，不要列答案。"
 ) + COMMON
@@ -79,6 +82,29 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+OPENING_BYTES = 60000
+
+
+def opening(series_dir: Path, seg, budget=OPENING_BYTES):
+    """The first lecture in recording order, as the units hold it, up to a byte budget."""
+    first = seg["sources"][0]["source_id"]
+    rows, sentences, used = [], {}, 0
+    for row in seg["units"]:
+        uid = row["unit_id"]
+        data = json.loads((series_dir / "units" / uid / "unit-argument.json").read_text(encoding="utf-8"))
+        for i, r in enumerate(data["sentences"], 1):
+            if r["source_id"] != first or r.get("modality") == "visual":
+                continue
+            sid = f"{uid}#{i}"
+            used += len(r["text"].encode())
+            if used > budget:
+                return rows, sentences
+            sentences[sid] = dict(unit=uid, source_id=r["source_id"], paragraph=r["paragraph"],
+                                  paragraph_id=r.get("paragraph_id"), start_ms=r.get("start_ms"), text=r["text"])
+            rows.append([sid, r["text"]])
+    return rows, sentences
+
+
 def load_series(series_dir: Path):
     """Every unit's Claims and the sentences they were made in, keyed U03#41."""
     seg = json.loads((series_dir / "segmentation.json").read_text(encoding="utf-8"))
@@ -104,8 +130,11 @@ def load_series(series_dir: Path):
                 claims[ref] = dict(unit=uid, statement=node["statement"], at=ids)
                 unit_claims.append({"id": ref, "statement": node["statement"],
                                     "sentences": [[sid, sentences[sid]["text"]] for sid in ids]})
-        has_out = {e["from_id"] for e in data["edges"]
-                   if e["relation"] in ("supports", "answers", "refutes", "qualifies", "illustrates")}
+        # A Claim is subordinate only when it supports another Claim; answering its unit's
+        # question or refuting a view is what a unit conclusion does (#889 round 5 missed five).
+        claim_ids = {k for k, n in data["nodes"].items() if n["kind"] == "claim"}
+        has_out = {e["from_id"] for e in data["edges"] if e["to_id"] in claim_ids
+                   and e["relation"] in ("supports", "qualifies", "illustrates")}
         for item in unit_claims:
             item["top"] = item["id"].split("/", 1)[1] not in has_out
             claims[item["id"]]["top"] = item["top"]
@@ -249,7 +278,13 @@ def run(series_dir, root, ports):
                     raise ValueError(f"unit {uid} changed during the series argument run")
 
         base = {"series": seg.get("series", series_dir.name), "units": units}
-        question = _step(root, "question", ports, base, QUESTION, QUESTION_PROMPT,
+        open_rows, open_sentences = opening(series_dir, seg)
+        sentences = {**open_sentences, **sentences}
+        # Step 1 reads the opening itself; Claims only as statements, so it fits one request.
+        brief = [{"unit": u["unit"], "title": u["title"],
+                  "claims": [{"id": c["id"], "statement": c["statement"]} for c in u["claims"]]} for u in units]
+        question = _step(root, "question", ports, {"series": base["series"], "units": brief, "opening": open_rows},
+                         QUESTION, QUESTION_PROMPT,
                          lambda r: check_question(r, sentences, claims), unchanged)
         answers = _step(root, "answers", ports, {**base, "question": question}, ANSWERS, ANSWERS_PROMPT,
                         lambda r: check_answers(r, question, sentences, claims), unchanged)
