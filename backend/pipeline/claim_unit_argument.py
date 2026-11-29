@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 import fcntl
+import hashlib
 import json
 from pathlib import Path
 
@@ -31,17 +32,95 @@ def group_passages(context):
                     or row["paragraph"] != passages[-1]["paragraph"]
                     or row["source_id"] != passages[-1]["source_id"]
                     or row["modality"] != passages[-1]["modality"]
+                    or row["modality"] == "visual"
                     or row["start"] != passages[-1]["end"]):
                 passages.append(dict(key=f"R{pos + 1:04d}", source_id=row["source_id"],
                     paragraph=row["paragraph"], modality=row["modality"], text="", positions=[]))
             passage = passages[-1]
-            passage["text"] += row["text"]
+            passage["text"] += (f"[投影片 {row['visual_locator']}]"
+                                if row.get("native_slide") else row["text"])
             passage["end"] = row["end"]
             passage["positions"].append(pos + 1)
     return dict(groups)
 
 
-def extract_claims(root, context, group, passages, ports):
+SLIDE_INSTRUCTION = (
+    "投影片 Markdown 與附件依事件及原段定位，投影片文字不是逐字口述。"
+    " 附圖按 slide_images 的事件順序排列，以 source_id 和 before_paragraph_id 對照 slide_paragraphs。"
+    "把圖上承擔推理的關係連回原段；引用圖中文字或布局時標明來自圖，並區分教授引述與認同的看法。"
+)
+
+
+class UnitSlides:
+    """Pair each API slide event with its Editor paragraph and the exact model image."""
+    def __init__(self, reading):
+        self.by_paragraph = defaultdict(list)
+        self.images = {}
+        rendered = {}
+        for row in reading.sentences:
+            if "visual_locator" not in row:
+                continue
+            item, locator = row["source_id"], row["visual_locator"]
+            if row.get("native_slide"):
+                slide = reading.native_slides[item, locator]
+                info = dict(source_id=item, paragraph=row["paragraph"], paragraph_id=row["paragraph_id"],
+                            locator=locator, time_ms=slide["time_ms"], input_form=slide["input_form"],
+                            material_sha256=slide["material_sha256"])
+                if "markdown" in slide:
+                    info["markdown"] = slide["markdown"]
+                else:
+                    digest = slide["payload_sha256"]
+                    if digest not in self.images:
+                        self.images[digest] = unit.argument_source.native_png_bytes(slide)
+                    info["png_sha256"] = digest
+                self.by_paragraph[item, row["paragraph"]].append((info, None))
+                continue
+            block, paragraph_text = reading.slide_blocks[item, locator]
+            if block.raw_sha256 not in rendered:
+                png = unit.extraction._render_visual_png(block)
+                png_sha = hashlib.sha256(png).hexdigest()
+                rendered[block.raw_sha256] = png_sha
+                self.images[png_sha] = png
+            info = dict(source_id=item, paragraph=row["paragraph"], before_paragraph_id=row["paragraph_id"],
+                        locator=locator, svg_sha256=block.raw_sha256, time_ms=row["slide_time_ms"],
+                        confirmed=row["confirmed"], png_sha256=rendered[block.raw_sha256])
+            self.by_paragraph[item, row["paragraph"]].append((info, paragraph_text))
+
+    def for_rows(self, rows):
+        slides, paragraphs, markdown = [], [], []
+        for key in dict.fromkeys((r["source_id"], r["paragraph"]) for r in rows):
+            events = self.by_paragraph.get(key)
+            if events:
+                info, text = events[0]
+                if text is not None:
+                    paragraphs.append(dict(source_id=key[0], paragraph=key[1],
+                                           paragraph_id=info["before_paragraph_id"], text=text))
+                for event, _ in events:
+                    (markdown if "markdown" in event else slides).append(event)
+        payload = {"slide_images": slides} if slides else {}
+        if paragraphs:
+            payload["slide_paragraphs"] = paragraphs
+        if markdown:
+            payload["slide_markdown"] = markdown
+        return payload
+
+    def call(self, root, ports, task, content, contract, prompt, verify):
+        events = content.get("slide_images", [])
+        if not events:
+            return creation.call(root, ports, task, content, contract,
+                                 prompt + (SLIDE_INSTRUCTION if content.get("slide_markdown") else ""), verify)
+        # The Nth attachment corresponds to the Nth event, including repeated assets.
+        paths = []
+        for event in events:
+            digest = event["png_sha256"]
+            path = root / "images" / f"{digest}.png"
+            unit.extraction._atomic_artifact_write(path, self.images[digest])
+            paths.append(path.resolve())
+        return creation.call(root, ports, task, content, contract, prompt + SLIDE_INSTRUCTION, verify,
+                             image_paths=paths)
+
+
+def extract_claims(root, context, group, passages, ports, slides):
     paragraphs = {p["key"]: p["text"] for p in passages}
     by_key = {p["key"]: p for p in passages}
     prompt = creation.CLAIMS + (
@@ -51,10 +130,11 @@ def extract_claims(root, context, group, passages, ports):
         "涉及原文词义、文法或译本辨析时，完整保留教授点名的关键语法特征与所评译本用词，勿泛化省略。"
         "不得替教授给语法术语加教科书定义，不得带入讲员未亲口说出的神学或历史百科专名与头衔，也不得自行补写未说过的排他、对比、目的或阐释性半句（如「从而……」「以便……」「表示……」「并非……」）。"
         "讲员用反问表达强烈否定时须改写为明确否定句（勿用「不就是」），全称否定勿擅自加「整个」「全部」缩小范围。"
-    )
+    ) + SPEAKER_RULE
     content = {"group": group, "owned_paragraphs": paragraphs, "existing_claims": {},
                "sources": {p["key"]: [p["source_id"], p["paragraph"], p["modality"]] for p in passages}}
-    reply = creation.call(root, ports, "creation_claims", content, creation.schemas()["claims"],
+    content.update(slides.for_rows(passages))
+    reply = slides.call(root, ports, "creation_claims", content, creation.schemas()["claims"],
                           prompt, context.reading.verify)
     candidates = reply["candidates"]
     repairs = creation.calibrate(candidates, paragraphs)
@@ -92,12 +172,31 @@ def run(plan_dir, root, ports):
         artifacts.save(root / "intent.json", dict(unit_plan_sha256=artifacts.digest(context.plan),
                        sources=context.reading.sources, model=ports.identity["gpt"]))
         claims = {}
+        slides = UnitSlides(context.reading)
         for i, (name, passages) in enumerate(groups.items(), 1):
-            for c in extract_claims(root / f"group-{i:02d}", context, name, passages, ports):
+            for c in extract_claims(root / f"group-{i:02d}", context, name, passages, ports, slides):
                 claims[f"C{len(claims) + 1:03d}"] = c
         artifacts.save(root / "claims.json", claims)
-        return connect(root, context, claims, ports)
+        return connect(root, context, claims, ports, slides)
 
+
+# Who is speaking (#889 pattern check: 35 graded cases across 2011–2021 where another
+# speaker's words, or a different strength, were written as his own judgement).
+SPEAKER_RULE = (
+    "分清說話的人。陳述寫他自己的判斷；不是他的話，不寫成他的判斷："
+    "他念出的經文寫成經文說的（「24:36說……」），他接著的解釋才是他的判斷，經文字面與他的解釋不同時照他的解釋寫；"
+    "聽眾的話、他轉述別人的話（「有人跟我講」）不是他的判斷，除非他明說同意；"
+    "他講自己的事（「我是神學教授，神要跟我算帳」）不改寫成講所有人；"
+    "他明說錯誤、笑話或不可能的看法，寫成他否定，不寫成中性的疑問；他說的「只有」「決定性」「絕對」照原強度保留。"
+)
+
+
+# The Claim prompt (creation.CLAIMS) already treats bare criticism as a digression; the connection step adds
+# new nodes too, and without this it wrote 「十八世紀末英國一群人想出來的」 back in as evidence (#889).
+DIGRESSION_RULE = (
+    "他批評別人卻沒有給經文或推理、只是評論，不建節點；說出對方為什麼錯（動機、身份、來歷、不懂什麼）不算依據，"
+    "依據是證明對方說法錯的經文或推理。他教聽眾讀經的原則（如「看前文後理」）不是題外話，照常保留。"
+)
 
 TEXT = {"type": "string"}
 POSITIONS = creation.array({"type": "integer"})
@@ -145,6 +244,8 @@ GRAPH_PROMPT = (
     "所有question都填状态，未答的保留未答，不补答案。gaps只列读过原文后仍无法落实的必要承接。"
     "不要为把图连满而强加关系，不用任何外部资料。"
 )
+# What the connection step actually sends; _request_bytes measures the same text.
+CONNECTION_PROMPT = GRAPH_PROMPT + SPEAKER_RULE + DIGRESSION_RULE
 
 
 def check_positions(values, length):
@@ -210,17 +311,20 @@ def _encode_sentence_lines(rows, start_idx, end_idx):
         if location != previous:
             lines.append(list(location))
             previous = location
-        lines.append([i + 1, row["text"]])
+        text = f"[投影片 {row['visual_locator']}]" if row.get("native_slide") else row["text"]
+        lines.append([i + 1, text])
     return lines
 
 
 def _request_bytes(ports, content):
-    req = dict(identity=ports.identity["gpt"], system=GRAPH_PROMPT,
+    prompt = CONNECTION_PROMPT + (SLIDE_INSTRUCTION if content.get("slide_images") or content.get("slide_markdown") else "")
+    req = dict(identity=ports.identity["gpt"], system=prompt,
                input={"task": "creation_unit_connections", **content}, schema=GRAPH)
     return len(json.dumps(req, ensure_ascii=False).encode())
 
 
-def connect(root, context, claims, ports):
+def connect(root, context, claims, ports, slides=None):
+    slides = slides or UnitSlides(context.reading)
     rows = context.reading.sentences
     questions = {f"Q{i:03d}": dict(kind="question", statement=q["question"], at=[q["at"]])
                  for i, q in enumerate(context.plan["questions"], 1)}
@@ -228,18 +332,18 @@ def connect(root, context, claims, ports):
                      "question": c["answers_question"], "support_hint": c["support_hint"]}
                for cid, c in claims.items()}
     full_lines = _encode_sentence_lines(rows, 0, len(rows))
-    full_content = {"sentences": full_lines, "claims": compact, "questions": questions}
+    full_content = {"sentences": full_lines, "claims": compact, "questions": questions, **slides.for_rows(rows)}
     if _request_bytes(ports, full_content) <= creation.f.GPT_BYTES:
-        answer = creation.call(root / "connections", ports, "creation_unit_connections",
-                               full_content, GRAPH, GRAPH_PROMPT, context.reading.verify)
+        answer = slides.call(root / "connections", ports, "creation_unit_connections",
+                               full_content, GRAPH, CONNECTION_PROMPT, context.reading.verify)
         try:
             nodes = bind_graph(context.reading, claims, questions, answer)
         except ValueError as exc:
             retry_content = {**full_content, "previous_validation_error": str(exc)}
             if _request_bytes(ports, retry_content) > creation.f.GPT_BYTES:
                 raise
-            answer = creation.call(root / "connections-retry-01", ports, "creation_unit_connections",
-                                   retry_content, GRAPH, GRAPH_PROMPT, context.reading.verify)
+            answer = slides.call(root / "connections-retry-01", ports, "creation_unit_connections",
+                                   retry_content, GRAPH, CONNECTION_PROMPT, context.reading.verify)
             nodes = bind_graph(context.reading, claims, questions, answer)
     else:
         merged_nodes = {}
@@ -257,6 +361,7 @@ def connect(root, context, claims, ports):
                     "sentences": _encode_sentence_lines(rows, start, end),
                     "claims": compact,
                     "questions": questions,
+                    **slides.for_rows(rows[start:end]),
                 }
                 if merged_nodes or merged_edges:
                     content["earlier_nodes"] = list(merged_nodes.values())
@@ -273,8 +378,8 @@ def connect(root, context, claims, ports):
                 else:
                     high = mid - 1
             end = low
-            part = creation.call(root / f"connections-{batch:02d}", ports, "creation_unit_connections",
-                                 batch_content(end), GRAPH, GRAPH_PROMPT, context.reading.verify)
+            part = slides.call(root / f"connections-{batch:02d}", ports, "creation_unit_connections",
+                                 batch_content(end), GRAPH, CONNECTION_PROMPT, context.reading.verify)
             for node in part["new_nodes"]:
                 nid = node["id"]
                 if nid in claims or nid in questions:
@@ -308,6 +413,10 @@ def connect(root, context, claims, ports):
                   unit_plan_sha256=artifacts.digest(context.plan), sources=context.reading.sources,
                   sentences=rows, group_runs=context.plan["runs"], claims=claims, nodes=nodes, edges=answer["edges"],
                   question_states=answer["question_states"], gaps=answer["gaps"], production_writes=0)
+    if getattr(context.reading, "native_slides", None):
+        result["native_slide_sources"] = [
+            dict(slide, locator=locator, source_id=sid) for (sid, locator), slide in context.reading.native_slides.items()
+        ]
     context.reading.verify()
     artifacts.save(root / "unit-argument.json", result)
     artifacts.save(root / "unit-argument-reading.json", blind_reading(result))

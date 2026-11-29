@@ -568,13 +568,15 @@ def commit(store, root, *, source_binding=None):
 
 
 class Models(e.Models):
-    def repair(self, request):
+    def repair(self, request, *, image_paths=None):
         from contextlib import nullcontext
         folder = self.root / 'gpt' / e.digest(request)
         self.gpt.call_artifacts = folder / 'transport'
         gate = self.capacity.call('gpt', self.gpt.call_artifacts) if self.capacity else nullcontext()
         limits = getattr(self, 'evidence_fidelity_limits', None) if request['input'].get('task') == 'evidence_fidelity_repair' else None
         options = {'timeout_seconds': limits[0]} if limits else {}
+        if image_paths:
+            options['image_paths'] = image_paths
         with gate:
             reply = self.gpt.generate_json(request['system'], json.dumps(request['input'], ensure_ascii=False),
                                            request['schema'], **options)

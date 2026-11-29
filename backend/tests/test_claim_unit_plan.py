@@ -10,7 +10,14 @@ from backend.tests.test_detailed_knowledge_extraction import _transcript
 
 
 def write_source(path, doc, source_id, first, last):
-    path.write_text(json.dumps(doc, ensure_ascii=False))
+    from backend.pipeline import argument_source
+    paragraphs = [dict(paragraph_id=str(r["index"]), text=r["text"],
+                       start_ms=int(r.get("start_time", 0)*1000), end_ms=int(r.get("end_time", 0)*1000),
+                       timing_status="qualified") for r in doc["script"]]
+    package = dict(schema_version=argument_source.SCHEMA_VERSION, item=source_id, paragraphs=paragraphs,
+                   source_body_sha256=argument_source._sha256_json(paragraphs), visual_content_sha256=None,
+                   visual_source_attestations={}, visual_blocks=[])
+    path.write_text(json.dumps(package, ensure_ascii=False))
     return dict(source_id=source_id, file=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
                 ranges=[dict(first=first, last=last)])
 
