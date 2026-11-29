@@ -141,7 +141,7 @@ def test_connect_batches_when_unit_exceeds_payload_limit(tmp_path, monkeypatch):
                 gaps=[],
             )
 
-    monkeypatch.setattr(creation.f, "GPT_BYTES", 10500)
+    monkeypatch.setattr(creation.f, "GPT_BYTES", 10500 + len(argument.SPEAKER_RULE.encode()))
     ports = BatchPorts(None)
     run = tmp_path / "batched_arg"
     run.mkdir()
@@ -209,7 +209,7 @@ def test_connect_batches_reject_node_id_collision_across_batches(tmp_path, monke
                 gaps=[],
             )
 
-    monkeypatch.setattr(creation.f, "GPT_BYTES", 10500)
+    monkeypatch.setattr(creation.f, "GPT_BYTES", 10500 + len(argument.SPEAKER_RULE.encode()))
     run = tmp_path / "colliding_arg"
     run.mkdir()
     with pytest.raises(ValueError, match="redefined existing node N1"):

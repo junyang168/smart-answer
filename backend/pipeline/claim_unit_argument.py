@@ -130,7 +130,7 @@ def extract_claims(root, context, group, passages, ports, slides):
         "涉及原文词义、文法或译本辨析时，完整保留教授点名的关键语法特征与所评译本用词，勿泛化省略。"
         "不得替教授给语法术语加教科书定义，不得带入讲员未亲口说出的神学或历史百科专名与头衔，也不得自行补写未说过的排他、对比、目的或阐释性半句（如「从而……」「以便……」「表示……」「并非……」）。"
         "讲员用反问表达强烈否定时须改写为明确否定句（勿用「不就是」），全称否定勿擅自加「整个」「全部」缩小范围。"
-    )
+    ) + SPEAKER_RULE
     content = {"group": group, "owned_paragraphs": paragraphs, "existing_claims": {},
                "sources": {p["key"]: [p["source_id"], p["paragraph"], p["modality"]] for p in passages}}
     content.update(slides.for_rows(passages))
@@ -178,6 +178,17 @@ def run(plan_dir, root, ports):
                 claims[f"C{len(claims) + 1:03d}"] = c
         artifacts.save(root / "claims.json", claims)
         return connect(root, context, claims, ports, slides)
+
+
+# Who is speaking (#889 pattern check: 35 graded cases across 2011–2021 where another
+# speaker's words, or a different strength, were written as his own judgement).
+SPEAKER_RULE = (
+    "分清說話的人。陳述寫他自己的判斷；不是他的話，不寫成他的判斷："
+    "他念出的經文寫成經文說的（「24:36說……」），他接著的解釋才是他的判斷，經文字面與他的解釋不同時照他的解釋寫；"
+    "聽眾的話、他轉述別人的話（「有人跟我講」）不是他的判斷，除非他明說同意；"
+    "他講自己的事（「我是神學教授，神要跟我算帳」）不改寫成講所有人；"
+    "他明說錯誤、笑話或不可能的看法，寫成他否定，不寫成中性的疑問；他說的「只有」「決定性」「絕對」照原強度保留。"
+)
 
 
 TEXT = {"type": "string"}
@@ -297,7 +308,7 @@ def _encode_sentence_lines(rows, start_idx, end_idx):
 
 
 def _request_bytes(ports, content):
-    prompt = GRAPH_PROMPT + (SLIDE_INSTRUCTION if content.get("slide_images") or content.get("slide_markdown") else "")
+    prompt = GRAPH_PROMPT + SPEAKER_RULE + (SLIDE_INSTRUCTION if content.get("slide_images") or content.get("slide_markdown") else "")
     req = dict(identity=ports.identity["gpt"], system=prompt,
                input={"task": "creation_unit_connections", **content}, schema=GRAPH)
     return len(json.dumps(req, ensure_ascii=False).encode())
