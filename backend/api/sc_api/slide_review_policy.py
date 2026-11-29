@@ -14,13 +14,16 @@ def committed_slide_imports(store, item):
             receipt=op['result']
             rev_path=folder/'revisions'/f"{int(receipt['revision']):08}.json"
             rev=json.loads(rev_path.read_text())
-            if (rev.get('kind') not in ('import_slide_bindings','apply_transcript_corrections')
+            if (rev.get('kind') not in ('import_slide_bindings','apply_transcript_corrections','normalize_speaker_labels')
                     or int(rev.get('revision',-1))!=int(receipt['revision'])
                     or digest(rev)!=receipt.get('revision_sha256')
                     or rev.get('operation_id')!=op.get('operation_id',path.stem)):
                 continue
             if rev.get('kind')=='apply_transcript_corrections':
                 from backend.pipeline.transcript_slide_refinement import valid_committed_revision
+                if not valid_committed_revision(store,item,rev):continue
+            if rev.get('kind')=='normalize_speaker_labels':
+                from backend.pipeline.transcript_speaker_label_cleanup import valid_committed_revision
                 if not valid_committed_revision(store,item,rev):continue
             result.append({'snapshot':rev,'snapshot_sha256':receipt['revision_sha256'],
                            'operation_sha256':file_hash(path),'operation_id':rev['operation_id']})

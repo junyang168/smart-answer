@@ -41,3 +41,21 @@ def test_editor_uses_roles_and_keeps_unverified_speech_without_a_model_label():
     text, turns = proofreading_speaker_text(cues, {"w0:spk:0": "professor", "w0:spk:1": "audience"})
     assert text == "**教授**：先說。\n\n**聽眾**：請問？\n\n還有。"
     assert "".join(t["text"] for t in turns) == "".join(c["text"] for c in cues)
+
+
+def test_professor_window_changes_do_not_create_dialogue_labels():
+    from backend.pipeline.transcript_proofreading_layout import proofreading_speaker_text
+    cues = [{"speaker": "w3:spk:0", "text": "你看，~~他來~~他來回應。"},
+            {"speaker": "w4:spk:0", "text": "同時他也回想到以色列人。"}]
+    text, turns = proofreading_speaker_text(cues, {c["speaker"]: "professor" for c in cues})
+    assert text == "你看，~~他來~~他來回應。同時他也回想到以色列人。"
+    assert len(turns) == 2 and turns[0]["speaker"] != turns[1]["speaker"]
+
+
+def test_professor_return_after_audience_still_has_its_own_label():
+    from backend.pipeline.transcript_proofreading_layout import proofreading_speaker_text
+    cues = [{"speaker": "w0:p", "text": "先說。"}, {"speaker": "w1:p", "text": "接著。"},
+            {"speaker": "w1:a", "text": "請問？"}, {"speaker": "w2:p", "text": "回答。"}]
+    roles = {c["speaker"]: "audience" if c["speaker"].endswith(":a") else "professor" for c in cues}
+    text, _ = proofreading_speaker_text(cues, roles)
+    assert text == "**教授**：先說。接著。\n\n**聽眾**：請問？\n\n**教授**：回答。"
