@@ -2,8 +2,8 @@
 
 > **讀者**：負責人、Developer
 > **類型**：流程
-> **狀態**：首輪計畫及 Key 草案；待負責人確認 Key，尚未呼叫模型
-> **與代碼對齊**：未核對（擴大校準入口尚未實作；歷史兩次試驗不改寫）
+> **狀態**：負責人已回覆「確認 Criteria 與 Key，執行一輪」；首輪執行中，尚未宣告結果
+> **與代碼對齊**：2026-11-29 核對到 072de4a0 的只讀校準入口及測試；歷史兩次試驗不改寫
 > **權威範圍**：#886 的一次有界、只讀 prompt 調整試驗；不修改正式逐字稿
 
 ## 1 目的與比較
@@ -37,7 +37,7 @@
 | 保留 | 259 | 保留 achris、to sperma、單數及教授的指涉判斷 |
 | 保留 | 279 | 保留黃／綠及重疊關係，不添圖中其他內容 |
 
-共 5 處可修、3 個局部疑點；其餘文字預期保持原樣。這是 agent 整理的草案，尚未冒充 owner Key。負責人可調整任一處的預期，確認後才凍結首次正式校準輸入。
+共 5 處可修、3 個局部疑點；其餘文字預期保持原樣。負責人已逐份確認這份 Criteria 與 Key；原 draft 保留不改，確認另外保存為 key-approved.json，綁定 input.json 及 key-draft.json 的精確檔案 SHA。
 
 精確原文、old/new、出現次序與每案 SHA 見 [Key 草案](../../../fixtures/slide_transcript_prompt_calibration_key_draft.json)。凍結輸入在本機 SSD：`/Volumes/Jun SSD/sermon-media-batches/wkp886-transcript-prompt-calibration-20261129/input.json`，SHA256 為 `0abc7464b67fa17633af9c0348a378a12e856c7b05902c670be9a6810d360fc5`；圖片已逐一比對內容 SHA，不包含音訊。
 
@@ -52,3 +52,5 @@ v1 只有在開發集所針對的缺陷改善、保留集未退步且沒有新�
 上限 48 次：v0 生成 16、v1 生成最多 16、入選版本獨立複核最多 16；無候選可省略對應複核但不得冒稱審過。只跑一版時不用完上限。每次沿用共用 Sol 容量、SQL 預留、saved_call 及原答鏡像，在同一計畫下保存版本分支及預算；不重置已完成的歷史兩次試驗，也不借新版本重送 unknown 或遭否決的請求。
 
 先完成負責人的 Criteria／Key 確認，再實作與測試擴大校準入口。正常回放零新增呼叫；全程零正式稿件寫入。結果交付包括每個 prompt 的全文及 SHA、失敗類別／修訂假設、首稿逐例差異、保留集分數、獨立複核結果與採用／保留舊版的理由。試驗記錄另立日期文檔，不把尚未得到的改善寫成已完成。
+
+只讀執行入口：`backend/.venv/bin/python -m backend.pipeline.slide_transcript_prompt_calibration --out <凍結目錄> --database-url <既有媒體佇列 DSN> baseline`；完成開發集失敗分析並凍結一份 tuning-decision.json 及 prompt-v1.txt 後執行 `candidate`，固定入選版本與 comparison.json 後執行 `review`。同階段回放讀取既有回執，不再次 dispatch。

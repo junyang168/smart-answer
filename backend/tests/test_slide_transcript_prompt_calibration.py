@@ -64,3 +64,11 @@ def test_review_must_bind_exact_postimage_and_cover_every_edit_once():
         with pytest.raises(ValueError):review_validate(bad,a,TEXT)
     bad=copy.deepcopy(r);bad['edit_verdicts']*=2
     with pytest.raises(ValueError):review_validate(bad,a,TEXT)
+
+def test_selection_requires_better_raw_generation_without_holdout_regression():
+    from backend.pipeline.slide_transcript_prompt_report import choose, BAD
+    old={**{k:0 for k in BAD},'missing':1,'exact':7}
+    improved={**old,'missing':0,'exact':8}
+    assert choose({'v0':{'development':old,'holdout':old},'v1':{'development':improved,'holdout':old}})=='v1'
+    assert choose({'v0':{'development':old,'holdout':old},'v1':{'development':improved,'holdout':{**old,'extra':1}}})=='v0'
+    assert choose({'v0':{'development':old,'holdout':old},'v1':{'development':old,'holdout':old}})=='v0'
