@@ -19,6 +19,15 @@ def execute(stage,payload):
     if cfg['implementation'] != implementation():
         from .engineering_recovery import verify
         verify(payload, implementation())
+    if stage=='transcript_refinement':
+        from .refinement import execute as refine
+        return refine(payload)
+    if stage=='delivery' and payload.get('refinement_only'):
+        from backend.pipeline.transcript_slide_refinement import verify_delivery
+        out=Path(payload['out']);receipt=out/'refinement-receipt.json';r=verify_delivery(read_json(receipt))
+        result={'pipeline':PIPELINE,'receipts':{'transcript_refinement':{'path':str(receipt),'sha256':file_sha(receipt)}},
+            'editor_version':r['version'],'source_sha256':payload['info']['source_sha'],'status':r['status']}
+        atomic(out/'delivery-receipt.json',result);return result
     from .stages import resolve_source
     source=resolve_source(payload);out=Path(payload['out']);out.mkdir(parents=True,exist_ok=True)
     review=ReviewStore(Path(cfg['review_root']));actor=cfg['actor'];item=payload['item']
@@ -101,7 +110,7 @@ def execute(stage,payload):
     if stage=='delivery':
         receipts={}
         for want in payload['wanted']:
-            name={'editor_draft':'editor','playback':'media','slides':'slides','rough':'transcribe','candidate':'candidate'}[want]
+            name={'editor_draft':'editor','playback':'media','slides':'slides','rough':'transcribe','candidate':'candidate','transcript_refinement':'refinement'}[want]
             path=out/f'{name}-receipt.json' if want!='rough' else out/'transcribe.json'
             receipts[want]={'path':str(path),'sha256':file_sha(path)}
         if 'slides' in payload['wanted'] and read_json(out/'slides-receipt.json').get('held'):

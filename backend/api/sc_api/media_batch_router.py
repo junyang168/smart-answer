@@ -63,7 +63,7 @@ def create_media_batch_router(root, store_factory=Store):
         budget_usd: float = Field(gt=0, le=1000)
         max_calls: int = Field(gt=0, le=10000)
         operation_id: str = Field(min_length=8, max_length=100, pattern=r'^[A-Za-z0-9_-]+$')
-        mode: str = Field(default='editor_draft',pattern=r'^(editor_draft|candidate|playback|slides|rough)$')
+        mode: str = Field(default='editor_draft',pattern=r'^(editor_draft|candidate|playback|slides|rough|transcript_refinement)$')
         expected_versions: dict[str,str] = Field(default_factory=dict)
 
     @router.post('/sermons/plan')
@@ -87,6 +87,9 @@ def create_media_batch_router(root, store_factory=Store):
                                     (str(Path(root).resolve()),body.items)))
             if len(rows)!=len(set(body.items)):raise ValueError('Selected sermons are missing from the index')
             for row in rows:
+                if body.mode=='transcript_refinement':
+                    jobs.append({'item':row['item'],'deliverables':['transcript_refinement'],'expected_version':body.expected_versions.get(row['item'])})
+                    continue
                 sources=row['value']['sources']
                 if len(sources)!=1:raise ValueError('來源缺失或多版本待核實：'+row['item'])
                 path=Path(sources[0]['path'])
@@ -95,12 +98,14 @@ def create_media_batch_router(root, store_factory=Store):
                 jobs.append({'item':row['item'],'source':str(path),'source_sha256':file_sha(path),
                              'deliverables':wanted,'expected_version':body.expected_versions.get(row['item'])})
             cfg.update(budget_usd=body.budget_usd,max_calls=body.max_calls,operation_id=body.operation_id)
+            if body.mode=='transcript_refinement':
+                from backend.pipeline.media_batch.refinement import create
             batch=create(store,{'schema_version':'gemini-media-jobs.v1','jobs':jobs},cfg,actor)
             response={'batch':batch,'items':body.items,'budget_usd':body.budget_usd,'max_calls':body.max_calls,
                     'mode':body.mode,'status':'planned','message':'計畫已建立，尚未啟動模型或安裝媒體',
-                    'jobs':[{'item':j['item'],'source_sha256':j['source_sha256'],'deliverables':j['deliverables'],
+                    'jobs':[{'item':j['item'],'source_sha256':j.get('source_sha256'),'deliverables':j['deliverables'],
                              'adoption':'initialize_empty_draft' if body.mode=='editor_draft' else 'register_candidate' if body.mode=='candidate' else 'none',
-                             'media_destination':'核實後沿用來源，或另存版本化播放檔' if 'playback' in j['deliverables'] else '沿用既有稿件版本' if body.mode=='slides' else '未校對粗稿，尚無 Editor 交付'} for j in jobs]}
+                             'media_destination':'核實後沿用來源，或另存版本化播放檔' if 'playback' in j['deliverables'] else '不讀音訊；僅套用獨立複核通過的局部修正' if body.mode=='transcript_refinement' else '沿用既有稿件版本' if body.mode=='slides' else '未校對粗稿，尚無 Editor 交付'} for j in jobs]}
             with store.connection() as c:
                 c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(key(identity),))
                 saved=c.execute('SELECT request_sha,response FROM media_ingest.plan_requests WHERE root=%s AND actor=%s AND operation=%s',identity).fetchone()

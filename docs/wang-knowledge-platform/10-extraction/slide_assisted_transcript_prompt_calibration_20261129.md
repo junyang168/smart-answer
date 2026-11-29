@@ -65,3 +65,7 @@ df1d39b5 改為比較重疊修改群在原文聯集範圍的實際後像，加�
 本機證據目錄：`/Volumes/Jun SSD/sermon-media-batches/wkp886-transcript-prompt-calibration-20261129/`。input.json、key-draft.json、key-approved.json、intent.json、runtime、prompt-v1.txt、tuning-decision.json、兩版 answers、reviews、原比較、comparison-v2.json、source-before.json、verification.json 及內部磁碟鏡像保留。verification.json 核對實際請求、回答、模型／傳輸、圖片及來源 SHA；Key 與 split 不在模型輸入中。
 
 本輪已完成。下一次若要繼續調整，必須另凍結有界的下一輪計畫及新的保留驗證；已用於分析的保留集不能再次冒充未見案例。正式啟用仍依[聯合精修設計](slide_assisted_transcript_refinement_design.md)完成來源綁定、寫入、恢復及完整 Eval，不因單輪數字好看直接放行。
+
+## 7 負責人判準變更（原結果保留）
+
+負責人看過第 234 段實例後表示「這個不能太苛求」，隨後對「採用新版生成 prompt，先隔離驗證再接入單命令流程並用於第九講第一篇」回覆 go。對於原文未改壞、少報可能疑點的情況，改記觀察項，不單獨否決新版；錯改、無據增刪、來源／綁定錯配及把未決改文傳下游仍為硬性失敗。按此更新的採用判準，採用 v1 作生成基線。上面按原判準選 v0 的報告、40 次原答和舊 selection.json 都保留，不冒充當時已通過新版獨立審核。v1 的實際修正須走新的固定複核及原子提交驗證，不繼承 v0 的 reviewer 批准。

@@ -19,6 +19,7 @@ def build_slide_material_package(root,item,*,asset_url_prefix='/api/sc_api/revie
     explanations=resolve_explanation_bindings(item,rows,context,imports)
     version=digest(store.document_value(rows,context))
     events=[];pending=[];excluded=[]
+    source_holds=(context.get('timing_quality') or {}).get('source_holds') or {}
     for group in context['groups']:
         anchor=group.get('before_paragraph_id')
         for sid in group['member_ids']:
@@ -51,12 +52,13 @@ def build_slide_material_package(root,item,*,asset_url_prefix='/api/sc_api/revie
                 'capture_ms':occ.get('capture_ms',occ.get('time_ms')),
                 'before_paragraph_id':anchor,
                 'layout_anchor':layout_anchor,
-                'explanation_status':'aligned_candidate' if explanation else 'unbound',
+                'explanation_status':'withheld_source' if explanation and explanation['paragraph_id'] in source_holds else 'aligned_candidate' if explanation else 'unbound',
+                'source_hold':source_holds.get(explanation['paragraph_id']) if explanation else None,
                 'explanation_binding':explanation,
                 'paragraph_bindings':[{'paragraph_id':explanation['paragraph_id'],'text':semantic_paragraph['text'],
                     'text_sha256':explanation['text_sha256'],'start_ms':explanation['start_ms'],
                     'end_ms':explanation['end_ms'],'role':'aligned_paragraph_candidate',
-                    'reason':explanation['reason'],'provenance':explanation['provenance']}] if explanation else [],
+                    'reason':explanation['reason'],'provenance':explanation['provenance']}] if explanation and explanation['paragraph_id'] not in source_holds else [],
                 'png_asset':{'href':f'{asset_url_prefix}/{quote(item,safe="")}/assets/{aid}',
                     'mime_type':'image/png','sha256':asset['image_sha256'],
                     'width':asset['width'],'height':asset['height']},
@@ -76,8 +78,8 @@ def build_slide_material_package(root,item,*,asset_url_prefix='/api/sc_api/revie
             'editor_version':version,
             'stats':{'event_count':len(events)+len(pending)+len(excluded),'admitted_event_count':len(events),
                      'pending_event_count':len(pending),'excluded_event_count':len(excluded),
-                     'explanation_bound_count':sum(bool(e['paragraph_bindings']) for e in events),
-                     'explanation_unbound_count':sum(not e['paragraph_bindings'] for e in events),
+                     'explanation_bound_count':sum(e.get('explanation_binding') is not None for e in events),
+                     'explanation_unbound_count':sum(e.get('explanation_binding') is None for e in events),
                      'layout_anchor_count':sum(e['layout_anchor'] is not None for e in events)},
             'events':events,'events_sha256':object_sha(events),'pending_events':pending,'excluded_events':excluded}
 

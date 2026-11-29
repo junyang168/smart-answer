@@ -9,7 +9,7 @@ from backend.api.sc_api.transcript_review import ReviewStore, digest, read
 from backend.pipeline.gemini_review import empty_snapshot
 
 PIPELINE='gemini-transcript-v1'
-STAGES=('audio','transcribe','flash','timing','speakers','repetitions','layout','media','editor','slides','delivery')
+STAGES=('audio','transcribe','flash','timing','speakers','repetitions','layout','media','editor','slides','transcript_refinement','delivery')
 
 
 def implementation():
@@ -17,7 +17,8 @@ def implementation():
     files=['transcript_gemini_audio.py','transcript_gemini_proofreading.py','transcript_punctuation.py',
            'transcript_word_timing.py','gemini_review.py','media_operations.py','media_model_calls.py',
            'original_slide_extraction.py','original_slide_runner.py','slide_material_source.py','slide_material_resolution.py','slide_material_adoption.py','slide_refresh.py','slide_explanation_bindings.py','slide_pilot_models.py','editor_slide_runner.py','slide_editor_alignment.py','slide_fidelity_policy.py',
-           'media_batch/process.py','media_batch/__main__.py',
+           'media_batch/process.py','media_batch/__main__.py','media_batch/refinement.py',
+           'transcript_slide_refinement.py','transcript_correction_contract.py','source_projection.py','policies/slide_transcript_refinement_v1.txt',
            'media_batch/gemini_plan.py','media_batch/gemini_stages.py','media_batch/gemini_media.py',
            'media_batch/runtime.py','media_batch/worker.py','media_batch/store.py','media_batch/engineering_recovery.py',
            'media_batch/costs.py','codex_subscription_client.py','subscription_process.py','media_flash_subscription.py','agy_subscription_client.py',
@@ -55,17 +56,18 @@ def create(store, manifest, config, actor):
         if video and abs(float(pr['format'].get('start_time',0)))>.001:
             raise ValueError('Nonzero video origin requires a verified mapping')
         wanted=job.get('deliverables',['editor_draft','playback','slides'])
-        if not wanted or set(wanted)-{'rough','editor_draft','playback','slides','candidate'}:
+        if not wanted or set(wanted)-{'rough','editor_draft','playback','slides','candidate','transcript_refinement'}:
             raise ValueError('Unsupported deliverables')
+        if 'transcript_refinement' in wanted and not set(wanted)&{'editor_draft','slides'}:raise ValueError('Use refinement-only process planning for existing Editor')
         if len(wanted)!=len(set(wanted)):raise ValueError('Duplicate deliverables')
-        if not set(wanted)&{'rough','editor_draft','candidate'} and len(wanted)>1:
+        if not set(wanted)&{'rough','editor_draft','candidate'} and len(wanted)>1 and set(wanted)!={'slides','transcript_refinement'}:
             raise ValueError('Plan existing-Editor supplements one deliverable at a time')
         adoption=job.get('adoption','initialize_empty_draft' if 'editor_draft' in wanted else 'register_candidate' if 'candidate' in wanted else 'none')
         expected_adoption='initialize_empty_draft' if 'editor_draft' in wanted else 'register_candidate' if 'candidate' in wanted else 'none'
         if adoption!=expected_adoption:raise ValueError('Adoption mode contradicts requested deliverables')
         if 'candidate' in wanted and set(wanted)!={'candidate','playback'}:
             raise ValueError('Candidate registration requires playback and cannot promise Editor/slides')
-        if 'rough' in wanted and len(wanted)>1:raise ValueError('Rough-only cannot promise Editor delivery')
+        if 'rough' in wanted and len(wanted)>1 and set(wanted)!={'slides','transcript_refinement'}:raise ValueError('Rough-only cannot promise Editor delivery')
         if 'editor_draft' in wanted and 'playback' not in wanted:raise ValueError('Editor requires verified playback')
         _,meta=review.meta(item)
         with review.lock(item):
@@ -130,6 +132,9 @@ def create(store, manifest, config, actor):
                 ids['candidate']=store.task(c,batch,rid,'candidate','all',key([entry['binding'],'candidate']),payload,[ids['layout'],ids['media']])
             if 'slides' in entry['wanted']:
                 ids['slides']=store.task(c,batch,rid,'slides','all',key([entry['binding'],'slides']),payload,[ids['editor']] if 'editor' in ids else [])
+            if 'transcript_refinement' in entry['wanted']:
+                deps=[ids['slides']] if 'slides' in ids else [ids['editor']]
+                ids['transcript_refinement']=store.task(c,batch,rid,'transcript_refinement','all',key([entry['binding'],'transcript_refinement']),payload,deps)
             store.task(c,batch,rid,'delivery','all',key([entry['binding'],'delivery']),payload,list(ids.values()))
     return batch
 
@@ -149,12 +154,12 @@ def accept(store,batch):
             if prior:
                 # Do not steal another accepted plan, even if this batch is newer.
                 unfinished=c.execute("SELECT 1 FROM media_ingest.tasks t JOIN media_ingest.batch_tasks b ON b.task=t.id WHERE b.batch=%s AND t.state<>'complete' LIMIT 1",(prior['value']['batch'],)).fetchone()
-                if unfinished and not set(e['wanted'])<={'playback','slides'}:
+                if unfinished and not set(e['wanted'])<={'playback','slides','transcript_refinement'}:
                     raise Conflict('Another current plan still has unmet requirements')
                 if prior['value']['source_sha256']!=e['info']['source_sha']:raise Conflict('Source switch requires reconciliation')
             def references(owner, wanted):
                 refs={}
-                names={'editor_draft':'editor','playback':'media','slides':'slides','rough':'transcribe','candidate':'candidate'}
+                names={'editor_draft':'editor','playback':'media','slides':'slides','rough':'transcribe','candidate':'candidate','transcript_refinement':'transcript_refinement'}
                 for want in wanted:
                     root=c.execute("SELECT t.id FROM media_ingest.tasks t JOIN media_ingest.batch_tasks b ON b.task=t.id WHERE b.batch=%s AND t.payload->>'item'=%s AND t.stage=%s",
                                    (owner,e['item'],names[want])).fetchone()
