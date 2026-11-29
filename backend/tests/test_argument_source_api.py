@@ -226,3 +226,69 @@ def test_unit_generation_pairs_each_api_image_with_its_own_lecture(tmp_path, con
     else:
         with pytest.raises(ValueError, match="offline preview"):
             loader.unit_argument_to_package(candidate, series_id="series", unit_id="U01")
+
+
+def test_project_slide_source_package_keeps_only_admitted_material():
+    from backend.pipeline.argument_source import project_slide_source_package
+    from backend.pipeline.slide_change_pilot import object_sha
+
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+
+    png = b"\x89PNG\r\n\x1a\nexample"
+    asset = {"href": "/assets/a1", "sha256": sha(png), "mime_type": "image/png"}
+    passage = "教授的講解"
+    identity = {"item": "sermon", "group_id": "g1", "asset_id": "a1"}
+    source = dict(identity, time_ms=1000, capture_ms=1200, before_paragraph_id="71",
+                  paragraph_bindings=[
+                      {"paragraph_id": "71", "text": passage, "text_sha256": sha(passage.encode()),
+                       "role": "layout_anchor_only"},
+                      {"paragraph_id": "97", "text": passage, "text_sha256": sha(passage.encode()),
+                       "role": "aligned_paragraph_candidate"},
+                  ], material_sha256="material-sha", image_sha256=sha(png))
+    markdown = "【綠】誤用聖經【/綠】"
+    events = [
+        dict(source, event_id="text", input_form="reviewed_markdown",
+             markdown={"text": markdown, "sha256": sha(markdown.encode())},
+             png_asset=dict(asset, href="/assets/text-must-not-be-fetched"),
+             svg_path="historical/slide.svg"),
+        dict(source, event_id="diagram", input_form="original_png", png_asset=asset),
+        dict(source, event_id="legacy", kind="legacy", input_form="original_png",
+             png_asset=dict(asset, href="/assets/legacy-must-stay-on-svg-path")),
+    ]
+    pending = dict(identity, event_id="unresolved", source_version="editor-v1", status="pending_human")
+    pkg = {"schema_version": "slide-source-package.v1", "item": "sermon", "editor_version": "editor-v1",
+           "events": events, "events_sha256": object_sha(events), "pending_events": [pending]}
+    reads = []
+
+    def read_png(href):
+        reads.append(href)
+        return png
+
+    def project():
+        return project_slide_source_package(pkg, item="sermon", editor_version="editor-v1",
+                                            visible_paragraphs={"71": passage, "97": passage}, read_png=read_png)
+
+    projected = project()
+    text, diagram = projected["events"]
+    assert reads == ["/assets/a1"]
+    assert text["markdown"] == markdown and "png" not in text and "png_asset" not in text
+    assert "svg_path" not in text
+    assert diagram["png"] == png and "markdown" not in diagram
+    assert [b["paragraph_id"] for b in text["paragraph_bindings"]] == ["97"]
+    assert projected["pending_events"] == [pending]
+
+    reads.clear()
+    pending["markdown"] = events[0]["markdown"]
+    with pytest.raises(ValueError, match="invalid pending slide"):
+        project()
+    assert reads == []
+    del pending["markdown"]
+
+    events[0]["markdown"]["text"] += "變更"
+    with pytest.raises(ValueError, match="manifest hash mismatch"):
+        project()
+    pkg["events_sha256"] = object_sha(events)
+    with pytest.raises(ValueError, match="Markdown hash mismatch"):
+        project()
+    assert reads == []

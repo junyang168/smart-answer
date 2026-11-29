@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -207,3 +208,76 @@ def project_argument_source(package: dict[str, Any]) -> SourceProjection:
         editorial_structure_sha256=_sha256_json([]),
         editorial_topology_sha256=_sha256_json([]),
     )
+
+
+def project_slide_source_package(
+    package: dict[str, Any], *, item: str, editor_version: str, visible_paragraphs: dict[str, str],
+    read_png: Callable[[str], bytes],
+) -> dict[str, Any]:
+    """Validate upstream slide material and select the only payload each event may supply."""
+    if package["schema_version"] != "slide-source-package.v1" or package["item"] != item:
+        raise ValueError("wrong slide package schema or sermon item")
+    if package["editor_version"] != editor_version:
+        raise ValueError("slide package Editor version mismatch")
+    events = package["events"]
+    if _sha256_json(events) != package["events_sha256"]:
+        raise ValueError("slide event manifest hash mismatch")
+    pending = package["pending_events"]
+    seen = set()
+    for event in [*events, *pending]:
+        event_id = event["event_id"]
+        if event["item"] != item or not event_id or event_id in seen:
+            raise ValueError("wrong sermon item, empty ID, or duplicate slide event")
+        seen.add(event_id)
+
+    pending_fields = {"item", "event_id", "group_id", "asset_id", "source_version", "status"}
+    for event in pending:
+        if (event.keys() != pending_fields
+                or event["source_version"] != package["editor_version"]
+                or event["status"] not in {"pending_human", "pending_source_validation"}):
+            raise ValueError("invalid pending slide event metadata")
+
+    admitted = []
+    for event in events:
+        locator = event["event_id"]
+        if event.get("hidden") or event.get("human_review") or event.get("uncertainties"):
+            raise ValueError(f"unadmitted slide content in events: {locator}")
+        if event.get("kind") == "legacy":
+            continue  # The existing argument-source package owns historical SVG events.
+        bindings = []
+        for binding in event["paragraph_bindings"]:
+            paragraph_id = binding["paragraph_id"]
+            text = visible_paragraphs.get(paragraph_id)
+            if (text is None or binding["text"] != text
+                    or binding["text_sha256"] != hashlib.sha256(text.encode()).hexdigest()):
+                raise ValueError(f"slide paragraph version mismatch: {locator}/{paragraph_id}")
+            if binding["role"] == "aligned_paragraph_candidate":
+                bindings.append({"paragraph_id": paragraph_id, "text_sha256": binding["text_sha256"]})
+            elif binding["role"] != "layout_anchor_only":
+                raise ValueError(f"unsupported slide paragraph role: {locator}")
+        form = event["input_form"]
+        if form == "reviewed_markdown":
+            material = event["markdown"]
+            text = material["text"]
+            if not text.strip() or hashlib.sha256(text.encode()).hexdigest() != material["sha256"]:
+                raise ValueError(f"slide Markdown hash mismatch or empty text: {locator}")
+            payload = {"markdown": text, "payload_sha256": material["sha256"]}
+        elif form == "original_png":
+            asset = event["png_asset"]
+            if asset["mime_type"] != "image/png" or asset["sha256"] != event["image_sha256"]:
+                raise ValueError(f"slide PNG descriptor mismatch: {locator}")
+            png = read_png(asset["href"])
+            if (not png.startswith(b"\x89PNG\r\n\x1a\n")
+                    or hashlib.sha256(png).hexdigest() != asset["sha256"]):
+                raise ValueError(f"slide PNG bytes mismatch: {locator}")
+            payload = {"png": png, "payload_sha256": asset["sha256"]}
+        else:
+            raise ValueError(f"unsupported admitted slide input form: {form}")
+        admitted.append({
+            "item": item, "event_id": locator, "asset_id": event["asset_id"],
+            "time_ms": event["time_ms"], "capture_ms": event["capture_ms"],
+            "before_paragraph_id": event["before_paragraph_id"], "paragraph_bindings": bindings,
+            "input_form": form, "material_sha256": event["material_sha256"], **payload,
+        })
+    return {"editor_version": package["editor_version"], "events": admitted,
+            "pending_events": [dict(event) for event in pending]}
