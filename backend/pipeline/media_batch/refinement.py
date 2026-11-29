@@ -21,8 +21,10 @@ def create(store,manifest,config,actor):
         p=prepare(cfg['review_root'],job['item'],out,actor,job['expected_version'],mode=job.get('mode','apply_approved'),
                   paragraph_ids=job.get('paragraph_ids'),reuse=job.get('reuse_generation'))
         with store.connection() as c:prior=c.execute('SELECT id,source_sha FROM media_ingest.recordings WHERE item=%s',(job['item'],)).fetchone()
-        source_sha=prior['source_sha'] if prior else key([job['item'],p['rows_sha256']])
-        info={'source_sha':source_sha,'source':str(out/'refinement-plan.json'),'duration':0,'bytes':0,'video':False,'source_identity_kind':'existing_editor'}
+        original_sha=p.get('source_video_sha256')
+        if prior and original_sha and prior['source_sha']!=original_sha:raise Conflict('Existing recording differs from Editor source')
+        source_sha=prior['source_sha'] if prior else original_sha or key([job['item'],p['rows_sha256']])
+        info={'source_sha':source_sha,'source':str(out/'refinement-plan.json'),'duration':0,'bytes':0,'video':False,'source_identity_kind':'video_sha256' if original_sha else 'existing_editor'}
         scope.append({'item':job['item'],'recording':prior['id'] if prior else 'R-'+key([job['item'],source_sha])[:24],
                       'info':info,'out':str(out),'binding':key(p),'wanted':['transcript_refinement'],'refinement_only':True,
                       'expected_version':job['expected_version']})

@@ -75,7 +75,7 @@ def prepare(root,item,out,actor,expected_version,*,mode='apply_approved',paragra
                 'context_paragraphs':[p for p in visible[max(0,n-1):n+2] if str(p['index'])!=pid and str(p['index']) not in holds], 'events':events})
         plan={'schema_version':'transcript-slide-refinement-plan.v1','policy':POLICY,'root':str(store.root.resolve()),
               'item':item,'actor':actor,'epoch':meta['assignment_epoch'],'metadata_sha256':digest(meta),'version':expected_version,
-              'rows_sha256':digest(rows),'context_sha256':digest(context),'events_sha256':package['events_sha256'],
+              'rows_sha256':digest(rows),'context_sha256':digest(context),'source_video_sha256':context.get('source_video_sha256'),'events_sha256':package['events_sha256'],
               'groups':copy.deepcopy(context['groups']),'explanation_bindings':resolve_explanation_bindings(item,rows,context,committed_slide_imports(store,item)),
               'mode':mode,'paragraph_ids':paragraph_ids,'reuse':str(Path(reuse).resolve()) if reuse else None,
               'prompt_sha256':file_sha(PROMPT_PATH),'review_prompt_sha256':object_sha(REVIEW),

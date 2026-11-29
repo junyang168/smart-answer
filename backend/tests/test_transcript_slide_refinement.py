@@ -138,6 +138,9 @@ def test_single_process_command_refines_existing_editor_without_audio_or_video(s
     assert first['batch']==second['batch'] and calls==['generate','review'] and s.load(plan['item'])[1]['revision']==rev
     with store.connection() as c:stages=[r['stage'] for r in c.execute('SELECT t.stage FROM media_ingest.tasks t JOIN media_ingest.batch_tasks bt ON bt.task=t.id WHERE bt.batch=%s',(first['batch'],))]
     assert set(stages)=={'transcript_refinement','delivery'}
+    with store.connection() as c:
+        registered=c.execute('SELECT source_sha FROM media_ingest.recordings WHERE item=%s',(plan['item'],)).fetchone()['source_sha']
+    assert registered==plan['source_video_sha256']
 
 def test_unknown_dispatch_is_saved_and_never_resent(setup,tmp_path,monkeypatch):
     store,root,out,plan,cert,pid=prepared(setup,tmp_path);calls=[]
