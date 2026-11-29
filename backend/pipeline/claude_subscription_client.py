@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
 import subprocess
-from typing import Any, Mapping
+from pathlib import Path
+from typing import Any, Mapping, Sequence
 
 
 class ClaudeSubscriptionError(RuntimeError):
@@ -131,6 +133,7 @@ class ClaudeSubscriptionClient:
         temperature: float = 0.0,
         timeout_seconds: float | None = None,
         cache_prefix: str | None = None,
+        image_paths: Sequence[Path] | None = None,
     ) -> dict[str, Any]:
         del temperature
         self.last_raw_response = None
@@ -161,6 +164,15 @@ class ClaudeSubscriptionClient:
             "--json-schema",
             json.dumps(schema, ensure_ascii=False, sort_keys=True),
         ]
+        if image_paths:
+            blocks = [{"type": "text", "text": prompt}]
+            for path in image_paths:
+                image = base64.b64encode(path.read_bytes()).decode("ascii")
+                blocks.append({"type": "image", "source": {
+                    "type": "base64", "media_type": "image/png", "data": image}})
+            prompt = json.dumps({"type": "user", "message": {"role": "user", "content": blocks}}) + "\n"
+            command[command.index("--output-format") + 1] = "stream-json"
+            command.extend(["--input-format", "stream-json", "--verbose"])
         try:
             durable = getattr(self, "call_artifacts", None)
             if durable:
@@ -189,7 +201,11 @@ class ClaudeSubscriptionClient:
                 f"{_diagnostic(completed)}"
             )
         try:
-            wrapper = json.loads(completed.stdout)
+            if image_paths:
+                wrappers = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+                wrapper = next((item for item in reversed(wrappers) if item.get("type") == "result"), {})
+            else:
+                wrapper = json.loads(completed.stdout)
         except json.JSONDecodeError as exc:
             raise ClaudeSubscriptionError(
                 "Claude subscription returned no valid JSON envelope: "

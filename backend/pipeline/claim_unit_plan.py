@@ -44,6 +44,7 @@ class Reading:
     paths: dict
     empty_paragraphs: list
     slide_blocks: dict = field(default_factory=dict)
+    native_slides: dict = field(default_factory=dict)
 
     def verify(self):
         for path, expected in self.paths.items():
@@ -85,6 +86,10 @@ def _read_sources(manifest, base_dir):
             key = (visuals[sentence.segment_index].segment_index if sentence.source_modality == "visual"
                    else sentence.segment_index)
             by_row.setdefault(key, []).append(sentence)
+        native_by_paragraph = {}
+        for slide in source.get("native_slides", {}).get("events", []):
+            for binding in slide["paragraph_bindings"]:
+                native_by_paragraph.setdefault(binding["paragraph_id"], []).append(slide)
         entries, bounds = [], {}
         for index, paragraph in enumerate(paragraphs):
             key = extraction.segment_locator(index)
@@ -93,6 +98,8 @@ def _read_sources(manifest, base_dir):
                 if sentence:
                     bounds[sentence.sentence_id] = (len(entries), len(entries))
                 entries.append((key, paragraph, sentence))
+            for slide in native_by_paragraph.get(paragraph["index"], []):
+                entries.append((key, paragraph, slide))
             bounds[key] = (start, len(entries) - 1)
         previous = -1
         for span in item.ranges:
@@ -107,6 +114,15 @@ def _read_sources(manifest, base_dir):
                               time=paragraph["start_time"], start_ms=paragraph["start_ms"], end_ms=paragraph["end_ms"])
                 if sentence is None:
                     result.empty_paragraphs.append(anchor)
+                    continue
+                if isinstance(sentence, dict):
+                    slide = sentence
+                    locator = f"slide:{slide['event_id']}"
+                    result.native_slides[item.source_id, locator] = slide
+                    text = slide.get("markdown", f"[投影片 {item.source_id} {locator}]")
+                    result.sentences.append(dict(**anchor, sentence_id=f"{key}/{locator}",
+                        start=0, end=len(text), modality="visual", text=text,
+                        visual_locator=locator, native_slide=True, slide_time_ms=slide["time_ms"]))
                     continue
                 text = sentence.text
                 if sentence.source_modality == "visual":
@@ -124,6 +140,11 @@ def _read_sources(manifest, base_dir):
                           preview=any(not b["confirmed"] for b in source["visual_blocks"]))
         if projection.visual_blocks:
             descriptor["visual_sources"] = [block.descriptor() for block in projection.visual_blocks]
+        if "native_slides" in source:
+            descriptor["native_slide_version"] = source["native_slides"]["editor_version"]
+            descriptor["pending_slide_events"] = source["native_slides"]["pending_events"]
+            if source["native_slides"].get("unbound_events"):
+                descriptor["unbound_slide_events"] = source["native_slides"]["unbound_events"]
         result.sources.append(descriptor)
     if not result.sentences:
         raise ValueError("unit has no source sentences")
@@ -162,7 +183,7 @@ def plan_unit(reading, root, ports):
                 if previous_source != row["source_id"]:
                     lines.append(["source", row["source_id"]])
                     previous_source = row["source_id"]
-                lines.append([i + 1, row["text"]])
+                lines.append([i + 1, "visual", row["text"]] if row.get("native_slide") else [i + 1, row["text"]])
             return {"earlier_groups": prior, "earlier_questions": prior_questions, "sentences": lines}
 
         def size(end):

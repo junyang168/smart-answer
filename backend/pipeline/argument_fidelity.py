@@ -139,23 +139,31 @@ JUDGE_MODEL = 'claude-opus-5-5'
 JUDGE_BATCH = 8  # records per call; his words run to 8,000 characters each
 
 
-def judge(rows, root, client):
+def judge(rows, root, client, *, candidate=None):
     """Claude's verdict on each record Jev flagged, against his words (owner 2026-11-17: Claude is the final judge).
 
     Same question as the GPT check. Each batch's request and raw answer are kept under
     ``root/claude/<request sha>``, and a successful call is replayed rather than repeated.
     """
     import hashlib
+    from backend.pipeline.argument_source import native_slide_request
+    slides, paths = native_slide_request(candidate or {}, Path(root))
     decided = {}
     for start in range(0, len(rows), JUDGE_BATCH):
         jobs = [{k: r[k] for k in ('job_id', 'kind', 'statement', 'his_words', 'context')}
                 for r in rows[start:start + JUDGE_BATCH]]
-        user = json.dumps({'jobs': jobs}, ensure_ascii=False, sort_keys=True)
-        key = hashlib.sha256((INSTRUCTION + user + client.model).encode()).hexdigest()
+        payload = {'jobs': jobs}
+        if slides:
+            payload['slide_sources'] = slides
+        user = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        prompt = INSTRUCTION
+        if slides:
+            prompt += "\n投影片來源獨立標記。圖像附件依 attachment_index 對照，投影片文字不作口述。"
+        key = hashlib.sha256((prompt + user + client.model).encode()).hexdigest()
         directory = Path(root) / 'claude' / key
         directory.mkdir(parents=True, exist_ok=True)
         client.call_artifacts = directory / 'transport'
-        reply = client.generate_json(INSTRUCTION, user, SCHEMA)
+        reply = client.generate_json(prompt, user, SCHEMA, **({"image_paths": paths} if paths else {}))
         asked = {j['job_id'] for j in jobs}
         answered = {i['job_id']: i for i in reply['items'] if i['job_id'] in asked}
         if set(answered) != asked:
@@ -193,6 +201,9 @@ def prefilter(rows, root, ports):
     out = {}
     for r in rows:
         state = {'statement': r['statement'], 'his_words': r['his_words'], 'context': r['context']}
+        if r.get('requires_visual_judge'):
+            out[r['job_id']] = 1.0
+            continue
         out[r['job_id']] = round(1 - f.jev(Path(root) / 'jev', ports, state, prefilter_question(r['kind']))['Q0'], 3)
     return out
 KINDS = (('claims', 'claim_id', 'title', 'Claim'), ('evidence_steps', 'evidence_step_id', 'statement', 'Evidence'),
@@ -240,6 +251,7 @@ def _unit_argument_records(candidate):
         if dst and dst in nodes:
             incoming_by_dst.setdefault(dst, []).append(e)
 
+    has_png = any(s['input_form'] == 'original_png' for s in candidate.get('native_slide_sources', []))
     out = []
     for nid, node in nodes.items():
         at_positions = sorted(node['at'])
@@ -247,7 +259,8 @@ def _unit_argument_records(candidate):
             raise ValueError(f'{nid}: no sentence positions to check it against')
         own_set = set(at_positions)
         own_tag = '被轉述／反駁的他方立場' if node['kind'] == 'position' else '本節點結論原話' if node['kind'] == 'claim' else '本節點原話'
-        word_lines = [f'[{own_tag}] {sents[i - 1]["text"]}' for i in at_positions]
+        word_lines = [f'[{("投影片來源" if sents[i - 1].get("native_slide") else own_tag)}] {sents[i - 1]["text"]}'
+                      for i in at_positions]
         if node['kind'] == 'claim':
             seen_behind: set[tuple[str, int]] = set()
             for e in incoming_by_dst.get(nid, []):
@@ -272,7 +285,7 @@ def _unit_argument_records(candidate):
                     'statement': node['statement'],
                     'his_words': words if len(words) <= MAX_WORDS else words[:MAX_WORDS] + '……',
                     'context': near if len(near) <= MAX_WORDS else near[:MAX_WORDS] + '……',
-                    'group': 'unit'})
+                    'group': 'unit', **({'requires_visual_judge': True} if has_png else {})})
     return out
 
 
@@ -375,7 +388,7 @@ def run_judge(candidate, out_dir, client, *, day=None):
         rows = verify_prefilter_binding(pre, candidate, all_rows, count_key='records', check_by_kind=True)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
-    decided = judge(rows, out, client) if rows else {}
+    decided = judge(rows, out, client, candidate=candidate) if rows else {}
     result = judged_report(pre, all_rows, decided, model=client.model, day=day)
     final.write_text(json.dumps(result, ensure_ascii=False, indent=1))
     return result

@@ -1,19 +1,21 @@
 """Decoupled sermon source API contract (``argument-source-package.v1``) for the argument layer."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from backend.api.sc_api.transcript_review import ReviewError, ReviewStore, file_hash
+from backend.api.sc_api.transcript_review import ReviewError, ReviewStore, digest, file_hash
 from backend.pipeline.source_projection import (
     SourceProjection,
     VisualSourceBlock,
     visual_source_blocks,
     is_editorial_row,
     live_text,
+    spoken_source_rows,
 )
 
 SCHEMA_VERSION = "argument-source-package.v1"
@@ -55,6 +57,25 @@ def build_argument_source_package(
 
     occurrences = context.get("occurrences") or {}
     visual_assets = context.get("visual_assets") or {}
+    native_assets = {aid for aid, asset in visual_assets.items() if asset.get("source_material")}
+    native = {}
+    if native_assets:
+        from backend.pipeline.slide_material_source import build_slide_material_package
+
+        package = build_slide_material_package(root, item)
+        paths = {
+            event["png_asset"]["href"]: visual_assets[event["asset_id"]]["image"]
+            for event in package["events"] if event["asset_id"] in native_assets
+            and event["input_form"] == "original_png"
+        }
+        native = project_slide_source_package(
+            package, item=item, editor_version=digest(store.document_value(rows, context)),
+            visible_paragraphs={str(row["index"]): row["text"] for row in spoken_source_rows(rows)},
+            read_png=lambda href: (Path(root) / paths[href]).read_bytes(),
+        )
+        for event in native["events"]:
+            if "png" in event:
+                event["png_base64"] = base64.b64encode(event.pop("png")).decode("ascii")
     reviews = context.get("reviews") or {}
     visual_blocks: list[dict[str, Any]] = []
     pending_visual_blocks: list[dict[str, Any]] = []
@@ -74,7 +95,8 @@ def build_argument_source_package(
             continue
         aid = occ.get("asset_id")
         asset = visual_assets.get(aid)
-        if not asset:
+        if not asset or any(occurrences.get(sid, {}).get("asset_id") in native_assets
+                            for sid in group.get("member_ids", [sid])):
             continue
 
         img_rel = asset.get("image")
@@ -137,6 +159,7 @@ def build_argument_source_package(
     return {
         "schema_version": SCHEMA_VERSION,
         "item": item,
+        **({"native_slides": native} if native else {}),
         "source_body_sha256": body_sha,
         "visual_content_sha256": visual_sha,
         "paragraphs": paragraphs,
@@ -237,7 +260,7 @@ def project_slide_source_package(
                 or event["status"] not in {"pending_human", "pending_source_validation"}):
             raise ValueError("invalid pending slide event metadata")
 
-    admitted = []
+    admitted, unbound = [], []
     for event in events:
         locator = event["event_id"]
         if event.get("hidden") or event.get("human_review") or event.get("uncertainties"):
@@ -252,9 +275,18 @@ def project_slide_source_package(
                     or binding["text_sha256"] != hashlib.sha256(text.encode()).hexdigest()):
                 raise ValueError(f"slide paragraph version mismatch: {locator}/{paragraph_id}")
             if binding["role"] == "aligned_paragraph_candidate":
-                bindings.append({"paragraph_id": paragraph_id, "text_sha256": binding["text_sha256"]})
+                # The Editor retains paragraph IDs after the spoken text is soft-deleted.
+                if text.strip():
+                    bindings.append({"paragraph_id": paragraph_id, "text_sha256": binding["text_sha256"]})
             elif binding["role"] != "layout_anchor_only":
                 raise ValueError(f"unsupported slide paragraph role: {locator}")
+        if not bindings:
+            unbound.append({
+                "item": item, "event_id": locator, "time_ms": event["time_ms"],
+                "material_sha256": event["material_sha256"],
+                "status": "no_visible_explanation",
+            })
+            continue
         form = event["input_form"]
         if form == "reviewed_markdown":
             material = event["markdown"]
@@ -280,4 +312,34 @@ def project_slide_source_package(
             "input_form": form, "material_sha256": event["material_sha256"], **payload,
         })
     return {"editor_version": package["editor_version"], "events": admitted,
-            "pending_events": [dict(event) for event in pending]}
+            "pending_events": [dict(event) for event in pending], "unbound_events": unbound}
+
+
+def native_png_bytes(slide: dict[str, Any]) -> bytes:
+    png = base64.b64decode(slide["png_base64"], validate=True)
+    if hashlib.sha256(png).hexdigest() != slide["payload_sha256"]:
+        raise ValueError(f"frozen slide PNG hash mismatch: {slide['event_id']}")
+    return png
+
+
+def native_slide_request(candidate: dict[str, Any], root: Path) -> tuple[list[dict], list[Path]]:
+    """Return source-comparison metadata and the PNG attachments in request order."""
+    from backend.pipeline.detailed_knowledge_extraction_runner import _atomic_artifact_write
+
+    materials, paths = [], []
+    for slide in candidate.get("native_slide_sources", []):
+        materials.append({k: slide[k] for k in (
+            "item", "locator", "time_ms", "input_form", "payload_sha256", "paragraph_bindings"
+        )})
+        if slide["input_form"] == "reviewed_markdown":
+            text = slide["markdown"]
+            if hashlib.sha256(text.encode()).hexdigest() != slide["payload_sha256"]:
+                raise ValueError(f"frozen slide Markdown hash mismatch: {slide['locator']}")
+            materials[-1]["markdown"] = text
+        else:
+            png = native_png_bytes(slide)
+            path = root / "source-images" / f"{slide['payload_sha256']}.png"
+            _atomic_artifact_write(path, png)
+            paths.append(path.resolve())
+            materials[-1]["attachment_index"] = len(paths)
+    return materials, paths

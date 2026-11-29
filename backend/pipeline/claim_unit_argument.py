@@ -37,13 +37,15 @@ def group_passages(context):
                 passages.append(dict(key=f"R{pos + 1:04d}", source_id=row["source_id"],
                     paragraph=row["paragraph"], modality=row["modality"], text="", positions=[]))
             passage = passages[-1]
-            passage["text"] += row["text"]
+            passage["text"] += (f"[投影片 {row['visual_locator']}]"
+                                if row.get("native_slide") else row["text"])
             passage["end"] = row["end"]
             passage["positions"].append(pos + 1)
     return dict(groups)
 
 
 SLIDE_INSTRUCTION = (
+    "投影片 Markdown 與附件依事件及原段定位，投影片文字不是逐字口述。"
     " 附圖按 slide_images 的事件順序排列，以 source_id 和 before_paragraph_id 對照 slide_paragraphs。"
     "把圖上承擔推理的關係連回原段；引用圖中文字或布局時標明來自圖，並區分教授引述與認同的看法。"
 )
@@ -59,6 +61,20 @@ class UnitSlides:
             if "visual_locator" not in row:
                 continue
             item, locator = row["source_id"], row["visual_locator"]
+            if row.get("native_slide"):
+                slide = reading.native_slides[item, locator]
+                info = dict(source_id=item, paragraph=row["paragraph"], paragraph_id=row["paragraph_id"],
+                            locator=locator, time_ms=slide["time_ms"], input_form=slide["input_form"],
+                            material_sha256=slide["material_sha256"])
+                if "markdown" in slide:
+                    info["markdown"] = slide["markdown"]
+                else:
+                    digest = slide["payload_sha256"]
+                    if digest not in self.images:
+                        self.images[digest] = unit.argument_source.native_png_bytes(slide)
+                    info["png_sha256"] = digest
+                self.by_paragraph[item, row["paragraph"]].append((info, None))
+                continue
             block, paragraph_text = reading.slide_blocks[item, locator]
             if block.raw_sha256 not in rendered:
                 png = unit.extraction._render_visual_png(block)
@@ -71,20 +87,28 @@ class UnitSlides:
             self.by_paragraph[item, row["paragraph"]].append((info, paragraph_text))
 
     def for_rows(self, rows):
-        slides, paragraphs = [], []
+        slides, paragraphs, markdown = [], [], []
         for key in dict.fromkeys((r["source_id"], r["paragraph"]) for r in rows):
             events = self.by_paragraph.get(key)
             if events:
                 info, text = events[0]
-                paragraphs.append(dict(source_id=key[0], paragraph=key[1],
-                                       paragraph_id=info["before_paragraph_id"], text=text))
-                slides.extend(event for event, _ in events)
-        return {"slide_images": slides, "slide_paragraphs": paragraphs} if slides else {}
+                if text is not None:
+                    paragraphs.append(dict(source_id=key[0], paragraph=key[1],
+                                           paragraph_id=info["before_paragraph_id"], text=text))
+                for event, _ in events:
+                    (markdown if "markdown" in event else slides).append(event)
+        payload = {"slide_images": slides} if slides else {}
+        if paragraphs:
+            payload["slide_paragraphs"] = paragraphs
+        if markdown:
+            payload["slide_markdown"] = markdown
+        return payload
 
     def call(self, root, ports, task, content, contract, prompt, verify):
         events = content.get("slide_images", [])
         if not events:
-            return creation.call(root, ports, task, content, contract, prompt, verify)
+            return creation.call(root, ports, task, content, contract,
+                                 prompt + (SLIDE_INSTRUCTION if content.get("slide_markdown") else ""), verify)
         # The Nth attachment corresponds to the Nth event, including repeated assets.
         paths = []
         for event in events:
@@ -267,12 +291,13 @@ def _encode_sentence_lines(rows, start_idx, end_idx):
         if location != previous:
             lines.append(list(location))
             previous = location
-        lines.append([i + 1, row["text"]])
+        text = f"[投影片 {row['visual_locator']}]" if row.get("native_slide") else row["text"]
+        lines.append([i + 1, text])
     return lines
 
 
 def _request_bytes(ports, content):
-    prompt = GRAPH_PROMPT + (SLIDE_INSTRUCTION if content.get("slide_images") else "")
+    prompt = GRAPH_PROMPT + (SLIDE_INSTRUCTION if content.get("slide_images") or content.get("slide_markdown") else "")
     req = dict(identity=ports.identity["gpt"], system=prompt,
                input={"task": "creation_unit_connections", **content}, schema=GRAPH)
     return len(json.dumps(req, ensure_ascii=False).encode())
@@ -368,6 +393,10 @@ def connect(root, context, claims, ports, slides=None):
                   unit_plan_sha256=artifacts.digest(context.plan), sources=context.reading.sources,
                   sentences=rows, group_runs=context.plan["runs"], claims=claims, nodes=nodes, edges=answer["edges"],
                   question_states=answer["question_states"], gaps=answer["gaps"], production_writes=0)
+    if getattr(context.reading, "native_slides", None):
+        result["native_slide_sources"] = [
+            dict(slide, locator=locator) for (_, locator), slide in context.reading.native_slides.items()
+        ]
     context.reading.verify()
     artifacts.save(root / "unit-argument.json", result)
     artifacts.save(root / "unit-argument-reading.json", blind_reading(result))

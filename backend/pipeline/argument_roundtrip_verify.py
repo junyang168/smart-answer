@@ -272,6 +272,8 @@ def extract_transcript_text(data: dict[str, Any]) -> str:
         cur_key: tuple[str, str] | None = None
         cur_buf: list[str] = []
         for row in data["sentences"]:
+            if row.get("native_slide"):
+                continue
             k = (row["source_id"], row["paragraph"])
             if k != cur_key:
                 if cur_key is not None:
@@ -729,13 +731,21 @@ def run_verification(
         "reconstructor_reported_gaps": reconstruction["gaps"],
         "original_transcript": transcript_text,
     }
+    from backend.pipeline.argument_source import native_slide_request
+    slides, paths = native_slide_request(raw, out_dir)
+    if slides:
+        stage2_payload["slide_sources"] = slides
     if hasattr(judge_client, "call_artifacts"):
         judge_client.call_artifacts = out_dir / "stage2_judge_artifacts"
     stage2_user = (
         "请对以下「盲测重构叙述」与「教授原始讲道逐字稿」执行 FineSurE / Arguinas 风格的原子拆解与三维度结构化比对：\n\n"
         + json.dumps(stage2_payload, ensure_ascii=False, indent=2)
     )
-    diff_report = judge_client.generate_json(JUDGE_SYSTEM, stage2_user, JUDGE_SCHEMA)
+    judge_system = JUDGE_SYSTEM
+    if slides:
+        judge_system += "\n投影片來源獨立於口述。附圖依 attachment_index 對照事件。"
+    diff_report = judge_client.generate_json(judge_system, stage2_user, JUDGE_SCHEMA,
+                                             **({"image_paths": paths} if paths else {}))
     t2 = time.time()
     diff_sha256 = sha256_json(diff_report)
     (out_dir / "04_structured_diff_report.json").write_text(

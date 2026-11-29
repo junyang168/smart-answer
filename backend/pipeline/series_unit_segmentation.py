@@ -11,7 +11,7 @@ import re
 from typing import Any, Callable
 
 from backend.pipeline import claim_unit_plan as unit_plan
-from backend.pipeline.argument_source import project_argument_source
+from backend.pipeline.argument_source import native_slide_request, project_argument_source
 
 VERSION = "series_unit_segmentation_v1"
 PK_RE = re.compile(r"^(L\d+)-(S\d{4})$")
@@ -53,6 +53,13 @@ SEAM_VERIFY_PROMPT = (
     "- 若是直接续讲（例如前讲截断举例/留作业，后讲紧接解释或解答），输出 should_merge=true, severity=\"high\"。\n"
     "- 若后讲只是礼貌回顾或开启新主题，输出 should_merge=false, severity=\"none\"。\n"
     "evidence_quote 必须摘录支持判断的原文短句。"
+)
+
+SLIDE_CONTEXT = (
+    " 以 slides 的 paragraph_keys 将投影片配到讲解段落。"
+    "Markdown 是已复核的投影片文字。图片按 attachment_index 对应。"
+    "将图上承载的对照、顺序和关系纳入判断，讲员的意思以关联原段为准。"
+    "如需逐字引证，只用口述原文。空口述但有已核实投影片的段落跟随相关论证。"
 )
 
 STEP1_SCHEMA: dict[str, Any] = {
@@ -153,6 +160,7 @@ class ProjectedParagraph:
     text: str
     chars: int
     is_empty: bool
+    slides: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -200,6 +208,10 @@ def load_series(series_name: str, specs: list[LectureSpec]) -> ProjectedSeries:
         if data.get("item") != spec.source_id:
             raise ValueError(f"Expected argument source API package for {spec.source_id}")
         proj = project_argument_source(data)
+        slides_by_id: dict[str, list[dict[str, Any]]] = {}
+        for slide in data.get("native_slides", {}).get("events", []):
+            for binding in slide["paragraph_bindings"]:
+                slides_by_id.setdefault(binding["paragraph_id"], []).append(slide)
         paras: list[ProjectedParagraph] = []
         for idx, row in enumerate(proj.body_rows):
             pkey = f"S{idx + 1:04d}"
@@ -214,7 +226,8 @@ def load_series(series_name: str, specs: list[LectureSpec]) -> ProjectedSeries:
                 index=idx + 1,
                 text=text,
                 chars=chars,
-                is_empty=(chars == 0),
+                is_empty=(chars == 0 and not slides_by_id.get(row["index"])),
+                slides=slides_by_id.get(row["index"], []),
             )
             paras.append(p)
             by_pk[pk] = p
@@ -242,12 +255,32 @@ def load_series(series_name: str, specs: list[LectureSpec]) -> ProjectedSeries:
     )
 
 
-def _call_json(client: Any, system_prompt: str, payload: Any, schema: dict[str, Any]) -> dict[str, Any]:
+def _slide_context(paragraphs, artifact_dir):
+    events = {}
+    for paragraph in paragraphs:
+        for slide in paragraph.slides:
+            key = (slide["item"], slide["event_id"])
+            if key not in events:
+                events[key] = dict(slide, locator=f"slide:{slide['event_id']}", paragraph_keys=[])
+            events[key]["paragraph_keys"].append(paragraph.pk)
+    sources, images = native_slide_request({"native_slide_sources": list(events.values())}, artifact_dir)
+    for source, slide in zip(sources, events.values(), strict=True):
+        source["paragraph_keys"] = list(dict.fromkeys(slide["paragraph_keys"]))
+    return sources, images
+
+
+def _seam_paragraphs(series, seams):
+    return [series.by_pk[row["pk"]] for seam in seams
+            for key in ("prev_paragraphs", "next_paragraphs") for row in seam[key]]
+
+
+def _call_json(client: Any, system_prompt: str, payload: Any, schema: dict[str, Any], *, images=()) -> dict[str, Any]:
     prompt_text = json.dumps(payload, ensure_ascii=False)
     return client.generate_json(
         system_prompt=system_prompt,
         user_prompt=prompt_text,
         json_schema=schema,
+        **({"image_paths": images} if images else {}),
     )
 
 
@@ -260,23 +293,25 @@ def build_paragraph_cards(
 ) -> dict[str, list[dict[str, Any]]]:
     """Step 1: parallel per-lecture 4-field paragraph cards with content-hash caching."""
     cache_dir.mkdir(parents=True, exist_ok=True)
-    prompt_sha = _sha256_text(STEP1_PROMPT)
     model_id = getattr(client, "model", "unknown")
 
     def process_lecture(lec: ProjectedLecture) -> tuple[str, list[dict[str, Any]]]:
+        non_empty = [p for p in lec.paragraphs if not p.is_empty]
+        slides, images = _slide_context(non_empty, cache_dir / lec.spec.lecture)
+        prompt = STEP1_PROMPT + (SLIDE_CONTEXT if slides else "")
         cache_key = _sha256_json(
             {
                 "source_id": lec.spec.source_id,
                 "body_sha256": lec.body_sha256,
                 "model": model_id,
-                "prompt_sha256": prompt_sha,
+                "prompt_sha256": _sha256_text(prompt),
+                **({"image_text_bindings_sha256": _sha256_json(slides)} if slides else {}),
             }
         )[:16]
         cache_file = cache_dir / f"step1_{lec.spec.lecture}_{cache_key}.json"
         if cache_file.exists():
             return lec.spec.lecture, json.loads(cache_file.read_text(encoding="utf-8"))
 
-        non_empty = [p for p in lec.paragraphs if not p.is_empty]
         by_pk_reply: dict[str, dict[str, Any]] = {}
         if non_empty:
             payload = {
@@ -284,7 +319,9 @@ def build_paragraph_cards(
                 "source_id": lec.spec.source_id,
                 "paragraphs": [{"pk": p.pk, "chars": p.chars, "text": p.text} for p in non_empty],
             }
-            reply = _call_json(client, STEP1_PROMPT, payload, STEP1_SCHEMA)
+            if slides:
+                payload["slides"] = slides
+            reply = _call_json(client, prompt, payload, STEP1_SCHEMA, images=images)
             cards_raw = reply.get("cards", [])
             expected_pks = [p.pk for p in non_empty]
             got_pks = [c["pk"] for c in cards_raw]
@@ -308,7 +345,8 @@ def build_paragraph_cards(
                         "pk": p.pk,
                         "chars": p.chars,
                         "summary": c["summary"].strip(),
-                        "is_pure_shell": bool(c["is_pure_shell"]),
+                        "is_pure_shell": bool(c["is_pure_shell"]) and not p.slides,
+                        **({"slide_event_ids": [s["event_id"] for s in p.slides]} if p.slides else {}),
                     }
                 )
         cache_file.write_text(json.dumps(final_cards, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -443,6 +481,8 @@ def validate_segmentation(
         pk = item["pk"]
         if pk not in series.by_pk:
             raise ValueError(f"Unknown pk in non_argument_paragraphs: {pk}")
+        if series.by_pk[pk].slides:
+            raise ValueError(f"Paragraph {pk} has an admitted slide and must belong to a unit")
         if pk in non_arg_pks:
             raise ValueError(f"Duplicate pk in non_argument_paragraphs: {pk}")
         non_arg_pks.add(pk)
@@ -561,9 +601,11 @@ def segment_series(
     """Step 2: single-pass series segmentation with full cache key and bounded invariant retries."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     seams = build_seam_excerpts(series, cards_by_lecture)
+    slides, images = _slide_context(_seam_paragraphs(series, seams), cache_dir / "series")
+    prompt = STEP2_PROMPT + (SLIDE_CONTEXT if slides else "")
     cards_sha = _sha256_json(cards_by_lecture)
-    seams_sha = _sha256_json(seams)
-    prompt_sha = _sha256_text(STEP2_PROMPT)
+    seams_sha = _sha256_json({"seams": seams, "slides": slides} if slides else seams)
+    prompt_sha = _sha256_text(prompt)
     model_id = getattr(client, "model", "unknown")
 
     cache_key = _sha256_json(
@@ -587,12 +629,14 @@ def segment_series(
         ],
         "seams": seams,
     }
+    if slides:
+        base_payload["slides"] = slides
     last_error: str | None = None
     for attempt in range(max_retries + 1):
         payload = dict(base_payload)
         if last_error:
             payload["previous_validation_error"] = last_error
-        raw = _call_json(client, STEP2_PROMPT, payload, STEP2_SCHEMA)
+        raw = _call_json(client, prompt, payload, STEP2_SCHEMA, images=images)
         try:
             normalized = normalize_empty_paragraphs(series, raw)
             validated = validate_segmentation(
@@ -623,7 +667,6 @@ def verify_split_seams(
                 pk_to_unit[pk] = u["unit_id"]
 
     seams = build_seam_excerpts(series, cards_by_lecture)
-    prompt_sha = _sha256_text(SEAM_VERIFY_PROMPT)
     model_id = getattr(seam_client, "model", "unknown")
     findings: list[dict[str, Any]] = []
 
@@ -638,18 +681,21 @@ def verify_split_seams(
             # Already merged across this seam.
             continue
 
+        slides, images = _slide_context(_seam_paragraphs(series, [seam]), cache_dir / "seams")
+        payload = dict(seam, slides=slides) if slides else seam
+        prompt = SEAM_VERIFY_PROMPT + (SLIDE_CONTEXT if slides else "")
         cache_key = _sha256_json(
             {
-                "seam": seam,
+                "seam": payload,
                 "model": model_id,
-                "prompt_sha256": prompt_sha,
+                "prompt_sha256": _sha256_text(prompt),
             }
         )[:16]
         cache_file = cache_dir / f"seam_verify_{seam['prev_lecture']}_{seam['next_lecture']}_{cache_key}.json"
         if cache_file.exists():
             verdict = json.loads(cache_file.read_text(encoding="utf-8"))
         else:
-            verdict = _call_json(seam_client, SEAM_VERIFY_PROMPT, seam, SEAM_VERIFY_SCHEMA)
+            verdict = _call_json(seam_client, prompt, payload, SEAM_VERIFY_SCHEMA, images=images)
             cache_file.write_text(json.dumps(verdict, ensure_ascii=False, indent=2), encoding="utf-8")
 
         findings.append(

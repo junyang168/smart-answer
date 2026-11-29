@@ -99,3 +99,31 @@ def test_cli_failure_has_no_api_fallback(monkeypatch: pytest.MonkeyPatch) -> Non
     with pytest.raises(ClaudeSubscriptionError, match="subscription limit reached"):
         client.generate_json("system", "user", {"type": "object"})
     assert calls == 2
+
+
+def test_png_attachments_use_subscription_stream_input(monkeypatch, tmp_path):
+    from base64 import b64decode
+
+    raw = b"\x89PNG\r\n\x1a\nfixture"
+    image = tmp_path / "attachment.png"
+    image.write_bytes(raw)
+
+    def fake_run(command, **kwargs):
+        if command[1:3] == ["auth", "status"]:
+            return _completed(command, stdout=json.dumps({
+                "loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "pro",
+            }))
+        assert command[command.index("--input-format") + 1] == "stream-json"
+        assert command[command.index("--output-format") + 1] == "stream-json"
+        message = json.loads(kwargs["input"])
+        text, attachment = message["message"]["content"]
+        assert text == {"type": "text", "text": "source packet"}
+        assert attachment["source"]["media_type"] == "image/png"
+        assert b64decode(attachment["source"]["data"]) == raw
+        return _completed(command, stdout=json.dumps({"type": "system"}) + "\n" +
+                          json.dumps({"type": "result", "structured_output": {"answer": "ok"}}))
+
+    monkeypatch.setattr("backend.pipeline.claude_subscription_client.subprocess.run", fake_run)
+    client = ClaudeSubscriptionClient(model="claude-opus-5-5", executable="claude")
+    assert client.generate_json("system", "source packet", {"type": "object"},
+                                image_paths=[image]) == {"answer": "ok"}

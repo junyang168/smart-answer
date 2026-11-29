@@ -144,6 +144,8 @@ def unit_argument_to_package(
     review_status: str = "approved",
 ) -> dict[str, Any]:
     """Convert a ``unit_argument_candidate_v1`` payload into a validated canonical package."""
+    if unit_data.get("native_slide_sources"):
+        raise ValueError("canonical loading for native slide sources is not implemented")
     if unit_data.get("version") != "unit_argument_candidate_v1":
         raise ValueError(f"unsupported unit version: {unit_data.get('version')!r}")
     if review_status not in {"approved", "candidate"}:

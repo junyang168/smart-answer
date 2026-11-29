@@ -251,3 +251,66 @@ def test_validate_segmentation_normalizes_unit_ids_and_enforces_72k_default(tmp_
     }
     validated = seg.validate_segmentation(series, raw)
     assert [u["unit_id"] for u in validated["units"]] == ["U01", "U02"]
+
+
+def test_native_slides_reach_cards_segmentation_and_seam_verifier(tmp_path):
+    from base64 import b64encode
+    from hashlib import sha256
+
+    series = _make_two_lecture_series(tmp_path)
+    png = b"\x89PNG\r\n\x1a\nfixture"
+    markdown = "【綠】詞語比較【/綠】"
+    specs = [lec.spec for lec in series.lectures]
+    for spec, paragraph_id, form, binary in [
+        (specs[0], "3", "reviewed_markdown", False),
+        (specs[1], "3", "original_png", True),
+    ]:
+        source = json.loads(spec.path.read_bytes())
+        payload = png if binary else markdown.encode()
+        slide = dict(item=spec.source_id, event_id="event", time_ms=100,
+                     input_form=form, payload_sha256=sha256(payload).hexdigest(),
+                     paragraph_bindings=[{"paragraph_id": paragraph_id}])
+        slide.update({"png_base64": b64encode(png).decode()} if binary else {"markdown": markdown})
+        if not binary:
+            slide["paragraph_bindings"].append({"paragraph_id": "1"})
+        source["native_slides"] = {"events": [slide]}
+        spec.path.write_text(json.dumps(source, ensure_ascii=False))
+    series = seg.load_series("test-series", specs)
+    calls = []
+
+    class Client:
+        model = "offline fixture"
+
+        def generate_json(self, *, system_prompt, user_prompt, json_schema, image_paths=()):
+            payload = json.loads(user_prompt)
+            calls.append((payload["slides"], [path.read_bytes() for path in image_paths]))
+            if json_schema is seg.STEP1_SCHEMA:
+                return {"cards":[{"pk":row["pk"],"summary":"講解",
+                                  "is_pure_shell":row["pk"] in {"L2-S0001","L2-S0002"}}
+                                 for row in payload["paragraphs"]]}
+            if json_schema is seg.STEP2_SCHEMA:
+                return {"units":[
+                    {"unit_id":"U01","title":"一","passage":"","cross_lecture":False,
+                     "seam_evidence":None,"ranges":["L1-S0001..L1-S0003"]},
+                    {"unit_id":"U02","title":"二","passage":"","cross_lecture":False,
+                     "seam_evidence":None,"ranges":["L2-S0003..L2-S0004"]}],
+                    "non_argument_paragraphs":[{"pk":"L2-S0001","reason":"logistics"},{"pk":"L2-S0002","reason":"prayer"}]}
+            return {"should_merge":False,"severity":"none","reason":"fixture","evidence_quote":"fixture"}
+
+    client = Client()
+    cards = seg.build_paragraph_cards(series, client, tmp_path, max_workers=1)
+    split = seg.segment_series(series, cards, client, tmp_path)
+    seg.verify_split_seams(series, split, cards, client, tmp_path)
+    m, p = calls[:2]
+    assert m[1] == [] and m[0][0]["markdown"] == markdown
+    assert m[0][0]["paragraph_keys"] == ["L1-S0001","L1-S0003"]
+    assert not cards["L1"][0]["is_pure_shell"] and "L1-S0001" not in series.empty_pks
+    assert p[1] == [png] and p[0][0]["paragraph_keys"] == ["L2-S0003"]
+    for slides, images in calls[2:]:
+        assert images == [png]
+        assert [s["paragraph_keys"] for s in slides] == [["L1-S0003"],["L2-S0003"]]
+        assert slides[0]["markdown"] == markdown and slides[1]["attachment_index"] == 1
+    assert len(calls) == 4
+    assert cards["L1"][-1]["slide_event_ids"] == ["event"]
+    assert seg.build_paragraph_cards(series, client, tmp_path, max_workers=1) == cards
+    assert len(calls) == 4

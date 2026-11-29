@@ -176,12 +176,12 @@ class QuotaWaitingClient:
         if base is not None:
             self.inner.call_artifacts = base.parent / f"{base.name}__{suffix}"
 
-    def generate_json(self, system_prompt: str, user_prompt: str, json_schema: dict[str, Any]) -> Any:
+    def generate_json(self, system_prompt: str, user_prompt: str, json_schema: dict[str, Any], **kwargs) -> Any:
         quota_waits = 0
         transient_retries = 0
         while True:
             try:
-                return self.inner.generate_json(system_prompt, user_prompt, json_schema)
+                return self.inner.generate_json(system_prompt, user_prompt, json_schema, **kwargs)
             except Exception as exc:  # noqa: BLE001
                 if failover.is_quota_error(exc):
                     quota_waits += 1

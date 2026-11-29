@@ -253,6 +253,13 @@ def test_project_slide_source_package_keeps_only_admitted_material():
              png_asset=dict(asset, href="/assets/text-must-not-be-fetched"),
              svg_path="historical/slide.svg"),
         dict(source, event_id="diagram", input_form="original_png", png_asset=asset),
+        dict(source, event_id="empty-spoken", input_form="original_png",
+             paragraph_bindings=[{"paragraph_id": "1318", "text": "\n", "text_sha256": sha(b"\n"),
+                                  "role": "aligned_paragraph_candidate"}],
+             png_asset=dict(asset, href="/assets/no-visible-speech-must-not-be-fetched")),
+        dict(source, event_id="layout-only", input_form="reviewed_markdown",
+             paragraph_bindings=source["paragraph_bindings"][:1],
+             markdown={"text": markdown, "sha256": sha(markdown.encode())}),
         dict(source, event_id="legacy", kind="legacy", input_form="original_png",
              png_asset=dict(asset, href="/assets/legacy-must-stay-on-svg-path")),
     ]
@@ -267,7 +274,7 @@ def test_project_slide_source_package_keeps_only_admitted_material():
 
     def project():
         return project_slide_source_package(pkg, item="sermon", editor_version="editor-v1",
-                                            visible_paragraphs={"71": passage, "97": passage}, read_png=read_png)
+                                            visible_paragraphs={"71": passage, "97": passage, "1318": "\n"}, read_png=read_png)
 
     projected = project()
     text, diagram = projected["events"]
@@ -277,6 +284,13 @@ def test_project_slide_source_package_keeps_only_admitted_material():
     assert diagram["png"] == png and "markdown" not in diagram
     assert [b["paragraph_id"] for b in text["paragraph_bindings"]] == ["97"]
     assert projected["pending_events"] == [pending]
+    assert projected["unbound_events"] == [{
+        "item": "sermon", "event_id": "empty-spoken", "time_ms": 1000,
+        "material_sha256": "material-sha", "status": "no_visible_explanation",
+    }, {
+        "item": "sermon", "event_id": "layout-only", "time_ms": 1000,
+        "material_sha256": "material-sha", "status": "no_visible_explanation",
+    }]
 
     reads.clear()
     pending["markdown"] = events[0]["markdown"]
