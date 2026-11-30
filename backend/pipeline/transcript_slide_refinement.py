@@ -3,7 +3,7 @@ import copy
 import hashlib
 from pathlib import Path
 from backend.pipeline.slide_change_pilot import read_json,save_json,file_sha,object_sha
-from backend.pipeline.transcript_correction_contract import packet,validate,postimage,SCHEMA,REVIEW,REVIEW_SCHEMA,review_validate,reviewed_answer
+from backend.pipeline.transcript_correction_contract import packet,validate,postimage,SCHEMA,REVIEW as REVIEW_V1,REVIEW_V2 as REVIEW,REVIEW_SCHEMA,review_validate,reviewed_answer
 from backend.pipeline.slide_material_source import build_slide_material_package
 from backend.pipeline.source_projection import spoken_source_rows,SOFT_DELETION
 from backend.api.sc_api.transcript_review import ReviewStore,digest,ReviewError
@@ -12,8 +12,19 @@ from backend.pipeline.slide_explanation_bindings import resolve_explanation_bind
 from backend.pipeline.media_model_calls import saved_call
 from backend.pipeline.slide_pilot_models import VisionReviewer
 
-POLICY='slide-transcript-refinement.v1'
-PROMPT_PATH=Path(__file__).with_name('policies')/'slide_transcript_refinement_v1.txt'
+POLICY='slide-transcript-refinement.v2'
+POLICIES=Path(__file__).with_name('policies')
+PROMPT_PATH=POLICIES/'slide_transcript_refinement_v2.txt'
+
+def record_policy(record):
+    request=record['generation']['request']
+    for version,review in [('v1',REVIEW_V1),('v2',REVIEW)]:
+        if request['prompt']==(POLICIES/f'slide_transcript_refinement_{version}.txt').read_text():
+            policy='slide-transcript-refinement.'+version
+            if request.get('policy',policy)!=policy:raise ValueError('Generation policy label mismatch')
+            return policy,review
+    raise ValueError('Unknown generation policy')
+
 
 def immutable(path,value):
     if path.exists():
@@ -98,13 +109,13 @@ def model_call(out,case,prompt,schema,stage,payload,max_calls,budget_usd):
     return {'request':request,'raw':raw,'request_sha256':object_sha(request),'response_sha256':object_sha(raw)}
 
 def reuse_generation(reuse,case):
-    """Reuse an exact saved v1 source packet, never its old approval/selection."""
+    """Reuse an exact saved current-policy source packet, never its old approval/selection."""
     if not reuse:return None
     root=Path(reuse)
     saved=root/'cases'/(case['id']+'.json')
     if saved.exists():
         record=read_json(saved);verify_case_record(record);proof=record['generation']
-        if proof['request']['payload']==packet(case) and proof['request']['image_sha256s']==[e['image_sha256'] for e in case['events']]:return {**proof,'reused_from':str(saved)}
+        if proof['request']['prompt']==PROMPT_PATH.read_text() and proof['request']['schema']==SCHEMA and proof['request']['payload']==packet(case) and proof['request']['image_sha256s']==[e['image_sha256'] for e in case['events']]:return {**proof,'reused_from':str(saved)}
         return None
     path=root/'answers/v1'/(case['id']+'.json')
     if not path.exists():return None
@@ -125,7 +136,8 @@ def verify_model_proof(proof):
 
 def verify_case_record(record):
     case=record['case'];generation=record['generation'];verify_model_proof(generation)
-    if generation['request']['payload']!=packet(case) or generation['request']['prompt']!=PROMPT_PATH.read_text() or generation['request']['schema']!=SCHEMA:raise ValueError('Generation used different source/policy')
+    policy,review_prompt=record_policy(record)
+    if generation['request']['payload']!=packet(case) or generation['request']['schema']!=SCHEMA:raise ValueError('Generation used different source/policy')
     if generation['request']['image_sha256s']!=[e['image_sha256'] for e in case['events']]:raise ValueError('Generation PNG mismatch')
     a=validate(generation['raw']['answer'],case)
     if not a['proposals'] and not a['issues']:
@@ -135,7 +147,7 @@ def verify_case_record(record):
     if review['request']['image_sha256s']!=[e['image_sha256'] for e in case['events']]:raise ValueError('Review PNG mismatch')
     after=postimage(case['target_paragraph']['text'],a['proposals'])
     payload={**packet(case),'candidate':a,'postimage':after,'postimage_sha256':text_sha(after)}
-    if review['request']['payload']!=payload or review['request']['prompt']!=REVIEW or review['request']['schema']!=REVIEW_SCHEMA:raise ValueError('Review used another full postimage')
+    if review['request']['payload']!=payload or review['request']['prompt']!=review_prompt or review['request']['schema']!=REVIEW_SCHEMA:raise ValueError('Review used another full postimage')
     review_validate(review['raw']['answer'],a,case['target_paragraph']['text'])
     decision=reviewed_answer(review['raw']['answer'],a)
     verdicts={v['id']:v for v in review['raw']['answer']['edit_verdicts']+review['raw']['answer']['issue_verdicts']}
@@ -173,11 +185,12 @@ def execute(plan,out,*,max_calls,budget_usd):
                 saved=Path(plan['reuse'])/'cases'/(case['id']+'.json') if plan['reuse'] else None
                 prior_record=read_json(saved) if saved and saved.exists() else None
                 prior_review=prior_record.get('review') if prior_record else None
-                if prior_review and prior_review['request']['payload']==payload:
+                if prior_review and prior_review['request']['payload']==payload and prior_review['request']['prompt']==REVIEW:
                     verify_case_record(prior_record);review={**prior_review,'reused_from':str(saved)}
                 else:review=model_call(out,case,REVIEW,REVIEW_SCHEMA,'review',payload,max_calls,budget_usd)
                 review_validate(review['raw']['answer'],a,case['target_paragraph']['text'])
             record={'case':case,'generation':generation,'review':review};immutable(record_path,record)
+        if record_policy(record)[0]!=POLICY:raise ValueError('Saved case belongs to another policy')
         verify_case_record(record);records.append(record)
         progress('transcript_refinement',i+1,len(plan['cases']),'paragraphs')
     certificate={'schema_version':'transcript-correction-certificate.v1','policy':POLICY,'operation_id':operation,

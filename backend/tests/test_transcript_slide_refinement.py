@@ -5,7 +5,7 @@ from backend.tests.test_transcript_review import setup
 from backend.tests.test_media_batch import store
 from backend.tests.test_slide_explanation_bindings import legacy_import
 from backend.pipeline import transcript_slide_refinement as flow
-from backend.pipeline.transcript_correction_contract import SCHEMA,REVIEW_SCHEMA,REVIEW,packet,validate,postimage
+from backend.pipeline.transcript_correction_contract import SCHEMA,REVIEW_SCHEMA,REVIEW_V2 as REVIEW,packet,validate,postimage
 from backend.pipeline.slide_change_pilot import object_sha,read_json,save_json,file_sha
 from backend.pipeline.slide_material_source import build_slide_material_package
 from backend.api.sc_api.transcript_review import digest,ReviewError
@@ -164,3 +164,26 @@ def test_repeated_filler_uncertainty_is_observation_but_negation_is_not():
     assert flow.repeated_filler_observation('立約的雙方，放，立約的雙方站在同等地位。',q)
     assert not flow.repeated_filler_observation('立約的雙方，不，立約的雙方站在同等地位。',{**q,'old':'不'})
     assert not flow.repeated_filler_observation('立約的雙方，放，另一方站在同等地位。',q)
+
+
+def test_v1_certificates_remain_valid_after_v2_and_are_not_reused(setup,tmp_path):
+    store,root,out,plan,cert,pid=prepared(setup,tmp_path)
+    from backend.pipeline.transcript_correction_contract import REVIEW as legacy_review
+    old=copy.deepcopy(cert['records'][0])
+    old['generation']['request'].update(policy='slide-transcript-refinement.v1',prompt=(flow.POLICIES/'slide_transcript_refinement_v1.txt').read_text())
+    old['generation']['request_sha256']=object_sha(old['generation']['request'])
+    old['review']['request']['prompt']=legacy_review
+    old['review']['request_sha256']=object_sha(old['review']['request'])
+    assert flow.verify_case_record(old)[0]
+    reuse=tmp_path/'old';save_json(reuse/'cases'/(old['case']['id']+'.json'),old)
+    assert flow.reuse_generation(reuse,old['case']) is None
+    old['review']['request']['prompt']=REVIEW
+    old['review']['request_sha256']=object_sha(old['review']['request'])
+    with pytest.raises(ValueError,match='postimage'):flow.verify_case_record(old)
+
+
+def test_generation_policy_label_cannot_relabel_old_prompt(setup,tmp_path):
+    *_,cert,pid=prepared(setup,tmp_path)
+    r=cert['records'][0];r['generation']['request']['policy']='slide-transcript-refinement.v1'
+    r['generation']['request_sha256']=object_sha(r['generation']['request'])
+    with pytest.raises(ValueError,match='label mismatch'):flow.verify_case_record(r)
