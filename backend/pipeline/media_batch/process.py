@@ -117,7 +117,9 @@ def process(store,manifest_path,config_path,out,actor,workers=4):
 def execute(stage,payload):
     from .gemini_plan import implementation
     from backend.pipeline.slide_refresh import execute as refresh,verify_delivery
-    if payload['config']['implementation']!=implementation():raise Conflict('Frozen implementation changed')
+    if payload['config']['implementation']!=implementation():
+        from .engineering_recovery import verify
+        verify(payload,implementation())
     out=Path(payload['out'])
     if stage=='slides':
         if payload.get('slide_binding_refresh'):
