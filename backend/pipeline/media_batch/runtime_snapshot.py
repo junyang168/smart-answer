@@ -4,12 +4,21 @@ import errno,io,json,os,shutil,subprocess,sys,tarfile,tempfile
 from .store import Conflict
 
 
-def runtime_root(config,root):
+def runtime_root(config,root,*,payload=None):
     root=Path(root)
     if config.get('pipeline')!='gemini-transcript-v1':return root
-    # A packaged runtime or immutable deployment release already owns its code.
-    if (root/'runtime-snapshot.json').exists() or not (root/'.git').exists():return root
     expected=config['implementation']
+    if payload is not None:
+        from .engineering_recovery import receipts,verify
+        history=receipts(Path(payload['out']))
+        if history:
+            expected=json.loads(history[-1].read_text())['corrected_implementation']
+            verify(payload,expected)
+    # An immutable runtime may only execute the implementation it actually owns.
+    if (root/'runtime-snapshot.json').exists() or not (root/'.git').exists():
+        from .gemini_plan import implementation
+        if implementation()!=expected:raise Conflict('Corrected runtime must be launched by its committed checkout')
+        return root
     parent=Path(config['artifact_root'])/'.runtime';parent.mkdir(parents=True,exist_ok=True)
     target=parent/expected
     def fingerprint(path):

@@ -143,7 +143,7 @@ def _run_task(store, batch, task, resources):
     }
     code = Path(__file__).resolve().parents[3]
     from .runtime_snapshot import runtime_root
-    code = runtime_root(p['config'], code)
+    code = runtime_root(p['config'], code, payload=p)
     with (folder / "stdout.log").open("w") as stdout, (folder / "stderr.log").open(
         "w"
     ) as stderr:
