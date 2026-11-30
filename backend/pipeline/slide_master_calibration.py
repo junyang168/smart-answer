@@ -11,7 +11,7 @@ from backend.pipeline.slide_transcript_prompt_calibration import grade, summary
 
 POLICY = flow.CANDIDATE_POLICY
 PROMPT_PATH = flow.CANDIDATE_PROMPT_PATH
-REVIEW = flow.REVIEW_V3
+REVIEW = flow.REVIEW_V4
 MAX_CALLS = 48
 BUDGET = 7.50
 
@@ -35,7 +35,11 @@ def check_inputs(out):
                 or file_sha(out/'input.json')!=file_sha(parent/'input.json')
                 or file_sha(out/'key-draft.json')!=file_sha(parent/'key-draft.json')):
             raise ValueError('Follow-up round authority or original Key changed')
-        states=[read_json(p)['status'] for p in (parent/'model/calls').glob('*/state.json')]
+        previous=Path(authority.get('previous_round',str(parent))).resolve()
+        if previous!=parent and not previous.is_relative_to(parent/'rounds'):raise ValueError('Invalid prior round')
+        if authority.get('previous_round_receipt_sha256') and authority['previous_round_receipt_sha256']!=file_sha(previous/'receipt.json'):
+            raise ValueError('Previous round receipt changed')
+        states=[read_json(p)['status'] for p in (previous/'model/calls').glob('*/state.json')]
         if not states or any(state!='complete' for state in states):
             raise ValueError('Follow-up cannot bypass unresolved parent calls')
     keys={k['case_id']:k for k in key['cases']}

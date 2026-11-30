@@ -171,7 +171,7 @@ def test_candidate_proofs_validate_but_do_not_replace_v1_default(setup,tmp_path)
     old=copy.deepcopy(cert['records'][0])
     old['generation']['request'].update(policy=flow.CANDIDATE_POLICY,prompt=flow.CANDIDATE_PROMPT_PATH.read_text())
     old['generation']['request_sha256']=object_sha(old['generation']['request'])
-    old['review']['request']['prompt']=flow.REVIEW_V3
+    old['review']['request']['prompt']=flow.REVIEW_V4
     old['review']['request_sha256']=object_sha(old['review']['request'])
     assert flow.verify_case_record(old)[0]
     reuse=tmp_path/'old';save_json(reuse/'cases'/(old['case']['id']+'.json'),old)
