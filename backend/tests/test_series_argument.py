@@ -9,9 +9,10 @@ QUESTION = {"existing_claim": "U01/C001", "statement": "q", "at": ["U01#1"],
             "parts": [{"id": "P1", "statement": "p1"}, {"id": "P2", "statement": "p2"}]}
 ANSWERS = {"answers": [{"part": "P1", "existing_claim": "U02/C001", "statement": "a1", "at": ["U02#1"]},
                        {"part": "P2", "existing_claim": "", "statement": "a2", "at": ["U03#1", "U03#2"]}],
-           "refutations": [{"id": "R1", "existing_claim": "U03/C002", "statement": "r", "at": ["U03#2"],
-                            "supports": "P1", "reason": "r", "attribution": "editorial"}],
            "gaps": []}
+POSITIONS = {"U03/N1": {"unit": "U03", "statement": "v", "at": ["U03#2"], "refuted_by": []}}
+REFUTATIONS = {"refutations": [{"id": "R1", "positions": ["U03/N1"], "existing_claim": "U03/C002", "statement": "r", "at": ["U03#2"],
+                                "supports": "P1", "reason": "r", "attribution": "editorial"}]}
 
 
 def place(cid, to="", stays="", at=None):
@@ -20,6 +21,9 @@ def place(cid, to="", stays="", at=None):
 
 def places():
     return {"places": [place("U01/C002", to="A1"), place("U02/C002", to="A2"), place("U03/C001", stays="application")]}
+
+
+CANDS = {"U01/C002": ["A1", "R1"], "U02/C002": ["A2", "A1"], "U03/C001": ["A1", "A2"]}
 
 
 def test_question_needs_distinct_parts():
@@ -41,34 +45,57 @@ def test_an_answer_written_from_his_words_cites_one_lecture():
 
 
 def test_a_refutation_supports_a_part():
-    bad = {**ANSWERS, "refutations": [{**ANSWERS["refutations"][0], "supports": "A1"}]}
+    s.check_refutations(REFUTATIONS, QUESTION, SENT, CLAIMS, POSITIONS)
+    bad = {"refutations": [{**REFUTATIONS["refutations"][0], "supports": "A1"}]}
     with pytest.raises(ValueError, match="support one part"):
-        s.check_answers(bad, QUESTION, SENT, CLAIMS)
+        s.check_refutations(bad, QUESTION, SENT, CLAIMS, POSITIONS)
 
 
-def test_every_top_level_claim_not_reused_gets_a_place():
-    nodes = s.series_nodes(QUESTION, ANSWERS)
-    s.check_places(places(), nodes, SENT, CLAIMS, QUESTION)
-    short = {"places": places()["places"][:2]}
+def test_a_refutation_merges_recorded_views_and_uses_each_once():
+    twice = {"refutations": [REFUTATIONS["refutations"][0], {**REFUTATIONS["refutations"][0], "id": "R2"}]}
+    with pytest.raises(ValueError, match="at most one refutation"):
+        s.check_refutations(twice, QUESTION, SENT, CLAIMS, POSITIONS)
+    unknown = {"refutations": [{**REFUTATIONS["refutations"][0], "positions": ["U09/N9"]}]}
+    with pytest.raises(ValueError, match="at most one refutation"):
+        s.check_refutations(unknown, QUESTION, SENT, CLAIMS, POSITIONS)
+
+
+def test_only_top_level_claims_not_already_series_nodes_are_placed():
+    nodes = s.series_nodes(QUESTION, ANSWERS, REFUTATIONS)
+    assert s.to_place(CLAIMS, nodes, QUESTION) == ["U01/C002", "U02/C002", "U03/C001"]
+
+
+def test_a_place_is_one_of_its_own_candidates_or_a_reason_to_stay():
+    s.check_places(places(), CANDS, SENT)
     with pytest.raises(ValueError, match="needs one place"):
-        s.check_places(short, nodes, SENT, CLAIMS, QUESTION)
-
-
-def test_a_place_is_a_target_or_a_reason_to_stay():
-    nodes = s.series_nodes(QUESTION, ANSWERS)
+        s.check_places({"places": places()["places"][:2]}, CANDS, SENT)
     both = places()
     both["places"][0]["stays"] = "application"
     with pytest.raises(ValueError, match="not both"):
-        s.check_places(both, nodes, SENT, CLAIMS, QUESTION)
-    unknown = places()
-    unknown["places"][0]["to"] = "A9"
-    with pytest.raises(ValueError, match="unknown series node"):
-        s.check_places(unknown, nodes, SENT, CLAIMS, QUESTION)
+        s.check_places(both, CANDS, SENT)
+    outside = places()
+    outside["places"][1]["to"] = "R1"
+    with pytest.raises(ValueError, match="not one of its candidates"):
+        s.check_places(outside, CANDS, SENT)
+
+
+def test_rank_asks_jev_once_per_claim_and_keeps_its_scores(monkeypatch):
+    from backend.pipeline import claim_flash_common as f
+    nodes = s.series_nodes(QUESTION, ANSWERS, REFUTATIONS)
+    seen = []
+
+    def fake(root, ports, state, questions, **kw):
+        seen.append((state["claim"], sorted(questions)))
+        return {q: 0.1 * (i + 1) for i, q in enumerate(sorted(questions))}
+    monkeypatch.setattr(f, "jev", fake)
+    scores = s.rank("r", None, ["U01/C002"], CLAIMS, SENT, nodes)
+    assert seen == [("c", ["T0", "T1", "T2"])]
+    assert scores == {"U01/C002": {"A1": 0.1, "A2": 0.2, "R1": 0.3}}
 
 
 def test_assemble_links_answers_refutations_and_places_and_counts_units():
-    nodes = s.series_nodes(QUESTION, ANSWERS)
-    edges, warnings = s.assemble(QUESTION, ANSWERS, places(), nodes, CLAIMS)
+    nodes = s.series_nodes(QUESTION, ANSWERS, REFUTATIONS)
+    edges, warnings = s.assemble(QUESTION, REFUTATIONS, places()["places"], nodes, CLAIMS)
     assert [(e["from_id"], e["to_id"]) for e in edges] == [
         ("A1", "Q"), ("A2", "Q"), ("R1", "A1"), ("U01/C002", "A1"), ("U02/C002", "A2")]
     assert warnings == ["A2 is supported by 1 unit(s)", "R1 is supported by 1 unit(s)"]
@@ -83,10 +110,11 @@ def test_a_claim_that_answers_or_refutes_inside_its_unit_is_still_top_level(tmp_
              "C002": {"kind": "claim", "statement": "y", "at": [2]},
              "Q001": {"kind": "question", "statement": "q", "at": [3]},
              "N1": {"kind": "position", "statement": "p", "at": [3]}}
-    edges = [{"from_id": "C001", "to_id": "Q001", "relation": "answers"},
-             {"from_id": "C001", "to_id": "N1", "relation": "refutes"},
-             {"from_id": "C002", "to_id": "C001", "relation": "supports"}]
+    edges = [{"from_id": "C001", "to_id": "Q001", "relation": "answers", "reason": "r", "at": [1]},
+             {"from_id": "C001", "to_id": "N1", "relation": "refutes", "reason": "r", "at": [1]},
+             {"from_id": "C002", "to_id": "C001", "relation": "supports", "reason": "r", "at": [2]}]
     (unit / "unit-argument.json").write_text(json.dumps({"sentences": rows, "nodes": nodes, "edges": edges}))
     (tmp_path / "segmentation.json").write_text(json.dumps({"units": [{"unit_id": "U01"}], "sources": [{"source_id": "L1"}]}))
-    _, _, _, claims, _ = s.load_series(tmp_path)
+    _, _, _, claims, _, positions = s.load_series(tmp_path)
     assert claims["U01/C001"]["top"] and not claims["U01/C002"]["top"]
+    assert [b["claim"] for b in positions["U01/N1"]["refuted_by"]] == ["U01/C001"]

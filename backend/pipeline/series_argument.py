@@ -1,10 +1,12 @@
 """Find the Claims that span units of one series and link the unit Claims to them (#889).
 
 Design: docs/wang-knowledge-platform/10-extraction/series_argument_design.md.
-Three narrow GPT calls, each saved before the next reads it, in the order a person works:
-1. the question the series answers, and its parts;
-2. for each part, the Claim where he states the answer, and the views he refutes;
-3. for each top-level unit Claim, which of those it supports, or that it stays in its unit.
+Narrow steps, each saved before the next reads it, in the order a person works:
+1. GPT: the question the series answers, and its parts (reads the first lecture's opening);
+2a. GPT: for each part, the Claim where he states the answer;
+2b. GPT: the views he refutes to reach those answers;
+3a. Jev: ranks every top-level unit Claim against every answer and refutation (decides nothing);
+3b. GPT, one unit at a time: each Claim picks one of its top candidates, or stays in its unit.
 The program checks every endpoint and sentence before anything is saved.
 """
 
@@ -19,7 +21,7 @@ from backend.pipeline import claim_creation_flash as creation
 from backend.pipeline import evidence_refresh as artifacts
 from backend.pipeline.claim_unit_argument import DIGRESSION_RULE, SPEAKER_RULE
 
-VERSION = "series_argument_candidate_v2"
+VERSION = "series_argument_candidate_v3"
 TEXT = {"type": "string"}
 IDS = creation.array(TEXT)
 ATTRIBUTION = {"type": "string", "enum": ["explicit", "editorial"]}
@@ -48,34 +50,52 @@ QUESTION_PROMPT = (
 ANSWERS = creation.schema("series_answers", {
     "answers": creation.array(creation.object_schema({
         "part": TEXT, "existing_claim": TEXT, "statement": TEXT, "at": IDS})),
-    "refutations": creation.array(creation.object_schema({
-        "id": TEXT, "existing_claim": TEXT, "statement": TEXT, "at": IDS,
-        "supports": TEXT, "reason": TEXT, "attribution": ATTRIBUTION})),
     "gaps": creation.array(creation.object_schema({"description": TEXT, "at": IDS}))})
 ANSWERS_PROMPT = (
     "你是系列讲课的论证整理者。系列问题及其各部分已经定好，见question。这一步只回答："
-    "每一部分，教授在哪里亲口归结了答案；以及他反驳了哪些对方的看法。"
-    "answers每部分恰好一条：找他归结这一部分答案的Claim，existing_claim填编号、statement照抄、at填它的句子；"
-    "若他的归结句不在任何一条Claim里，existing_claim留空，照他的归结句写陈述，at填那几句，全部出自同一讲。"
-    "选他最完整的那一次归结，不要把同一个答案的几个方面拆成几条。找不到他的归结，就在gaps说明，不要编。"
-    "refutations列他在几个单元里反复反驳的对方看法，每条编号R1、R2，陈述写成他的否定（「某说法错了」），"
-    "at填他说出这个否定的句子；supports填它所支持的那一部分的编号（P1等），reason说明反驳怎样支持那个答案。"
-    "教授亲口把反驳连到答案上标explicit，你读出的标editorial。不要列各部分的支持理由，那是下一步。"
+    "每一部分，教授在哪里亲口归结了答案。answers每部分恰好一条：找他归结这一部分答案的Claim，"
+    "existing_claim填编号、statement照抄、at填它的句子；若他的归结句不在任何一条Claim里，existing_claim留空，"
+    "照他的归结句写陈述，at填那几句，全部出自同一讲。选他最完整、最直接回答这一部分的那一次归结；"
+    "不要列理由，不要列他反驳的看法，那是后面的步骤。找不到他的归结，就在gaps说明，不要编。"
 ) + COMMON
+
+REFUTATIONS = creation.schema("series_refutations", {
+    "refutations": creation.array(creation.object_schema({
+        "id": TEXT, "positions": IDS, "existing_claim": TEXT, "statement": TEXT, "at": IDS,
+        "supports": TEXT, "reason": TEXT, "attribution": ATTRIBUTION}))})
+REFUTATIONS_PROMPT = (
+    "你是系列讲课的论证整理者。系列问题和各部分的答案已经定好，见question与answers。"
+    "positions是各单元记下的、教授转述并反对的对方看法，编号形如U03/N1，每条附单元里反驳它的Claim（refuted_by）。"
+    "这一步只回答：为了得出这些答案，他反驳了哪些对方看法。不同单元里讲的是同一个看法，合成一条；"
+    "与系列问题无关的看法（例如另一个题目上的批评、故事里人物的话）不列。每条编号R1、R2，"
+    "positions列它合并的那些看法编号；陈述写成他的否定（「某说法错了」），不要写成他的某一条理由。"
+    "existing_claim填refuted_by里否定得最完整的那条Claim，statement照抄、at填它的句子；"
+    "没有合适的Claim时existing_claim留空，照他的话写，at全部出自同一讲。"
+    "supports填它支持的那一部分的编号（P1等），reason说明推翻这个看法怎样支持那个答案。"
+    "教授亲口把反驳连到答案上标explicit，你读出的标editorial。"
+) + COMMON
+
+# Step 3a. Jev ranks; it decides nothing (owner 2026-11-17). Cookbook shape: one positive Noul per
+# candidate with explicit true/false criteria, read step by step.
+SUPPORT_NOUL = {
+    "instructions": "`claim` 是教授在一個單元裡的判斷，`his_words` 是他作出這個判斷的原話；`target` 是整個系列的一個答案"
+                    "或一個被他反駁的看法。一步步讀：claim 證明了 target 的一部分嗎？只因講到同一節經文、用了同一個詞，不算。",
+    "criteria": {"true": "claim 是 target 的理由、證據或其中一部分：成立的話，target 更站得住",
+                 "false": "claim 與 target 無關，或只是話題相近、同一段經文，或是讀經方法、生活應用、旁支"}}
+TOP = 2  # candidates each Claim carries to the GPT decision
 
 PLACES = creation.schema("series_places", {
     "places": creation.array(creation.object_schema({
         "id": TEXT, "to": TEXT, "stays": {"type": "string", "enum": ["", *STAYS]},
         "reason": TEXT, "at": IDS, "attribution": ATTRIBUTION}))})
 PLACES_PROMPT = (
-    "你是系列讲课的论证整理者。系列问题、各部分的答案和反驳已经定好，见series。"
-    "这一步只回答：每一条标了top的单元Claim，支持哪一个答案或反驳，还是留在单元里。逐条回答，一条不漏。"
-    "to填它最直接支持的那一个编号（A1、A2、R1等）；不支持任何一个，to留空，stays填它为什么留在单元："
-    "reading_method读经方法，application生活应用，side_topic旁支，unit_only本单元自己的判断。"
-    "直接回答问题某一部分的Claim，即使带着劝勉语气，也算支持那个答案。"
-    "只因讲到同一节经文、用了同一个词或录音相邻，不算支持。"
-    "reason说清它证明了那个答案或反驳的哪一部分；at列能证实这一点的句子。"
-    "教授亲口把这一步连到问题或答案上标explicit，你读出的标editorial。留在单元的，reason写一句理由，at填它自己的句子。"
+    "你是系列讲课的论证整理者。输入是一个单元的Claim，每条带它的原句和两个候选：它可能支持的系列答案或反驳。"
+    "逐条回答，一条不漏：它支持哪一个候选，还是留在单元里。to填你选的候选编号，只能从它自己的候选里选；"
+    "两个都不支持，to留空，stays填它为什么留在单元：reading_method读经方法，application生活应用，side_topic旁支，"
+    "unit_only本单元自己的判断。直接回答问题某一部分的Claim，即使带着劝勉语气，也算支持那个答案。"
+    "只因讲到同一节经文、用了同一个词或录音相邻，不算支持。reason说清它证明了那个候选的哪一部分；"
+    "at列能证实这一点的句子。教授亲口把这一步连到答案上标explicit，你读出的标editorial。"
+    "留在单元的，reason写一句理由，at填它自己的句子。"
 ) + COMMON
 
 def _sha(path: Path) -> str:
@@ -108,7 +128,7 @@ def opening(series_dir: Path, seg, budget=OPENING_BYTES):
 def load_series(series_dir: Path):
     """Every unit's Claims and the sentences they were made in, keyed U03#41."""
     seg = json.loads((series_dir / "segmentation.json").read_text(encoding="utf-8"))
-    units, sentences, claims, shas = [], {}, {}, {}
+    units, sentences, claims, shas, positions = [], {}, {}, {}, {}
     for row in seg["units"]:
         uid = row["unit_id"]
         path = series_dir / "units" / uid / "unit-argument.json"
@@ -138,6 +158,28 @@ def load_series(series_dir: Path):
         for item in unit_claims:
             item["top"] = item["id"].split("/", 1)[1] not in has_out
             claims[item["id"]]["top"] = item["top"]
+        # The opposing views the unit recorded, with the unit's own refutes edges (step 2b reads these).
+        for nid, node in data["nodes"].items():
+            if node["kind"] != "position":
+                continue
+            ids = [f"{uid}#{i}" for i in node["at"]]
+            for i, sid in zip(node["at"], ids):
+                r = rows[i - 1]
+                sentences.setdefault(sid, dict(unit=uid, source_id=r["source_id"], paragraph=r["paragraph"],
+                                               paragraph_id=r.get("paragraph_id"), start_ms=r.get("start_ms"),
+                                               text=r["text"]))
+            refuted_by = [dict(claim=f"{uid}/{e['from_id']}", reason=e["reason"],
+                               at=[f"{uid}#{i}" for i in e["at"]], attribution=e.get("attribution", "editorial"))
+                          for e in data["edges"] if e["to_id"] == nid and e["relation"] == "refutes"
+                          and f"{uid}/{e['from_id']}" in claims]
+            for x in refuted_by:
+                for i in x["at"]:
+                    k = int(i.split("#")[1])
+                    r = rows[k - 1]
+                    sentences.setdefault(i, dict(unit=uid, source_id=r["source_id"], paragraph=r["paragraph"],
+                                                 paragraph_id=r.get("paragraph_id"), start_ms=r.get("start_ms"),
+                                                 text=r["text"]))
+            positions[f"{uid}/{nid}"] = dict(unit=uid, statement=node["statement"], at=ids, refuted_by=refuted_by)
         inner = [[f"{uid}/{e['from_id']}", e["relation"], f"{uid}/{e['to_id']}"] for e in data["edges"]
                  if f"{uid}/{e['from_id']}" in claims and f"{uid}/{e['to_id']}" in claims]
         for q in data.get("question_states", []):
@@ -146,7 +188,7 @@ def load_series(series_dir: Path):
         lectures = sorted({r["source_id"] for r in rows})
         units.append({"unit": uid, "title": row.get("title", uid), "lectures": lectures,
                       "claims": unit_claims, "claim_edges": inner, "open_questions": opened})
-    return seg, units, sentences, claims, shas
+    return seg, units, sentences, claims, shas, positions
 
 
 def _ids_ok(values, sentences, what):
@@ -169,56 +211,85 @@ def check_question(q, sentences, claims):
         raise ValueError("series question needs a statement and distinct parts")
 
 
+def _own_words(x, sentences, claims, name):
+    if x["existing_claim"] and x["existing_claim"] not in claims:
+        raise ValueError(f"{name} reuses unknown Claim {x['existing_claim']}")
+    if not x["statement"].strip():
+        raise ValueError(f"{name} needs a statement")
+    _ids_ok(x["at"], sentences, name)
+    _one_lecture(x["at"], sentences, name)
+
+
 def check_answers(a, question, sentences, claims):
     parts = [p["id"] for p in question["parts"]]
     if sorted(x["part"] for x in a["answers"]) != sorted(parts):
         raise ValueError(f"need exactly one answer per part {parts}")
-    for x in a["answers"] + a["refutations"]:
-        name = x.get("id") or x["part"]
-        if x["existing_claim"] and x["existing_claim"] not in claims:
-            raise ValueError(f"{name} reuses unknown Claim {x['existing_claim']}")
-        if not x["statement"].strip():
-            raise ValueError(f"{name} needs a statement")
-        _ids_ok(x["at"], sentences, name)
-        _one_lecture(x["at"], sentences, name)
-    rids = [r["id"] for r in a["refutations"]]
-    if len(set(rids)) != len(rids) or any(r in parts or not r.strip() for r in rids):
-        raise ValueError("refutation ids must be distinct and not part ids")
-    for r in a["refutations"]:
-        if r["supports"] not in parts or not r["reason"].strip():
-            raise ValueError(f"{r['id']} must support one part with a reason")
+    for x in a["answers"]:
+        _own_words(x, sentences, claims, x["part"])
     for g in a["gaps"]:
         _ids_ok(g["at"], sentences, "gap")
 
 
-def series_nodes(question, answers):
-    """A1 answers P1, A2 answers P2 ...; R1 ... as written by step 2."""
+def check_refutations(r, question, sentences, claims, positions):
+    parts = [p["id"] for p in question["parts"]]
+    used = [p for x in r["refutations"] for p in x["positions"]]
+    if not all(x["positions"] for x in r["refutations"]) or len(used) != len(set(used)) \
+            or any(p not in positions for p in used):
+        raise ValueError("each refutation merges one or more recorded views, each view in at most one refutation")
+    ids = [x["id"] for x in r["refutations"]]
+    if len(set(ids)) != len(ids) or any(not i.strip() or i in parts or i.startswith("A") for i in ids):
+        raise ValueError("refutation ids must be distinct, not part or answer ids")
+    for x in r["refutations"]:
+        _own_words(x, sentences, claims, x["id"])
+        if x["supports"] not in parts or not x["reason"].strip():
+            raise ValueError(f"{x['id']} must support one part with a reason")
+
+
+def series_nodes(question, answers, refutations):
+    """A1 answers P1, A2 answers P2 ...; R1 ... as step 2b wrote them."""
     nodes = {}
     for i, p in enumerate(question["parts"], 1):
         x = next(x for x in answers["answers"] if x["part"] == p["id"])
         nodes[f"A{i}"] = dict(kind="answer", part=p["id"], existing_claim=x["existing_claim"],
                               statement=x["statement"], at=x["at"])
-    for r in answers["refutations"]:
+    for r in refutations["refutations"]:
         nodes[r["id"]] = dict(kind="refutation", existing_claim=r["existing_claim"],
                               statement=r["statement"], at=r["at"])
     return nodes
 
 
-def check_places(p, nodes, sentences, claims, question):
-    tops = {k for k, c in claims.items() if c.get("top")}
+def to_place(claims, nodes, question):
+    """Top-level unit Claims that are not already a series node or the question."""
     reused = {n["existing_claim"] for n in nodes.values() if n["existing_claim"]} | {question["existing_claim"]}
-    wanted = tops - reused
+    return sorted(k for k, c in claims.items() if c.get("top") and k not in reused)
+
+
+def rank(root, ports, wanted, claims, sentences, nodes):
+    """Jev: P(claim supports target) for every target; each Claim keeps its TOP candidates."""
+    from backend.pipeline import claim_flash_common as f
+    keys = list(nodes)
+    scores = {}
+    for cid in wanted:
+        state = {"claim": claims[cid]["statement"],
+                 "his_words": "".join(sentences[x]["text"] for x in claims[cid]["at"]),
+                 "targets": {f"T{i}": nodes[k]["statement"] for i, k in enumerate(keys)}}
+        questions = {f"T{i}": {"type": "noul", **{**SUPPORT_NOUL, "instructions":
+                     SUPPORT_NOUL["instructions"] + f"這裡的 target 是 `targets.T{i}`。"}} for i in range(len(keys))}
+        reply = f.jev(Path(root) / "rank", ports, state, questions)
+        scores[cid] = {keys[i]: round(reply[f"T{i}"], 3) for i in range(len(keys))}
+    return scores
+
+
+def check_places(p, cands, sentences):
     ids = [x["id"] for x in p["places"]]
-    if len(ids) != len(set(ids)) or set(ids) - reused != wanted:
-        raise ValueError(f"every top-level unit Claim needs one place; missing {sorted(wanted - set(ids))[:8]}, "
-                         f"not top-level {sorted(set(ids) - tops)[:8]}")
+    if len(ids) != len(set(ids)) or set(ids) != set(cands):
+        raise ValueError(f"every Claim needs one place; missing {sorted(set(cands) - set(ids))}, "
+                         f"not asked {sorted(set(ids) - set(cands))}")
     for x in p["places"]:
-        if x["id"] in reused:
-            continue
         if bool(x["to"]) == bool(x["stays"]):
-            raise ValueError(f"{x['id']} needs either a series target or a reason to stay, not both")
-        if x["to"] and x["to"] not in nodes:
-            raise ValueError(f"{x['id']} points to unknown series node {x['to']}")
+            raise ValueError(f"{x['id']} needs either a candidate or a reason to stay, not both")
+        if x["to"] and x["to"] not in cands[x["id"]]:
+            raise ValueError(f"{x['id']} chose {x['to']}, which is not one of its candidates {cands[x['id']]}")
         if not x["reason"].strip():
             raise ValueError(f"{x['id']} needs a reason")
         _ids_ok(x["at"], sentences, x["id"])
@@ -229,7 +300,7 @@ def _step(root, name, ports, content, schema, prompt, check, unchanged):
     error = None
     for attempt in (1, 2):
         folder = root / name / f"attempt-{attempt}"
-        reply = creation.call(folder, ports, f"creation_series_{name}",
+        reply = creation.call(folder, ports, f"creation_series_{name.split('/')[0]}",
                               content if error is None else {**content, "previous_error": error},
                               schema, prompt, unchanged)
         try:
@@ -242,18 +313,18 @@ def _step(root, name, ports, content, schema, prompt, check, unchanged):
     raise ValueError(f"series {name} rejected twice: {error}")
 
 
-def assemble(question, answers, places, nodes, claims):
+def assemble(question, refutations, places, nodes, claims):
     edges = []
     for key, n in nodes.items():
         if n["kind"] == "answer":
             part = next(p for p in question["parts"] if p["id"] == n["part"])
             edges.append(dict(from_id=key, to_id="Q", relation="answers", reason=part["statement"],
                               at=n["at"], attribution="editorial"))
-    for r in answers["refutations"]:
+    for r in refutations["refutations"]:
         target = next(k for k, n in nodes.items() if n.get("part") == r["supports"])
         edges.append(dict(from_id=r["id"], to_id=target, relation="supports", reason=r["reason"],
                           at=r["at"], attribution=r["attribution"]))
-    for x in places["places"]:
+    for x in places:
         if x["to"]:
             edges.append(dict(from_id=x["id"], to_id=x["to"], relation="supports", reason=x["reason"],
                               at=x["at"], attribution=x["attribution"]))
@@ -270,7 +341,7 @@ def run(series_dir, root, ports):
     root.mkdir(parents=True, exist_ok=True)
     with (root / "series-argument.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        seg, units, sentences, claims, shas = load_series(series_dir)
+        seg, units, sentences, claims, shas, positions = load_series(series_dir)
 
         def unchanged():
             for uid, sha in shas.items():
@@ -278,26 +349,61 @@ def run(series_dir, root, ports):
                     raise ValueError(f"unit {uid} changed during the series argument run")
 
         base = {"series": seg.get("series", series_dir.name), "units": units}
+        # Step 1 reads the opening itself; Claims only as statements, so it fits one request.
         open_rows, open_sentences = opening(series_dir, seg)
         sentences = {**open_sentences, **sentences}
-        # Step 1 reads the opening itself; Claims only as statements, so it fits one request.
         brief = [{"unit": u["unit"], "title": u["title"],
                   "claims": [{"id": c["id"], "statement": c["statement"]} for c in u["claims"]]} for u in units]
         question = _step(root, "question", ports, {"series": base["series"], "units": brief, "opening": open_rows},
-                         QUESTION, QUESTION_PROMPT,
-                         lambda r: check_question(r, sentences, claims), unchanged)
+                         QUESTION, QUESTION_PROMPT, lambda r: check_question(r, sentences, claims), unchanged)
+        # Step 2a: the answer to each part; 2b: the views he refutes to reach them.
         answers = _step(root, "answers", ports, {**base, "question": question}, ANSWERS, ANSWERS_PROMPT,
                         lambda r: check_answers(r, question, sentences, claims), unchanged)
-        nodes = series_nodes(question, answers)
-        places = _step(root, "places", ports, {**base, "question": question, "series": nodes},
-                       PLACES, PLACES_PROMPT,
-                       lambda r: check_places(r, nodes, sentences, claims, question), unchanged)
-        edges, warnings = assemble(question, answers, places, nodes, claims)
-        cited = sorted({s for part in [question["at"]] + [n["at"] for n in nodes.values()]
-                        + [e["at"] for e in edges] for s in part})
+        views = [{"id": k, "statement": v["statement"], "sentences": [[x, sentences[x]["text"]] for x in v["at"]],
+                  "refuted_by": [{"claim": b["claim"], "statement": claims[b["claim"]]["statement"],
+                                  "sentences": [[x, sentences[x]["text"]] for x in claims[b["claim"]]["at"]]}
+                                 for b in v["refuted_by"]]} for k, v in positions.items()]
+        refutations = _step(root, "refutations", ports,
+                            {"series": base["series"], "question": question, "answers": answers["answers"], "positions": views},
+                            REFUTATIONS, REFUTATIONS_PROMPT,
+                            lambda r: check_refutations(r, question, sentences, claims, positions), unchanged)
+        nodes = series_nodes(question, answers, refutations)
+        # Step 3a: Jev ranks every top-level Claim against every node; 3b: GPT decides one unit at a time.
+        # A Claim the unit already records as refuting a merged view goes under that refutation
+        # without another model call; the unit's own edge is the reason.
+        auto = []
+        reused = {n["existing_claim"] for n in nodes.values() if n["existing_claim"]} | {question["existing_claim"]}
+        for r in refutations["refutations"]:
+            for pid in r["positions"]:
+                for b in positions[pid]["refuted_by"]:
+                    if claims[b["claim"]].get("top") and b["claim"] not in reused \
+                            and b["claim"] not in {x["id"] for x in auto}:
+                        auto.append(dict(id=b["claim"], to=r["id"], stays="", reason=b["reason"],
+                                         at=b["at"], attribution="explicit" if b["attribution"] == "explicit" else "editorial",
+                                         by="unit refutes edge"))
+        wanted = [c for c in to_place(claims, nodes, question) if c not in {x["id"] for x in auto}]
+        scores = rank(root, ports, wanted, claims, sentences, nodes)
+        artifacts.save(root / "rank" / "scores.json", scores)
+        places = list(auto)
+        for u in units:
+            cands = {c: [k for k, _ in sorted(scores[c].items(), key=lambda kv: -kv[1])[:TOP]]
+                     for c in wanted if claims[c]["unit"] == u["unit"]}
+            if not cands:
+                continue
+            content = {"unit": u["unit"], "title": u["title"], "claims": [
+                {"id": c, "statement": claims[c]["statement"],
+                 "sentences": [[x, sentences[x]["text"]] for x in claims[c]["at"]],
+                 "candidates": [{"id": k, "statement": nodes[k]["statement"]} for k in cands[c]]} for c in cands],
+                "question": question["statement"]}
+            reply = _step(root, f"places/{u['unit']}", ports, content, PLACES, PLACES_PROMPT,
+                          lambda r, cands=cands: check_places(r, cands, sentences), unchanged)
+            places += reply["places"]
+        edges, warnings = assemble(question, refutations, places, nodes, claims)
+        cited = sorted({x for part in [question["at"]] + [n["at"] for n in nodes.values()]
+                        + [e["at"] for e in edges] for x in part})
         result = dict(version=VERSION, status="candidate", series=series_dir.name, unit_sha256=shas,
-                      model=ports.identity["gpt"], question=question, series_claims=nodes, edges=edges,
-                      unit_claim_places=places["places"], gaps=answers["gaps"], warnings=warnings,
+                      model=ports.identity, question=question, series_claims=nodes, edges=edges,
+                      unit_claim_places=places, jev_scores=scores, gaps=answers["gaps"], warnings=warnings,
                       unit_claims={k: {"statement": claims[k]["statement"], "unit": claims[k]["unit"]}
                                    for k in sorted({e["from_id"] for e in edges} & set(claims))},
                       sentences={x: sentences[x] for x in cited}, production_writes=0)
