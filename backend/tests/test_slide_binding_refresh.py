@@ -66,3 +66,30 @@ def test_source_drift_is_rejected_before_model_dispatch(setup,tmp_path,monkeypat
     with pytest.raises((ValueError,ReviewError)):refresh.execute(plan,out,max_calls=1,budget_usd=1)
     assert not calls
     assert build_slide_material_package(root,ITEM)['stats']['explanation_unbound_count']==1 if fault=='text' else True
+
+
+def test_explicit_local_maintenance_preserves_other_editors_assignment(setup,tmp_path):
+    store,root,rows,c,pid=legacy_import(setup,tmp_path)
+    path=root/'config/sermon.json';catalog=read_json(path)
+    next(m for m in catalog if m['item']==ITEM)['assigned_to']='b';save_json(path,catalog)
+    authority={'schema_version':'slide-binding-maintenance-authority.v1','actor':'a',
+        'operation':'explanation_bindings_only','owner_directive':'补好','ticket':886,
+        'scope':[{'item':ITEM,'version':digest(store.document_value(rows,c)),'event_ids':['e-00']}]}
+    with pytest.raises(PermissionError):refresh.prepare(root,ITEM,tmp_path/'ordinary','a',event_ids=['e-00'],multi_paragraph=True)
+    plan=refresh.prepare(root,ITEM,tmp_path/'maintenance','a',event_ids=['e-00'],multi_paragraph=True,maintenance_authority=authority)
+    assert plan['alignment_batch_size']==1 and plan['maintenance_authority']==authority
+    assert store.meta(ITEM)[1]['assigned_to']=='b' and store.load(ITEM)==(rows,c)
+    with pytest.raises((PermissionError,ValueError)):
+        refresh.prepare(root,ITEM,tmp_path/'wrong-scope','a',event_ids=[],multi_paragraph=True,maintenance_authority=authority)
+    bad={**authority,'actor':'reader'}
+    with pytest.raises(PermissionError):
+        refresh.prepare(root,ITEM,tmp_path/'reader','reader',event_ids=['e-00'],multi_paragraph=True,maintenance_authority=bad)
+
+
+def test_maintenance_authority_cannot_be_reused_after_source_revision(setup,tmp_path):
+    store,root,rows,c,pid=legacy_import(setup,tmp_path)
+    authority={'schema_version':'slide-binding-maintenance-authority.v1','actor':'a','operation':'explanation_bindings_only',
+        'owner_directive':'补好','ticket':886,'scope':[{'item':ITEM,'version':digest(store.document_value(rows,c)),'event_ids':['e-00']}]}
+    rows[0]['text']+=' corrected';store.commit(ITEM,'a','new-source-for-maintenance',{},rows,c,'edit')
+    with pytest.raises(PermissionError):
+        refresh.prepare(root,ITEM,tmp_path/'stale-authority','a',event_ids=['e-00'],multi_paragraph=True,maintenance_authority=authority)

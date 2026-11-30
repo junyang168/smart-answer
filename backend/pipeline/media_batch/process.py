@@ -27,18 +27,30 @@ def create_refresh(store,manifest,config,actor):
             if job.get('multi_paragraph') or job.get('explanation_event_ids') is not None:
                 if not isinstance(job.get('multi_paragraph',False),bool):raise ValueError('multi_paragraph must be boolean')
                 options={'multi_paragraph':job.get('multi_paragraph',False),'event_ids':job.get('explanation_event_ids')}
+                for name in ('alignment_batch_size','maintenance_authority'):
+                    if name in job:options[name]=job[name]
             plan=prepare_bindings(cfg['review_root'],job['item'],out,actor,**options)
         else:
             plan=prepare(cfg['review_root'],job['item'],out,actor,source_run=job.get('source_run'),reuse_materials=job.get('reuse_materials'))
+        if job.get('complete_scripture_markdown'):
+            from backend.pipeline.scripture_reference_materials import prepare as prepare_scripture
+            prepare_scripture(cfg['review_root'],job['item'],out/'scripture',actor)
         with store.connection() as c:
             prior=c.execute('SELECT id,source_sha FROM media_ingest.recordings WHERE item=%s',(job['item'],)).fetchone()
-        sha=plan['source_video_sha256'] or (prior['source_sha'] if prior else key([job['item'],[(e['event_id'],e['image_sha256']) for e in plan['events']]]))
+        if plan['source_video_sha256']:sha=plan['source_video_sha256']
+        elif prior:sha=prior['source_sha']
+        elif job.get('refresh_explanations'):
+            evidence=read_json(out/'evidence/slide_evidence.json')
+            image_shas={a['asset_id']:a['image_sha256'] for a in evidence['assets']}
+            sha=key([job['item'],[(e['event_id'],image_shas[e['asset_id']]) for e in evidence['occurrences']]])
+        else:sha=key([job['item'],[(e['event_id'],e['image_sha256']) for e in plan['events']]])
         if prior and plan['source_video_sha256'] and prior['source_sha']!=sha:raise Conflict('Recording source differs')
         info={'source_sha':sha,'source':str(out/'refresh-plan.json'),'source_snapshot_sha256':file_sha(out/'refresh-plan.json'),'video':True,'duration':0,'bytes':0,
               'source_identity_kind':'video_sha256' if plan['source_video_sha256'] else 'existing_png_set'}
         prepared.append({'item':job['item'],'info':info,'recording':prior['id'] if prior else 'R-'+key([job['item'],sha])[:24],
                          'wanted':['slides'],'out':str(out),'binding':key(plan),
-                         'slide_binding_refresh':bool(job.get('refresh_explanations'))})
+                         'slide_binding_refresh':bool(job.get('refresh_explanations')),
+                         'complete_scripture_markdown':bool(job.get('complete_scripture_markdown'))})
     cfg['scope']=prepared;batch=store.batch(cfg)
     with store.connection() as c:
         for e in prepared:
@@ -110,8 +122,14 @@ def execute(stage,payload):
     if stage=='slides':
         if payload.get('slide_binding_refresh'):
             from backend.pipeline.slide_binding_refresh import execute as refresh_bindings
-            return refresh_bindings(read_json(out/'refresh-plan.json'),out,max_calls=payload['config']['max_calls'],
+            result=refresh_bindings(read_json(out/'refresh-plan.json'),out,max_calls=payload['config']['max_calls'],
                 budget_usd=payload['config']['budget_usd'],offline=payload['config'].get('offline',False))
+            if payload.get('complete_scripture_markdown'):
+                from backend.pipeline.scripture_reference_materials import execute as complete_scripture
+                result={**result,'scripture_markdown':complete_scripture(read_json(out/'scripture/plan.json'),out/'scripture',
+                    max_calls=payload['config']['max_calls'],budget_usd=payload['config']['budget_usd'])}
+                save_json(out/'slides-receipt.json',result)
+            return result
         return refresh(read_json(out/'refresh-plan.json'),out,max_calls=payload['config']['max_calls'],
                        budget_usd=payload['config']['budget_usd'],offline=payload['config'].get('offline',False))
     if stage=='delivery':

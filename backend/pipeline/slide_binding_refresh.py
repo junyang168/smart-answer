@@ -5,7 +5,7 @@ from pathlib import Path
 from backend.api.sc_api.transcript_review import ReviewStore,digest
 from backend.api.sc_api.slide_review_policy import committed_slide_imports
 from backend.pipeline.slide_change_pilot import read_json,save_json,file_sha,object_sha
-from backend.pipeline.slide_explanation_bindings import resolve_explanation_bindings,valid_explanation_binding,explanation_members,explanation_coverage
+from backend.pipeline.slide_explanation_bindings import resolve_explanation_bindings,valid_explanation_binding,explanation_members,explanation_coverage,transcript_projection_sha
 from backend.pipeline.source_projection import spoken_source_rows
 from backend.pipeline.slide_refresh import authorize,delivery_result,verify_delivery
 from backend.pipeline.slide_editor_alignment import align_and_filter_important_slides
@@ -29,8 +29,25 @@ def stale_events(store,item,rows,context):
     return sorted(visible-set(valid))
 
 
-def prepare(root,item,out,actor,*,event_ids=None,multi_paragraph=False):
+def authorize_binding_maintenance(store,item,actor,authority=None):
+    if authority is None:return authorize(store,item,actor)
+    # Local, explicitly scoped maintenance. Never claim another editor's identity
+    # or mutate assignments; ordinary interactive edits retain their own gates.
+    metadata,permissions=store.require(actor,item)
+    rows,context=store.load(item)
+    scope=next((j for j in authority.get('scope',[]) if j.get('item')==item),None)
+    if (authority.get('schema_version')!='slide-binding-maintenance-authority.v1'
+            or authority.get('actor')!=actor or authority.get('operation')!='explanation_bindings_only'
+            or not authority.get('owner_directive') or not authority.get('ticket')
+            or 'read_any_item' not in permissions or not permissions.intersection({'assign_item','assign_any_item'}) or not scope
+            or scope.get('version')!=digest(store.document_value(rows,context))):
+        raise PermissionError('Missing exact owner-authorized binding-maintenance scope')
+    return digest(metadata)
+
+
+def prepare(root,item,out,actor,*,event_ids=None,multi_paragraph=False,alignment_batch_size=None,maintenance_authority=None):
     store=ReviewStore(Path(root));out=Path(out);out.mkdir(parents=True,exist_ok=True)
+    authority=read_json(Path(maintenance_authority)) if isinstance(maintenance_authority,(str,Path)) else maintenance_authority
     path=out/'refresh-plan.json'
     if path.exists():
         plan=read_json(path)
@@ -38,9 +55,11 @@ def prepare(root,item,out,actor,*,event_ids=None,multi_paragraph=False):
             raise ValueError('Binding refresh directory belongs to another input')
         if (plan.get('multi_paragraph',False),plan.get('requested_event_ids'))!=(multi_paragraph,event_ids):
             raise ValueError('Refresh mode or selected event scope changed')
+        if plan.get('maintenance_authority')!=authority:raise ValueError('Maintenance authority changed')
+        if alignment_batch_size is not None and plan.get('alignment_batch_size')!=alignment_batch_size:raise ValueError('Alignment batch size changed')
         return plan
     with store.lock(item):
-        metadata=authorize(store,item,actor);rows,c=store.load(item)
+        metadata=authorize_binding_maintenance(store,item,actor,authority);rows,c=store.load(item)
         pending=stale_events(store,item,rows,c)
         if event_ids is not None:
             visible={sid for g in c['groups'] if not g.get('hidden') for sid in g['member_ids']}
@@ -49,6 +68,12 @@ def prepare(root,item,out,actor,*,event_ids=None,multi_paragraph=False):
             pending=list(event_ids)
         elif multi_paragraph:
             raise ValueError('Experimental multi-paragraph mode requires an explicit event scope')
+        if authority is not None:
+            scope=next(j for j in authority['scope'] if j['item']==item)
+            if set(pending)!=set(scope['event_ids']):raise ValueError('Maintenance event scope changed')
+        size=alignment_batch_size if alignment_batch_size is not None else min(6,len(pending)) if multi_paragraph else len(pending)
+        if pending and (not isinstance(size,int) or isinstance(size,bool) or size<1 or (multi_paragraph and size>6)):
+            raise ValueError('Multi-paragraph batches must contain 1 to 6 images')
         assets=[]
         for aid,a in c['visual_assets'].items():
             source=(store.root/a['image']).resolve(strict=True)
@@ -65,6 +90,7 @@ def prepare(root,item,out,actor,*,event_ids=None,multi_paragraph=False):
               'version':digest(store.document_value(rows,c)),'metadata_sha256':metadata,
               'source_video_sha256':c.get('source_video_sha256'),'event_ids':pending,
               'multi_paragraph':multi_paragraph,'requested_event_ids':event_ids,
+              'alignment_batch_size':size,'maintenance_authority':authority,
               'script_sha256':file_sha(store.root/'script_review'/f'{item}.json'),
               'publication_sha256':file_sha(store.root/'script_published'/f'{item}.json')
                    if (store.root/'script_published'/f'{item}.json').exists() else None}
@@ -74,6 +100,28 @@ def prepare(root,item,out,actor,*,event_ids=None,multi_paragraph=False):
         plan['evidence_sha256']=file_sha(out/'evidence/slide_evidence.json')
         save_json(path,plan)
     return plan
+
+
+def validate_evaluation_keys(plan,out,decisions):
+    authority=plan.get('maintenance_authority') or {}
+    scope=next((j for j in authority.get('scope',[]) if j.get('item')==plan['item']),{})
+    results=[]
+    by_id={b['event_id']:b for b in decisions['bindings']}
+    for key in scope.get('evaluation_keys',[]):
+        if not key.get('owner_approved') or key['source_projection_sha256']!=transcript_projection_sha(read_json(Path(out)/'script.json')):
+            raise ValueError('Owner evaluation key does not bind this source')
+        b=by_id[key['event_id']]
+        actual={e['paragraph_id'] for e in explanation_members(b.get('explanation_binding'))}
+        expected=set(key['paragraph_ids'])
+        missing=sorted(expected-actual)
+        extra=sorted(actual-expected) if key['match']=='exact' else []
+        edges=explanation_members(b.get('explanation_binding'))
+        if edges and any(e['image_sha256']!=key['image_sha256'] for e in edges):raise ValueError('Evaluation PNG differs')
+        results.append({'event_id':key['event_id'],'covered':len(expected&actual),'missing':missing,'extra':extra})
+    save_json(Path(out)/'owner-key-evaluation.json',results)
+    if any(r['missing'] or r['extra'] for r in results):
+        raise ValueError('Alignment regressed against the owner-approved key; original answers retained')
+    return results
 
 
 def apply(plan,out,decisions):
@@ -87,6 +135,7 @@ def apply(plan,out,decisions):
     if decisions!=read_json(out/'alignment/editor_slide_bindings.json'):
         raise ValueError('Alignment decision changed after saving')
     verify_evidence(plan,out)
+    validate_evaluation_keys(plan,out,decisions)
     for b in decisions['bindings']:
         binding=b.get('explanation_binding') or {};members=explanation_members(binding)
         proof=members[0].get('provenance',{}) if members else {}
@@ -117,8 +166,8 @@ def apply(plan,out,decisions):
         if prior:
             store.version(*store.load(item),prior['version'])
             return prior
-        authorize(store,item,actor);rows,c=store.load(item);store.version(rows,c,plan['version'])
-        if authorize(store,item,actor)!=plan['metadata_sha256']:raise ValueError('Owner or catalog changed')
+        authorize_binding_maintenance(store,item,actor,plan.get('maintenance_authority'));rows,c=store.load(item);store.version(rows,c,plan['version'])
+        if authorize_binding_maintenance(store,item,actor,plan.get('maintenance_authority'))!=plan['metadata_sha256']:raise ValueError('Owner or catalog changed')
         if rows!=read_json(out/'script.json') or c!=read_json(out/'context.json'):raise ValueError('Frozen source changed')
         publication=store.root/'script_published'/f'{item}.json'
         if plan['publication_sha256'] is not None and file_sha(publication)!=plan['publication_sha256']:
@@ -146,7 +195,7 @@ def execute(plan,out,*,max_calls,budget_usd,offline=False):
         store=ReviewStore(Path(plan['root']))
         if not saved.exists():
             with store.lock(plan['item']):
-                authorize(store,plan['item'],plan['actor'])
+                authorize_binding_maintenance(store,plan['item'],plan['actor'],plan.get('maintenance_authority'))
                 live_rows,live=store.load(plan['item']);store.version(live_rows,live,plan['version'])
                 for sid in plan['event_ids']:
                     asset=live['visual_assets'][live['occurrences'][sid]['asset_id']]
@@ -157,7 +206,7 @@ def execute(plan,out,*,max_calls,budget_usd,offline=False):
         verify_evidence(plan,out)
         decisions=read_json(saved) if offline else align_and_filter_important_slides(out/'evidence',out/'script.json',out/'alignment',
             context_path=out/'context.json',provider='openai',event_ids=plan['event_ids'],
-            occurrence_timeline=evidence['occurrences'],batch_size=len(plan['event_ids']),
+            occurrence_timeline=evidence['occurrences'],batch_size=plan.get('alignment_batch_size',len(plan['event_ids'])),
             max_calls=max_calls,budget_usd=budget_usd, multi_paragraph=plan.get('multi_paragraph',False))
         apply(plan,out,decisions)
     result=delivery_result(Path(plan['root']),plan['item'],len(plan['event_ids']))

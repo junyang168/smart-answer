@@ -140,3 +140,20 @@ def test_owner_approved_covenants_answer_keeps_analogies_and_excludes_next_slide
     assert all(e['provenance']['response_sha256']==key['saved_response_sha256'] for e in edges)
     assert valid_explanation_binding(saved['binding'],key['item'],key['event_id'],saved['occurrence'],
         {'image_sha256':key['image_sha256']},{str(p['index']):p for p in spoken_source_rows(saved['rows'])},saved['paragraph_bindings'])
+
+
+def test_owner_key_blocks_missing_analogy_before_commit(tmp_path):
+    from pathlib import Path
+    from backend.pipeline.slide_binding_refresh import validate_evaluation_keys
+    from backend.pipeline.slide_explanation_bindings import transcript_projection_sha
+    saved=read_json(Path(__file__).parent/'fixtures/slide_multiple_paragraph_covenants_answer.json')
+    save_json(tmp_path/'script.json',saved['rows'])
+    key={'event_id':'c-0210','paragraph_ids':['233','234','235','236','237','238'],'match':'exact','owner_approved':True,
+         'source_projection_sha256':transcript_projection_sha(saved['rows']),'image_sha256':saved['image_sha256']}
+    plan={'item':ITEM,'maintenance_authority':{'scope':[{'item':ITEM,'evaluation_keys':[key]}]}}
+    decisions={'bindings':[{'event_id':'c-0210','explanation_binding':saved['binding']}]}
+    assert validate_evaluation_keys(plan,tmp_path,decisions)[0]['covered']==6
+    incomplete=copy.deepcopy(decisions)
+    incomplete['bindings'][0]['explanation_binding']['bindings']=[b for b in saved['binding']['bindings'] if b['paragraph_id'] not in ('235','236')]
+    with pytest.raises(ValueError,match='regressed'):validate_evaluation_keys(plan,tmp_path,incomplete)
+    assert read_json(tmp_path/'owner-key-evaluation.json')[0]['missing']==['235','236']
