@@ -114,3 +114,24 @@ def test_unbound_repair_does_not_hide_an_unresolved_call(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match='unknown dispatch'):runner.align_part(part,out,[])
     assert read_json(path)==prior
     assert not (part/'alignment/unbound_repair.json').exists()
+
+
+def test_legacy_complete_context_qualification_is_once_and_preserves_parent(tmp_path,monkeypatch):
+    from backend.pipeline import original_slide_runner as runner
+    run,out,part=fixture(tmp_path);path=part/'alignment/editor_slide_bindings.json'
+    prior=read_json(path);calls=[]
+    def qualify(evidence,script,folder,**kwargs):
+        calls.append(kwargs)
+        result={**prior,'prompt_version':runner.alignment.UNBOUND_ALIGNMENT_PROMPT_VERSION}
+        save_json(path,result)
+        return result
+    monkeypatch.setattr(runner.alignment,'align_and_filter_important_slides',qualify)
+    fixed=runner.align_part(part,out,[],qualify_legacy=True)
+    assert read_json(part/'alignment/before_complete_context_alignment.json')==prior
+    intent=read_json(part/'alignment/complete_context_alignment.request.json')
+    assert intent['normal_budget_usd']==2 and intent['engineering_additional_calls']==1
+    assert calls[0]['event_ids']==['e1']
+    assert runner.align_part(part,out,[],qualify_legacy=True)==fixed and len(calls)==1
+    save_json(out/'context.json',{'changed':'source drift'})
+    with pytest.raises(ValueError,match='source drift'):
+        runner.align_part(part,out,[],qualify_legacy=True)

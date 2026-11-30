@@ -113,3 +113,35 @@ def test_legacy_video_import_binds_verified_snapshot_identity_without_changing_t
     assert after['source_video_sha256'] == source
     assert after['paragraph_bindings'] == context['paragraph_bindings']
     assert after['reviews'] == context['reviews']
+
+
+@pytest.mark.parametrize('fault',[None,'version','scope'])
+def test_alignment_replacement_is_scoped_and_native_version_guarded(setup,tmp_path,fault):
+    from backend.api.sc_api.transcript_review import digest
+    from backend.pipeline.slide_editor_alignment import import_bindings_to_review
+    store,root,before,run=saved_run(setup,tmp_path)
+    path=run/'part-0000/alignment/editor_slide_bindings.json';evidence=path.parent.parent/'evidence'
+    import_bindings_to_review(evidence,path,store.folder(ITEM),expected_version=before['version'])
+    rows,ctx=store.load(ITEM)
+    atomic(evidence/'snapshot.json',{'retained_source':'exact original input'})
+    proof=tmp_path/'recovery.request.json'
+    atomic(proof,{'schema_version':'slide-alignment-contract-rejection.v1','item':ITEM,
+        'root':str(root.resolve()),'snapshot_sha256':file_hash(evidence/'snapshot.json'),
+        'script_sha256':file_hash(root/'script_review'/f'{ITEM}.json'),
+        'source_video_sha256':ctx['source_video_sha256'],
+        'editor_version':digest(store.document_value(rows,ctx)),
+        'event_ids':['e-00'] if fault!='scope' else [],'group_ids':['g-e-00']})
+    changed=read(path);changed['bindings'][0]['helps_reader_understand']='qualified source placement';atomic(path,changed)
+    if fault=='version':
+        ctx['revision']+=1;atomic(store.folder(ITEM)/'context.json',ctx)
+    prior=store.load(ITEM)
+    if fault:
+        with pytest.raises((ValueError,ReviewError)):
+            import_bindings_to_review(evidence,path,store.folder(ITEM),expected_version=before['version'],replacement_proof=proof)
+        assert store.load(ITEM)==prior
+    else:
+        result=import_bindings_to_review(evidence,path,store.folder(ITEM),expected_version=before['version'],replacement_proof=proof)
+        assert store.load(ITEM)[0]==rows
+        assert sum(g['id']=='g-e-00' for g in store.load(ITEM)[1]['groups'])==1
+        assert [g for g in store.load(ITEM)[1]['groups'] if g['id']!='g-e-00']==[g for g in prior[1]['groups'] if g['id']!='g-e-00']
+        assert import_bindings_to_review(evidence,path,store.folder(ITEM),expected_version=before['version'],replacement_proof=proof)==result

@@ -536,6 +536,8 @@ def run(args):
                 out / "editor_slide_bindings.json",
                 review,
                 expected_version=snap["version"],
+                replacement_proof=(out.parent/'alignment-contract-rejection.request.json')
+                    if (out.parent/'alignment-contract-rejection.request.json').exists() else None,
             )
         return {"selected": count, "report": str(out / "report.json")}
 

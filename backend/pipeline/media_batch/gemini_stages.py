@@ -85,7 +85,15 @@ def execute(stage,payload):
             result={'not_applicable':True,'reason':'audio_only'}
             atomic(out/'slides-receipt.json',result);return result
         receipt=out/'slides-receipt.json'
-        if receipt.exists():return read_json(receipt)
+        rejection=out/'alignment-contract-rejection.request.json'
+        if receipt.exists():
+            prior=read_json(receipt)
+            if not rejection.exists() or prior.get('alignment_qualification_sha256')==file_sha(rejection):return prior
+            proof=read_json(rejection)
+            if file_sha(receipt)!=proof['slides_receipt_sha256']:raise ValueError('Rejected completion receipt changed')
+            archive=out/('slides-receipt.rejected-'+file_sha(receipt)+'.json')
+            if archive.exists():raise ValueError('Unexpected duplicate rejected completion receipt')
+            receipt.rename(archive)
         expected=(read_json(out/'editor-receipt.json')['version'] if (out/'editor-receipt.json').exists()
                   else payload['expected_version'])
         slide_out=out/'editor-slides'
@@ -107,6 +115,7 @@ def execute(stage,payload):
         result.update(events=len(report['events']),held=held,
                       human_review_required=[e['event_id'] for e in report['events'] if e.get('human_review_required')],
                       report_sha256=file_sha(slide_out/'report.json'))
+        if rejection.exists():result['alignment_qualification_sha256']=file_sha(rejection)
         atomic(receipt,result)
         return result
     if stage=='delivery':

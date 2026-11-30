@@ -9,7 +9,7 @@ from backend.pipeline.original_slide_extraction import extract_originals, POLICY
 from backend.pipeline import slide_editor_alignment as alignment
 
 
-def align_part(part, out, timeline):
+def align_part(part, out, timeline, *, qualify_legacy=False):
     """Keep accepted answers; repair unbound occurrences once with the complete lecture.
 
     Both passes share the original calls directory and its unchanged 20-call/$2
@@ -22,9 +22,37 @@ def align_part(part, out, timeline):
     expected={'slide_evidence_sha256':file_sha(evidence),
               'transcript_sha256':file_sha(out/'script.json'),
               'context_sha256':file_sha(out/'context.json')}
+    if qualify_legacy:
+        qualified=folder/'complete_context_alignment.json'
+        parent=folder/'before_complete_context_alignment.json'
+        intent_path=folder/'complete_context_alignment.request.json'
+        if qualified.exists():
+            result=read_json(qualified)
+            if any(result.get(k)!=v for k,v in expected.items()):raise ValueError('Qualified alignment source drift')
+            save_json(path,result)
+            return result
+        if not parent.exists():shutil.copyfile(path,parent)
+        events=[o['event_id'] for o in read_json(evidence)['occurrences']]
+        intent={**expected,'parent_sha256':file_sha(parent),'event_ids':events,
+                'normal_budget_usd':2.0,'engineering_additional_calls':1,
+                'engineering_additional_reserved_usd':0.2}
+        if intent_path.exists() and read_json(intent_path)!=intent:raise ValueError('Qualification scope changed')
+        if not intent_path.exists():save_json(intent_path,intent)
+        try:
+            result=alignment.align_and_filter_important_slides(part/'evidence',out/'script.json',folder,
+                context_path=out/'context.json',provider='openai',event_ids=events,
+                occurrence_timeline=timeline,batch_size=len(events),budget_usd=2.0+0.2)
+        except BaseException:
+            shutil.copyfile(parent,path)
+            raise
+        result['complete_context_qualification']={'parent_sha256':file_sha(parent),'intent_sha256':file_sha(intent_path)}
+        save_json(qualified,result);save_json(path,result)
+        return result
     if not path.exists():
+        event_ids=[o['event_id'] for o in read_json(evidence)['occurrences']]
         alignment.align_and_filter_important_slides(part/'evidence',out/'script.json',folder,
-            context_path=out/'context.json',provider='openai')
+            context_path=out/'context.json',provider='openai',event_ids=event_ids,
+            occurrence_timeline=timeline,batch_size=len(event_ids))
     current=read_json(path)
     if any(current.get(k)!=v for k,v in expected.items()):
         raise ValueError('Saved alignment source changed')
@@ -85,7 +113,8 @@ def produce(video, out, source):
             for aid in asset_map if aid in needed]}
         save_json(part/'report.json',{'source_sha256':source,'events':rows})
         save_json(part/'evidence/slide_evidence.json',part_evidence)
-        align_part(part,out,evidence['occurrences'])
+        align_part(part,out,evidence['occurrences'],
+                   qualify_legacy=(out.parent/'alignment-contract-rejection.request.json').exists())
 
 
 def assemble(run,snap,out):
