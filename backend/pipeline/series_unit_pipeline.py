@@ -285,8 +285,9 @@ def run_phase_a(
     gpt_client: Any = None,
     skip_roundtrip_stage1: bool = False,
     workers: int = 1,
+    unit_ids: Optional[list[str]] = None,
 ) -> dict[str, Any]:
-    """Run Phase A (GPT + Jev only, zero Opus, zero Gemini) for one series."""
+    """Run Phase A (GPT + Jev only, zero Opus, zero Gemini) for one series, or only ``unit_ids``."""
     series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
     manifests = prepare_series_units(series_id, data_base_dir=data_base_dir, title=title,
                                      lecture_paths=lecture_paths, gpt_client=gpt_client)
@@ -332,6 +333,11 @@ def run_phase_a(
         }
 
     unit_dirs = [path.parent for path in manifests.values()]
+    if unit_ids:
+        unknown = sorted(set(unit_ids) - {d.name for d in unit_dirs})
+        if unknown:
+            raise ValueError(f"unknown units: {unknown}")
+        unit_dirs = [d for d in unit_dirs if d.name in set(unit_ids)]
     max_workers = max(1, int(workers))
     if max_workers == 1 or len(unit_dirs) <= 1:
         unit_summaries = [process_unit(d) for d in unit_dirs]
@@ -441,6 +447,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--offline-dir", type=Path, help="Store segmentation and API packages for an offline unit trial")
     parser.add_argument("--include-unconfirmed", action="store_true", help="Include preview slides in offline segmentation sources")
     parser.add_argument("--workers", type=int, default=1, help="Parallel unit workers for Phase A")
+    parser.add_argument("--units", nargs="*", default=None, help="Run Phase A for only these units, e.g. U07")
     parser.add_argument("--wait-on-quota", action="store_true", help="Sleep until quota reset and retry transient errors in Phase B")
     parser.add_argument("--load", action="store_true", help="Load units into PostgreSQL after pipeline completes")
     args = parser.parse_args(argv)
@@ -463,6 +470,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             data_base_dir=args.data_base_dir,
             skip_roundtrip_stage1=args.skip_roundtrip_stage1,
             workers=args.workers,
+            unit_ids=args.units,
         )
     if args.phase in {"b", "all"}:
         out["phase_b"] = run_phase_b(
