@@ -45,6 +45,76 @@ def authorize_binding_maintenance(store,item,actor,authority=None):
     return digest(metadata)
 
 
+def alignment_timeline(store,item,context,events):
+    """Include committed scripture-only switches even when not importing those pages."""
+    from backend.pipeline.scripture_slide_references import catalog
+    source=catalog(store,item,context)
+    by_id={e['event_id']:copy.deepcopy(e) for e in events}
+    for ref in source['references']:
+        sid=ref['event_id']
+        if sid in by_id:
+            if (by_id[sid]['time_ms'],by_id[sid].get('capture_ms',by_id[sid]['time_ms']))!=(ref['time_ms'],ref['capture_ms']):
+                raise ValueError('Scripture occurrence conflicts with main timeline')
+        else:
+            by_id[sid]={k:ref[k] for k in ('event_id','time_ms','capture_ms','image_sha256')}
+            by_id[sid]['kind']='scripture_reference_only'
+    return sorted(by_id.values(),key=lambda e:(e['time_ms'],e['event_id']))
+
+
+def prepare_timeline_recovery(plan,out,event_ids):
+    """Freeze the omitted source, preserving original plan, requests and answers."""
+    out=Path(out);store=ReviewStore(Path(plan['root']))
+    path=out/'alignment-input-recovery.json'
+    if path.exists():raise ValueError('Timeline recovery already reserved')
+    with store.lock(plan['item']):
+        authorize_binding_maintenance(store,plan['item'],plan['actor'],plan.get('maintenance_authority'))
+        rows,c=store.load(plan['item']);store.version(rows,c,plan['version'])
+        original=read_json(out/'alignment/editor_slide_bindings.json')
+        selected=[b for b in original['bindings'] if b['event_id'] in event_ids]
+        if (not event_ids or len(set(event_ids))!=len(event_ids) or len(selected)!=len(event_ids)
+                or any(not b.get('alignment_uncertainties') for b in selected)):
+            raise ValueError('Recovery requires exact saved unresolved events')
+        evidence=read_json(out/'evidence/slide_evidence.json')
+        timeline=alignment_timeline(store,plan['item'],c,evidence['occurrences'])
+        if timeline==evidence['occurrences']:raise ValueError('No omitted timeline source')
+        archive=out/'alignment/editor_slide_bindings.before-input-recovery.json'
+        if archive.exists():raise ValueError('Original alignment archive already exists')
+        save_json(archive,original)
+        value={'schema_version':'slide-alignment-input-recovery.v1','plan_sha256':object_sha(plan),
+               'original_alignment_sha256':file_sha(archive),'event_ids':event_ids,'timeline':timeline}
+        save_json(path,value)
+        return value
+
+
+def recover_timeline(plan,out,decisions,*,max_calls,budget_usd):
+    out=Path(out);path=out/'alignment-input-recovery.json'
+    if not path.exists():return decisions
+    recovery=read_json(path);store=ReviewStore(Path(plan['root']))
+    original=out/'alignment/editor_slide_bindings.before-input-recovery.json'
+    if (recovery.get('schema_version')!='slide-alignment-input-recovery.v1'
+            or recovery['plan_sha256']!=object_sha(plan) or file_sha(original)!=recovery['original_alignment_sha256']
+            or recovery['timeline']!=alignment_timeline(store,plan['item'],read_json(out/'context.json'),
+                read_json(out/'evidence/slide_evidence.json')['occurrences'])):
+        raise ValueError('Timeline recovery source drift')
+    # Dispatch is possible only in the original task with its durable shared reservation.
+    from backend.pipeline.media_batch.engineering_recovery import receipts,verify
+    from backend.pipeline.media_batch.gemini_plan import implementation
+    import os,json
+    ctx=json.loads(os.getenv('MEDIA_BATCH_CONTEXT','{}'))
+    payload=read_json(Path(ctx['payload_path']))
+    verify(payload,implementation())
+    receipt=read_json(receipts(out)[-1])
+    if receipt['failed_task']!=ctx.get('task') or receipt['proof'].get(path.name)!=file_sha(path):
+        raise ValueError('Timeline recovery lacks the original bounded reservation')
+    repaired=align_and_filter_important_slides(out/'evidence',out/'script.json',out/'alignment',
+        context_path=out/'context.json',provider='openai',event_ids=recovery['event_ids'],
+        occurrence_timeline=recovery['timeline'],batch_size=6,max_calls=max_calls,budget_usd=budget_usd,multi_paragraph=True)
+    replacements={b['event_id']:b for b in repaired['bindings']}
+    merged={**decisions,'bindings':[replacements.get(b['event_id'],b) for b in decisions['bindings']]}
+    save_json(out/'alignment/editor_slide_bindings.json',merged)
+    return merged
+
+
 def prepare(root,item,out,actor,*,event_ids=None,multi_paragraph=False,alignment_batch_size=None,maintenance_authority=None):
     store=ReviewStore(Path(root));out=Path(out);out.mkdir(parents=True,exist_ok=True)
     authority=read_json(Path(maintenance_authority)) if isinstance(maintenance_authority,(str,Path)) else maintenance_authority
@@ -91,6 +161,7 @@ def prepare(root,item,out,actor,*,event_ids=None,multi_paragraph=False,alignment
               'source_video_sha256':c.get('source_video_sha256'),'event_ids':pending,
               'multi_paragraph':multi_paragraph,'requested_event_ids':event_ids,
               'alignment_batch_size':size,'maintenance_authority':authority,
+              'alignment_timeline':alignment_timeline(store,item,c,events),
               'script_sha256':file_sha(store.root/'script_review'/f'{item}.json'),
               'publication_sha256':file_sha(store.root/'script_published'/f'{item}.json')
                    if (store.root/'script_published'/f'{item}.json').exists() else None}
@@ -207,8 +278,9 @@ def execute(plan,out,*,max_calls,budget_usd,offline=False):
         verify_evidence(plan,out)
         decisions=read_json(saved) if offline else align_and_filter_important_slides(out/'evidence',out/'script.json',out/'alignment',
             context_path=out/'context.json',provider='openai',event_ids=plan['event_ids'],
-            occurrence_timeline=evidence['occurrences'],batch_size=plan.get('alignment_batch_size',len(plan['event_ids'])),
+            occurrence_timeline=plan.get('alignment_timeline',evidence['occurrences']),batch_size=plan.get('alignment_batch_size',len(plan['event_ids'])),
             max_calls=max_calls,budget_usd=budget_usd, multi_paragraph=plan.get('multi_paragraph',False))
+        if not offline:decisions=recover_timeline(plan,out,decisions,max_calls=max_calls,budget_usd=budget_usd)
         apply(plan,out,decisions)
     result=delivery_result(Path(plan['root']),plan['item'],len(plan['event_ids']))
     store=ReviewStore(Path(plan['root']));rows,c=store.load(plan['item'])

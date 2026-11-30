@@ -62,7 +62,7 @@ def reserve(store, batch, task_id, *, defect, validation, patch):
         files = sorted(set(out.rglob('*.request.json')) | set(out.rglob('*.response.json')) |
                        set(out.glob('**/calls/*/request.json')) | set(out.glob('**/calls/*/response.json')) |
                        {p for p in (out/name for name in ('run.json','transcribe.json','flash.json','timing.json',
-                           'speakers.json','repetitions.json','layout.json','media-receipt.json')) if p.exists()})
+                           'speakers.json','repetitions.json','layout.json','media-receipt.json','alignment-input-recovery.json','alignment/editor_slide_bindings.before-input-recovery.json')) if p.exists()})
         if not files:
             raise Conflict('Saved source requests and answers required')
         previous=receipts(out)

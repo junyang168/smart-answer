@@ -119,3 +119,50 @@ def test_existing_event_semantic_refresh_keeps_non_displayed_build_edges(setup,t
     assert after_rows==rows and after['groups']==before['groups'] and after['reviews']==before['reviews']
     assert after['occurrences']['e-00']['explanation_binding']['bindings'][0]['paragraph_id']==pid
     assert receipt['pending']==0 and len(calls)==1
+
+
+def test_missing_scripture_switch_recovery_reuses_original_answer_and_binds_new_input(setup,tmp_path,monkeypatch):
+    from backend.pipeline import scripture_slide_references
+    from backend.pipeline.media_batch import engineering_recovery,gemini_plan
+    store,root,unused,unused_plan,calls=prepared(setup,tmp_path,monkeypatch)
+    rows,c=store.load(ITEM);pid=str(next(p['index'] for p in rows if p.get('text')))
+    repaired=False
+    class Adapter:
+        provider='openai';model='gpt-6.1-sol';config={}
+        def contents(self,ids,paths):self.ids=ids;return [{'role':'user','content':[]}]
+        def generate(self,*args):
+            calls.append(self.ids)
+            return {'model':self.model,'transport':'codex_subscription','answer':{'results':[
+                {'event_id':sid,'category':'exegetical_evidence_text','important':True,
+                 'explained_paragraphs':[{'paragraph_id':pid,'reason':'substantive explanation'}],
+                 'alignment_uncertainties':[] if repaired else ['missing actual next switch'],
+                 'helps_reader_understand':'explanation','cross_channel_notes':''} for sid in self.ids]}}
+        def text(self,raw):return json.dumps(raw['answer'])
+        def usage(self,raw):return {'estimated_usd_upper':0}
+    monkeypatch.setattr(align,'_prepare_adapter',lambda *a:Adapter())
+    out=tmp_path/'timeline';plan=refresh.prepare(root,ITEM,out,'a',event_ids=['e-00'],multi_paragraph=True)
+    with pytest.raises(ValueError,match='unresolved'):refresh.execute(plan,out,max_calls=2,budget_usd=1)
+    monkeypatch.setattr(scripture_slide_references,'catalog',lambda *a:{'references':[
+        {'event_id':'scripture-omitted','time_ms':240000,'capture_ms':240000,'image_sha256':'f'*64}]})
+    value=refresh.prepare_timeline_recovery(plan,out,['e-00'])
+    archive=out/'alignment/editor_slide_bindings.before-input-recovery.json';original=archive.read_bytes()
+    proof=out/'engineering-recovery.json'
+    save_json(proof,{'failed_task':'original-task','proof':{'alignment-input-recovery.json':file_sha(out/'alignment-input-recovery.json')}})
+    payload=tmp_path/'payload.json';save_json(payload,{'out':str(out)})
+    monkeypatch.setenv('MEDIA_BATCH_CONTEXT',json.dumps({'payload_path':str(payload),'task':'original-task'}))
+    monkeypatch.setattr(engineering_recovery,'verify',lambda *a:None)
+    saved_call=align.saved_call
+    def local_saved_call(*a,**kw):
+        import os
+        context=os.environ.pop('MEDIA_BATCH_CONTEXT')
+        try:return saved_call(*a,**kw)
+        finally:os.environ['MEDIA_BATCH_CONTEXT']=context
+    monkeypatch.setattr(align,'saved_call',local_saved_call)
+    repaired=True
+    result=refresh.execute(plan,out,max_calls=2,budget_usd=1)
+    assert result['pending']==0 and len(calls)==2 and archive.read_bytes()==original
+    requests=[read_json(p) for p in (out/'alignment/calls').glob('*/request.json')]
+    assert len(requests)==2
+    assert sorted(len(r['context_items'][-1]['occurrence_timeline']) for r in requests)==[1,2]
+    assert read_json(out/'refresh-plan.json')==plan
+    assert value['timeline'][-1]['event_id']=='scripture-omitted'
