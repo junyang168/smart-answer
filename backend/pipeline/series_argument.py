@@ -26,7 +26,7 @@ TEXT = {"type": "string"}
 IDS = creation.array(TEXT)
 ATTRIBUTION = {"type": "string", "enum": ["explicit", "editorial"]}
 # Where a top-level unit Claim goes when it does not support the series.
-STAYS = ["reading_method", "application", "side_topic", "unit_only"]
+STAYS = ["reading_method", "application", "side_topic", "unit_only", "represented"]
 
 COMMON = (
     "输入是同一系列各单元已经生成的Claim，编号形如U03/C001，每条带它在原文中作出的句子，句子编号形如U03#41；"
@@ -92,7 +92,9 @@ PLACES_PROMPT = (
     "你是系列讲课的论证整理者。输入是一个单元的Claim，每条带它的原句和两个候选：它可能支持的系列答案或反驳。"
     "逐条回答，一条不漏：它支持哪一个候选，还是留在单元里。to填你选的候选编号，只能从它自己的候选里选；"
     "两个都不支持，to留空，stays填它为什么留在单元：reading_method读经方法，application生活应用，side_topic旁支，"
-    "unit_only本单元自己的判断。直接回答问题某一部分的Claim，即使带着劝勉语气，也算支持那个答案。"
+    "unit_only本单元自己的判断，represented是本单元另一条更概括的Claim已经代表它连上去了。"
+    "同一单元里几条支持同一个候选的，只选最概括、最能代表本单元这一步的那一条连上去，其余标represented，"
+    "reason写由哪一条代表；系列论证要清楚，不要把一个单元的几条近似判断都连上去。直接回答问题某一部分的Claim，即使带着劝勉语气，也算支持那个答案。"
     "只因讲到同一节经文、用了同一个词或录音相邻，不算支持。reason说清它证明了那个候选的哪一部分；"
     "at列能证实这一点的句子。教授亲口把这一步连到答案上标explicit，你读出的标editorial。"
     "留在单元的，reason写一句理由，at填它自己的句子。"
@@ -280,7 +282,7 @@ def rank(root, ports, wanted, claims, sentences, nodes):
     return scores
 
 
-def check_places(p, cands, sentences):
+def check_places(p, cands, sentences, taken=()):
     ids = [x["id"] for x in p["places"]]
     if len(ids) != len(set(ids)) or set(ids) != set(cands):
         raise ValueError(f"every Claim needs one place; missing {sorted(set(cands) - set(ids))}, "
@@ -290,6 +292,11 @@ def check_places(p, cands, sentences):
             raise ValueError(f"{x['id']} needs either a candidate or a reason to stay, not both")
         if x["to"] and x["to"] not in cands[x["id"]]:
             raise ValueError(f"{x['id']} chose {x['to']}, which is not one of its candidates {cands[x['id']]}")
+    chosen = [x["to"] for x in p["places"] if x["to"]] + list(taken)
+    twice = sorted({t for t in chosen if chosen.count(t) > 1})
+    if twice:
+        raise ValueError(f"one Claim of this unit per series node; {twice} chosen more than once "
+                         f"(already linked by the unit's refutes edge: {sorted(taken)})")
         if not x["reason"].strip():
             raise ValueError(f"{x['id']} needs a reason")
         _ids_ok(x["at"], sentences, x["id"])
@@ -336,6 +343,26 @@ def assemble(question, refutations, places, nodes, claims):
     return edges, warnings
 
 
+def demote(nodes, edges, claims):
+    """A refutation only one unit supports is not cross-unit: drop the node and let its own
+    unit Claim link straight to the answer it supported, with the same reason."""
+    support = {k: ({claims[n["existing_claim"]]["unit"]} if n["existing_claim"] else set()) for k, n in nodes.items()}
+    for e in edges:
+        if e["from_id"] in claims and e["to_id"] in support:
+            support[e["to_id"]].add(claims[e["from_id"]]["unit"])
+    gone = {k for k, n in nodes.items() if n["kind"] == "refutation" and len(support[k]) < 2 and n["existing_claim"]}
+    out, demoted = [], []
+    for e in edges:
+        if e["from_id"] in gone:
+            demoted.append(e["from_id"])
+            out.append({**e, "from_id": nodes[e["from_id"]]["existing_claim"]})
+        elif e["to_id"] in gone:
+            continue  # a Claim of the same unit; the unit page still shows it
+        else:
+            out.append(e)
+    return {k: n for k, n in nodes.items() if k not in gone}, out, sorted(demoted)
+
+
 def run(series_dir, root, ports):
     series_dir, root = Path(series_dir), Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -371,16 +398,22 @@ def run(series_dir, root, ports):
         # Step 3a: Jev ranks every top-level Claim against every node; 3b: GPT decides one unit at a time.
         # A Claim the unit already records as refuting a merged view goes under that refutation
         # without another model call; the unit's own edge is the reason.
+        # Only when it is that unit's single such Claim; several go to step 3b to pick one.
         auto = []
         reused = {n["existing_claim"] for n in nodes.values() if n["existing_claim"]} | {question["existing_claim"]}
         for r in refutations["refutations"]:
+            own = {claims[nodes[r["id"]]["existing_claim"]]["unit"]} if nodes[r["id"]]["existing_claim"] else set()
+            by_unit = {}
             for pid in r["positions"]:
                 for b in positions[pid]["refuted_by"]:
-                    if claims[b["claim"]].get("top") and b["claim"] not in reused \
-                            and b["claim"] not in {x["id"] for x in auto}:
-                        auto.append(dict(id=b["claim"], to=r["id"], stays="", reason=b["reason"],
-                                         at=b["at"], attribution="explicit" if b["attribution"] == "explicit" else "editorial",
-                                         by="unit refutes edge"))
+                    if claims[b["claim"]].get("top") and b["claim"] not in reused:
+                        by_unit.setdefault(claims[b["claim"]]["unit"], {})[b["claim"]] = b
+            for unit, found in by_unit.items():
+                if len(found) == 1 and unit not in own and next(iter(found)) not in {x["id"] for x in auto}:
+                    b = next(iter(found.values()))
+                    auto.append(dict(id=b["claim"], to=r["id"], stays="", reason=b["reason"],
+                                     at=b["at"], attribution="explicit" if b["attribution"] == "explicit" else "editorial",
+                                     by="unit refutes edge"))
         wanted = [c for c in to_place(claims, nodes, question) if c not in {x["id"] for x in auto}]
         scores = rank(root, ports, wanted, claims, sentences, nodes)
         artifacts.save(root / "rank" / "scores.json", scores)
@@ -395,15 +428,24 @@ def run(series_dir, root, ports):
                  "sentences": [[x, sentences[x]["text"]] for x in claims[c]["at"]],
                  "candidates": [{"id": k, "statement": nodes[k]["statement"]} for k in cands[c]]} for c in cands],
                 "question": question["statement"]}
-            reply = _step(root, f"places/{u['unit']}", ports, content, PLACES, PLACES_PROMPT,
-                          lambda r, cands=cands: check_places(r, cands, sentences), unchanged)
+            taken = [x["to"] for x in auto if claims[x["id"]]["unit"] == u["unit"]] + [
+                k for k, n in nodes.items() if n["existing_claim"] and claims[n["existing_claim"]]["unit"] == u["unit"]]
+            reply = _step(root, f"places/{u['unit']}", ports, {**content, "already_linked": taken}, PLACES, PLACES_PROMPT,
+                          lambda r, cands=cands, taken=taken: check_places(r, cands, sentences, taken), unchanged)
             places += reply["places"]
         edges, warnings = assemble(question, refutations, places, nodes, claims)
+        nodes, edges, demoted = demote(nodes, edges, claims)
+        units_of = {k: ({claims[n["existing_claim"]]["unit"]} if n["existing_claim"] else set()) for k, n in nodes.items()}
+        for e in edges:
+            if e["from_id"] in claims and e["to_id"] in units_of:
+                units_of[e["to_id"]].add(claims[e["from_id"]]["unit"])
+        warnings = [f"{k} is supported by {len(u)} unit(s)" for k, u in units_of.items() if len(u) < 2]
         cited = sorted({x for part in [question["at"]] + [n["at"] for n in nodes.values()]
                         + [e["at"] for e in edges] for x in part})
         result = dict(version=VERSION, status="candidate", series=series_dir.name, unit_sha256=shas,
                       model=ports.identity, question=question, series_claims=nodes, edges=edges,
                       unit_claim_places=places, jev_scores=scores, gaps=answers["gaps"], warnings=warnings,
+                      demoted_refutations=demoted,
                       unit_claims={k: {"statement": claims[k]["statement"], "unit": claims[k]["unit"]}
                                    for k in sorted({e["from_id"] for e in edges} & set(claims))},
                       sentences={x: sentences[x] for x in cited}, production_writes=0)

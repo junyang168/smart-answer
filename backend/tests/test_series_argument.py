@@ -118,3 +118,19 @@ def test_a_claim_that_answers_or_refutes_inside_its_unit_is_still_top_level(tmp_
     _, _, _, claims, _, positions = s.load_series(tmp_path)
     assert claims["U01/C001"]["top"] and not claims["U01/C002"]["top"]
     assert [b["claim"] for b in positions["U01/N1"]["refuted_by"]] == ["U01/C001"]
+
+
+def test_one_claim_of_a_unit_per_series_node():
+    two = {"places": [place("U01/C002", to="A1"), place("U02/C002", to="A2"), place("U03/C001", stays="application")]}
+    s.check_places(two, CANDS, SENT)
+    with pytest.raises(ValueError, match="one Claim of this unit per series node"):
+        s.check_places(two, CANDS, SENT, taken=["A1"])
+
+
+def test_a_refutation_only_its_own_unit_supports_is_demoted_to_its_claim():
+    nodes = s.series_nodes(QUESTION, ANSWERS, REFUTATIONS)
+    edges = [{"from_id": "A1", "to_id": "Q"}, {"from_id": "R1", "to_id": "A1"},
+             {"from_id": "U03/C001", "to_id": "R1"}, {"from_id": "U01/C002", "to_id": "A1"}]
+    kept, out, demoted = s.demote(nodes, edges, CLAIMS)
+    assert "R1" not in kept and demoted == ["R1"]
+    assert [(e["from_id"], e["to_id"]) for e in out] == [("A1", "Q"), ("U03/C002", "A1"), ("U01/C002", "A1")]
