@@ -9,6 +9,9 @@ from backend.pipeline import transcript_slide_refinement as flow
 from backend.pipeline.transcript_correction_contract import packet, validate, postimage, SCHEMA, REVIEW_SCHEMA, review_validate, reviewed_answer
 from backend.pipeline.slide_transcript_prompt_calibration import grade, summary
 
+POLICY = flow.CANDIDATE_POLICY
+PROMPT_PATH = flow.CANDIDATE_PROMPT_PATH
+REVIEW = flow.REVIEW_V2
 MAX_CALLS = 48
 BUDGET = 7.50
 
@@ -45,6 +48,34 @@ def baseline(out,data,keys,source):
     return result
 
 
+def eligible_answer(record):
+    edits,questions=flow.verify_case_record(record)
+    fields=('old','occurrence','reason','slide_event_ids')
+    return {'proposals':[{k:e[k] for k in (*fields,'new')} for e in edits],
+            'issues':[{k:q[k] for k in fields} for q in questions]}
+
+
+def grade_saved(out):
+    out=Path(out).resolve();data,keys=check_inputs(out);generated=[];eligible=[];withheld=[]
+    for case in data['cases']:
+        record=read_json(out/'cases'/(case['id']+'.json'))
+        if record['case']!=case:raise ValueError('Saved case changed')
+        flow.verify_case_record(record)
+        generated.append({'id':case['id'],'split':case['split'],
+            'grade':grade(record['generation']['raw']['answer'],case,keys[case['id']])})
+        final=eligible_answer(record)
+        eligible.append({'id':case['id'],'split':case['split'],'grade':grade(final,case,keys[case['id']])})
+        a=validate(record['generation']['raw']['answer'],case)
+        if a['proposals'] and not final['proposals']:withheld.append(case['id'])
+    report={'generated':summary(generated),'eligible':summary(eligible),
+        'results':eligible,'withheld_paragraphs':withheld,'production_writes':0,'new_model_calls':0,
+        'source_receipt_sha256':file_sha(out/'receipt.json'),
+        'grading_policy':'actual-whole-paragraph-write-set.v1',
+        'original_scoring_limitation':'Original review-report graded approved subsets; this audit applies the unchanged production all-or-none paragraph rule.'}
+    report['adoption_passed']=all(report[phase]['missing']==report[phase]['extra']==report[phase]['ambiguities_missing']==0 for phase in ('generated','eligible'))
+    flow.immutable(out/'audit-report.json',report);return report
+
+
 def run(out,database_url,source):
     from backend.pipeline.media_batch.store import Store, key as task_key
     out=Path(out).resolve();source=Path(source).resolve();data,keys=check_inputs(out)
@@ -54,7 +85,7 @@ def run(out,database_url,source):
         with store.connection() as conn:
             capacity=conn.execute("SELECT config->>'capacity_root' root FROM media_ingest.batches LIMIT 1").fetchone()['root']
             rec=conn.execute('SELECT id FROM media_ingest.recordings WHERE item=%s',(data['item'],)).fetchone()
-        paths=[Path(__file__),Path(flow.__file__),flow.PROMPT_PATH,
+        paths=[Path(__file__),Path(flow.__file__),PROMPT_PATH,
                Path('backend/pipeline/transcript_correction_contract.py'),
                Path('backend/pipeline/slide_transcript_prompt_calibration.py'),
                Path('backend/pipeline/slide_transcript_edit_grading.py'),
@@ -63,9 +94,9 @@ def run(out,database_url,source):
         cfg={'pipeline':'slide-master-calibration.v1','capacity_root':capacity,'max_calls':MAX_CALLS,'budget_usd':BUDGET,
              'artifact_root':str(out),'input_sha256':file_sha(out/'input.json'),'key_sha256':file_sha(out/'key-approved.json'),
              'source':str(source),'code_sha256s':{p.name:file_sha(p) for p in paths},
-             'prompt_sha256':file_sha(flow.PROMPT_PATH),'review_prompt_sha256':object_sha(flow.REVIEW)}
+             'prompt_sha256':file_sha(PROMPT_PATH),'review_prompt_sha256':object_sha(REVIEW)}
         flow.immutable(out/'intent.json',cfg)
-        flow.immutable(out/'prompts.json',{'generation':flow.PROMPT_PATH.read_text(),'review':flow.REVIEW})
+        flow.immutable(out/'prompts.json',{'generation':PROMPT_PATH.read_text(),'review':REVIEW})
         for path in paths:
             dest=out/'runtime'/path.name;dest.parent.mkdir(exist_ok=True)
             if dest.exists() and file_sha(dest)!=file_sha(path):raise ValueError('Runtime drift')
@@ -88,7 +119,7 @@ def run(out,database_url,source):
                     for i,case in enumerate(data['cases']):
                         path=out/'cases'/(case['id']+'.json');generation_path=out/'generations'/(case['id']+'.json')
                         if stage=='generate':
-                            proof=flow.model_call(out,case,flow.PROMPT_PATH.read_text(),SCHEMA,'generate',packet(case),MAX_CALLS,BUDGET)
+                            proof=flow.model_call(out,case,PROMPT_PATH.read_text(),SCHEMA,'generate',packet(case),MAX_CALLS,BUDGET,policy=POLICY)
                             flow.immutable(generation_path,proof)
                             answer=validate(proof['raw']['answer'],case)
                             generated.append({'id':case['id'],'split':case['split'],'grade':grade(proof['raw']['answer'],case,keys[case['id']])})
@@ -97,16 +128,16 @@ def run(out,database_url,source):
                             if answer['proposals'] or answer['issues']:
                                 after=postimage(case['target_paragraph']['text'],answer['proposals'])
                                 payload={**packet(case),'candidate':answer,'postimage':after,'postimage_sha256':flow.text_sha(after)}
-                                review=flow.model_call(out,case,flow.REVIEW,REVIEW_SCHEMA,'review',payload,MAX_CALLS,BUDGET)
+                                review=flow.model_call(out,case,REVIEW,REVIEW_SCHEMA,'review',payload,MAX_CALLS,BUDGET,policy=POLICY)
                                 review_validate(review['raw']['answer'],answer,case['target_paragraph']['text'])
                             record={'case':case,'generation':proof,'review':review};flow.verify_case_record(record);flow.immutable(path,record)
-                            final=reviewed_answer(review['raw']['answer'],answer) if review else proof['raw']['answer']
+                            final=eligible_answer(record)
                             reviewed.append({'id':case['id'],'split':case['split'],'grade':grade(final,case,keys[case['id']])})
                         store.update(job,progress={'stage':stage,'completed':i+1,'total':24})
                         print(json.dumps({'stage':stage,'case':case['id'],'completed':i+1,'total':24}),flush=True)
                     flow.immutable(out/(stage+'-report.json'),{'results':generated if stage=='generate' else reviewed,
                         'summary':summary(generated if stage=='generate' else reviewed)})
-                report={'batch':batch,'policy':flow.POLICY,'baseline_real':old['summary'],
+                report={'batch':batch,'policy':POLICY,'baseline_real':old['summary'],
                     'generated':summary(generated),'reviewed':summary(reviewed),
                     'production_writes':0,'audio_inputs':0,'model_calls':len(list((out/'model/calls').glob('*/state.json')))}
                 flow.immutable(out/'receipt.json',report);store.update(job,state='complete',result=report);return report
@@ -121,6 +152,7 @@ if __name__=='__main__':
     from dotenv import load_dotenv
     load_dotenv(Path(__file__).resolve().parents[2]/'.env');load_dotenv(Path(__file__).resolve().parents[1]/'.env')
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--out',required=True,type=Path)
-    p.add_argument('--source-records',required=True,type=Path);p.add_argument('--database-url')
+    p.add_argument('--source-records',type=Path);p.add_argument('--database-url');p.add_argument('--grade-saved',action='store_true')
     args=p.parse_args();dsn=args.database_url or os.getenv('MEDIA_BATCH_DATABASE_URL') or os.getenv('KNOWLEDGE_DATABASE_URL')
-    print(json.dumps(run(args.out,dsn,args.source_records),ensure_ascii=False,indent=2))
+    if not args.grade_saved and not args.source_records:p.error('--source-records required for model round')
+    print(json.dumps(grade_saved(args.out) if args.grade_saved else run(args.out,dsn,args.source_records),ensure_ascii=False,indent=2))

@@ -5,7 +5,7 @@ from backend.tests.test_transcript_review import setup
 from backend.tests.test_media_batch import store
 from backend.tests.test_slide_explanation_bindings import legacy_import
 from backend.pipeline import transcript_slide_refinement as flow
-from backend.pipeline.transcript_correction_contract import SCHEMA,REVIEW_SCHEMA,REVIEW_V2 as REVIEW,packet,validate,postimage
+from backend.pipeline.transcript_correction_contract import SCHEMA,REVIEW_SCHEMA,REVIEW,packet,validate,postimage
 from backend.pipeline.slide_change_pilot import object_sha,read_json,save_json,file_sha
 from backend.pipeline.slide_material_source import build_slide_material_package
 from backend.api.sc_api.transcript_review import digest,ReviewError
@@ -166,13 +166,12 @@ def test_repeated_filler_uncertainty_is_observation_but_negation_is_not():
     assert not flow.repeated_filler_observation('立約的雙方，放，另一方站在同等地位。',q)
 
 
-def test_v1_certificates_remain_valid_after_v2_and_are_not_reused(setup,tmp_path):
+def test_v2_candidate_proofs_validate_but_do_not_replace_v1_default(setup,tmp_path):
     store,root,out,plan,cert,pid=prepared(setup,tmp_path)
-    from backend.pipeline.transcript_correction_contract import REVIEW as legacy_review
     old=copy.deepcopy(cert['records'][0])
-    old['generation']['request'].update(policy='slide-transcript-refinement.v1',prompt=(flow.POLICIES/'slide_transcript_refinement_v1.txt').read_text())
+    old['generation']['request'].update(policy=flow.CANDIDATE_POLICY,prompt=flow.CANDIDATE_PROMPT_PATH.read_text())
     old['generation']['request_sha256']=object_sha(old['generation']['request'])
-    old['review']['request']['prompt']=legacy_review
+    old['review']['request']['prompt']=flow.REVIEW_V2
     old['review']['request_sha256']=object_sha(old['review']['request'])
     assert flow.verify_case_record(old)[0]
     reuse=tmp_path/'old';save_json(reuse/'cases'/(old['case']['id']+'.json'),old)
@@ -184,6 +183,23 @@ def test_v1_certificates_remain_valid_after_v2_and_are_not_reused(setup,tmp_path
 
 def test_generation_policy_label_cannot_relabel_old_prompt(setup,tmp_path):
     *_,cert,pid=prepared(setup,tmp_path)
-    r=cert['records'][0];r['generation']['request']['policy']='slide-transcript-refinement.v1'
+    r=cert['records'][0];r['generation']['request']['policy']=flow.CANDIDATE_POLICY
     r['generation']['request_sha256']=object_sha(r['generation']['request'])
     with pytest.raises(ValueError,match='label mismatch'):flow.verify_case_record(r)
+
+
+def test_eval_grades_the_actual_whole_paragraph_write_set():
+    from backend.pipeline.slide_master_calibration import eligible_answer
+    case={'id':'two-edits','target_paragraph':{'text':'甲乙'},'context_paragraphs':[],
+          'events':[{'event_id':'e-1','image_sha256':'0'*64,'kind':'text',
+                     'explanation_binding':{'paragraph_id':'1'}}]}
+    r=record(case,'甲','丙')
+    r['generation']['raw']['answer']['proposals'].append({'old':'乙','new':'丁','occurrence':1,'reason':'second edit','slide_event_ids':['e-1']})
+    r['generation']['response_sha256']=object_sha(r['generation']['raw'])
+    a=validate(r['generation']['raw']['answer'],case);after=postimage('甲乙',a['proposals'])
+    payload={**packet(case),'candidate':a,'postimage':after,'postimage_sha256':hashlib.sha256(after.encode()).hexdigest()}
+    r['review']['request']['payload']=payload;r['review']['request_sha256']=object_sha(r['review']['request'])
+    r['review']['raw']['answer'].update(postimage_sha256=payload['postimage_sha256'])
+    r['review']['raw']['answer']['edit_verdicts'].append({'id':'edit-2','decision':'reject','reason':'unspoken addition'})
+    r['review']['response_sha256']=object_sha(r['review']['raw'])
+    assert eligible_answer(r)=={'proposals':[],'issues':[]}

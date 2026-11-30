@@ -3,7 +3,7 @@ import copy
 import hashlib
 from pathlib import Path
 from backend.pipeline.slide_change_pilot import read_json,save_json,file_sha,object_sha
-from backend.pipeline.transcript_correction_contract import packet,validate,postimage,SCHEMA,REVIEW as REVIEW_V1,REVIEW_V2 as REVIEW,REVIEW_SCHEMA,review_validate,reviewed_answer
+from backend.pipeline.transcript_correction_contract import packet,validate,postimage,SCHEMA,REVIEW as REVIEW_V1,REVIEW_V2,REVIEW_SCHEMA,review_validate,reviewed_answer
 from backend.pipeline.slide_material_source import build_slide_material_package
 from backend.pipeline.source_projection import spoken_source_rows,SOFT_DELETION
 from backend.api.sc_api.transcript_review import ReviewStore,digest,ReviewError
@@ -12,13 +12,17 @@ from backend.pipeline.slide_explanation_bindings import resolve_explanation_bind
 from backend.pipeline.media_model_calls import saved_call
 from backend.pipeline.slide_pilot_models import VisionReviewer
 
-POLICY='slide-transcript-refinement.v2'
+# v2 remains an evaluated candidate until its owner-keyed adoption gate passes.
+POLICY='slide-transcript-refinement.v1'
+REVIEW=REVIEW_V1
+CANDIDATE_POLICY='slide-transcript-refinement.v2'
 POLICIES=Path(__file__).with_name('policies')
-PROMPT_PATH=POLICIES/'slide_transcript_refinement_v2.txt'
+PROMPT_PATH=POLICIES/'slide_transcript_refinement_v1.txt'
+CANDIDATE_PROMPT_PATH=POLICIES/'slide_transcript_refinement_v2.txt'
 
 def record_policy(record):
     request=record['generation']['request']
-    for version,review in [('v1',REVIEW_V1),('v2',REVIEW)]:
+    for version,review in [('v1',REVIEW_V1),('v2',REVIEW_V2)]:
         if request['prompt']==(POLICIES/f'slide_transcript_refinement_{version}.txt').read_text():
             policy='slide-transcript-refinement.'+version
             if request.get('policy',policy)!=policy:raise ValueError('Generation policy label mismatch')
@@ -94,14 +98,14 @@ def prepare(root,item,out,actor,expected_version,*,mode='apply_approved',paragra
         immutable(out/'source-rows.json',rows);immutable(out/'source-context.json',context);immutable(path,plan)
     return plan
 
-def model_call(out,case,prompt,schema,stage,payload,max_calls,budget_usd):
+def model_call(out,case,prompt,schema,stage,payload,max_calls,budget_usd,*,policy=None):
     adapter=VisionReviewer('openai',prompt,schema);adapter.config['reasoning']['effort']='medium'
     images=[];ids=[];shas=[]
     for e in case['events']:
         p=Path(e['local_png'])
         if file_sha(p)!=e['image_sha256']:raise ValueError('Frozen PNG changed')
         ids.append(e['event_id']);images.append(p);shas.append(e['image_sha256'])
-    request={'stage':'transcript_refinement_'+stage,'policy':POLICY,'case_id':case['id'],'model':adapter.model,
+    request={'stage':'transcript_refinement_'+stage,'policy':policy or POLICY,'case_id':case['id'],'model':adapter.model,
         'provider':'openai','prompt':prompt,'schema':schema,'config':adapter.config,'payload':payload,'image_sha256s':shas}
     content=adapter.contents(ids,images);content[0]['content'].append({'type':'input_text','text':__import__('json').dumps(payload,ensure_ascii=False)})
     raw=saved_call(out/'model',request,.15,lambda:adapter.generate(content),max_calls=max_calls,budget_usd=budget_usd)
