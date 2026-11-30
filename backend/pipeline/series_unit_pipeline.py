@@ -65,6 +65,7 @@ SERIES_PRESETS: dict[str, dict[str, str]] = {
         "title": "2018 NYSC 專題：馬太福音釋經（七）",
         "prefix": "2018 NYSC 專題：馬太福音釋經（七）",
     },
+    "2022-nysc-matthew-9": {"title": "2022年 NYSC 專題：馬太福音釋經（九）"},
 }
 
 
