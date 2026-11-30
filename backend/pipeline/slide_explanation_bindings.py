@@ -1,5 +1,7 @@
 """Preserve evaluated lecture alignment separately from mutable display placement."""
+import copy
 import hashlib
+import json
 from backend.pipeline.source_projection import spoken_source_rows
 
 
@@ -27,8 +29,51 @@ def make_explanation_binding(item,event,asset,paragraph_id,text,timing,reason,pr
             'reason':reason,'provenance':provenance}
 
 
+def explanation_members(binding):
+    """Enumerate semantic edges without turning a display anchor into evidence."""
+    if not isinstance(binding, dict):
+        return []
+    if binding.get('schema_version') == 'slide-explanation-binding.v2':
+        return binding.get('bindings', [])
+    return [binding] if binding.get('schema_version') == 'slide-explanation-binding.v1' else []
+
+
+def transcript_projection_sha(rows):
+    return text_sha(json.dumps(spoken_source_rows(rows),ensure_ascii=False,sort_keys=True))
+
+
+def explanation_coverage(binding,rows):
+    if not binding:return "unbound"
+    if binding.get("schema_version")!="slide-explanation-binding.v2":return "legacy_single_partial"
+    return "multi_paragraph_evaluated" if binding.get("coverage_source_sha256")==transcript_projection_sha(rows) else "coverage_stale"
+
+
+def make_explanation_set(bindings,rows):
+    if not bindings or len({b['paragraph_id'] for b in bindings}) != len(bindings):
+        raise ValueError('Explanation set needs unique nonempty paragraph bindings')
+    return {'schema_version': 'slide-explanation-binding.v2', 'bindings': copy.deepcopy(bindings), 'coverage_source_sha256':transcript_projection_sha(rows)}
+
+
+def renew_explanation(binding, changes, provenance):
+    """Renew only independently reviewed edges; retain every other edge exactly."""
+    result = copy.deepcopy(binding)
+    for edge in explanation_members(result):
+        pid = edge['paragraph_id']
+        if pid in changes:
+            old = copy.deepcopy(edge)
+            edge['text_sha256'] = changes[pid]
+            edge['provenance'] = provenance(old, edge)
+    return result
+
+
 def valid_explanation_binding(binding,item,sid,occ,asset,visible,timings):
     if not isinstance(binding,dict):return False
+    if binding.get('schema_version') == 'slide-explanation-binding.v2':
+        edges = binding.get('bindings')
+        return bool(isinstance(edges, list) and edges
+            and all(isinstance(b, dict) and b.get('schema_version') == 'slide-explanation-binding.v1' for b in edges)
+            and len({b.get('paragraph_id') for b in edges}) == len(edges)
+            and all(valid_explanation_binding(b,item,sid,occ,asset,visible,timings) for b in edges))
     pid=binding.get('paragraph_id');paragraph=visible.get(pid);timing=timings.get(pid,{})
     return bool(binding.get('schema_version')=='slide-explanation-binding.v1'
         and binding.get('item')==item and binding.get('event_id')==sid

@@ -98,7 +98,9 @@ def test_changed_source_proof_cannot_be_replayed_or_reapproved(setup, tmp_path):
     revision = read(store.folder(item) / 'revisions' / f"{receipt['revision']:08}.json")
     assert not cleanup.valid_committed_revision(store, item, revision)
     after = build_slide_material_package(root, item)
-    assert 'e-00' not in {e['event_id'] for e in after['events']}
+    event=next(e for e in after['events'] if e['event_id']=='e-00')
+    assert event['paragraph_bindings']==[]  # invalid oral proof cannot revoke unchanged image evidence
+    assert event['explanation_status']=='unbound'
 
 
 def test_human_reviewed_paragraph_is_protected():

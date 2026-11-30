@@ -23,7 +23,11 @@ def create_refresh(store,manifest,config,actor):
         out=Path(cfg['artifact_root'])/key(job)[:24]
         if job.get('refresh_explanations'):
             from backend.pipeline.slide_binding_refresh import prepare as prepare_bindings
-            plan=prepare_bindings(cfg['review_root'],job['item'],out,actor)
+            options={}
+            if job.get('multi_paragraph') or job.get('explanation_event_ids') is not None:
+                if not isinstance(job.get('multi_paragraph',False),bool):raise ValueError('multi_paragraph must be boolean')
+                options={'multi_paragraph':job.get('multi_paragraph',False),'event_ids':job.get('explanation_event_ids')}
+            plan=prepare_bindings(cfg['review_root'],job['item'],out,actor,**options)
         else:
             plan=prepare(cfg['review_root'],job['item'],out,actor,source_run=job.get('source_run'),reuse_materials=job.get('reuse_materials'))
         with store.connection() as c:

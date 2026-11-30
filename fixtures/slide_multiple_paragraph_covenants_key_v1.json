@@ -1,0 +1,23 @@
+{
+  "schema_version": "slide-paragraph-binding-key.v1",
+  "item": "2022年 NYSC 專題 馬太福音釋經（九）王守仁 教授  第一堂",
+  "event_id": "c-0210",
+  "image_sha256": "3310cf33d82369e0141b0fefa2370d9b5774675695cac1ebdfaa0ba3492d5ac9",
+  "owner_approval": {
+    "confirmed": true,
+    "statement": "这个是正确的",
+    "scope": "第233–238段六条绑定，含235–236段解释性类比"
+  },
+  "expected_paragraph_ids": [
+    "233",
+    "234",
+    "235",
+    "236",
+    "237",
+    "238"
+  ],
+  "excluded_paragraph_ids": [
+    "239"
+  ],
+  "saved_response_sha256": "7d025ecdb2901750e049c0c8ddddde8cf3e8b662a68ace695c822e188b8c11c5"
+}

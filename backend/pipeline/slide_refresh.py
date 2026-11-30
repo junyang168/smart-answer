@@ -4,7 +4,7 @@ from pathlib import Path
 from backend.api.sc_api.transcript_review import ReviewStore,digest
 from backend.api.sc_api.slide_review_policy import committed_slide_imports
 from backend.pipeline.slide_change_pilot import read_json,save_json,file_sha,object_sha
-from backend.pipeline.slide_explanation_bindings import resolve_explanation_bindings,make_explanation_binding,valid_explanation_binding
+from backend.pipeline.slide_explanation_bindings import resolve_explanation_bindings,make_explanation_binding,valid_explanation_binding,explanation_members
 from backend.pipeline.source_projection import spoken_source_rows
 from backend.pipeline.original_slide_extraction import extract_originals,validate_markdown,POLICY
 from backend.pipeline.slide_material_source import build_slide_material_package
@@ -174,7 +174,7 @@ def execute(plan,out,*,max_calls,budget_usd,offline=False):
                         'width':a['image_width'],'height':a['image_height'],'source_material':copy.deepcopy(material),
                         'source_material_sha256':object_sha(material)})
                     updated['occurrences'][sid]={'asset_id':aid,'time_ms':event['time_ms'],'capture_ms':event['capture_ms']}
-                    binding=event['explanation_binding']
+                    binding=explanation_members(event['explanation_binding'])[0]
                     updated['groups'].append({'id':'g-'+sid,'member_ids':[sid],'slide_id':sid,
                         'before_paragraph_id':binding['paragraph_id'],'hidden':False,'reason':binding['reason'],
                         'needs_review':bool(material.get('human_review'))})
@@ -192,6 +192,10 @@ def delivery_result(root,item,updated_events):
             'event_count':package['stats']['event_count'],'markdowns':sum(e['input_form']=='reviewed_markdown' for e in package['events']),
             'diagrams':sum(e['input_form']=='original_png' for e in package['events']),
             'explanations':package['stats']['explanation_bound_count'],'pending':len(package['pending_events']),
+            'explanation_edges':package['stats']['explanation_edge_count'],
+            'multi_paragraph_evaluated':package['stats']['multi_paragraph_evaluated_count'],
+            'legacy_single_partial':sum(e['explanation_coverage']=='legacy_single_partial' for e in package['events']),
+            'coverage_stale':sum(e['explanation_coverage']=='coverage_stale' for e in package['events']),
             'status':'pending_human' if package['pending_events'] else 'complete','updated_events':updated_events}
 
 

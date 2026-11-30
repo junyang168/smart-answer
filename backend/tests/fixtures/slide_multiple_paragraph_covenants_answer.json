@@ -1,0 +1,255 @@
+{
+  "schema_version": "saved-slide-multiple-paragraph-answer.v1",
+  "binding": {
+    "schema_version": "slide-explanation-binding.v2",
+    "bindings": [
+      {
+        "schema_version": "slide-explanation-binding.v1",
+        "item": "2022年 NYSC 專題 馬太福音釋經（九）王守仁 教授  第一堂",
+        "event_id": "c-0210",
+        "image_sha256": "3310cf33d82369e0141b0fefa2370d9b5774675695cac1ebdfaa0ba3492d5ac9",
+        "time_ms": 6952400,
+        "capture_ms": 6953440,
+        "paragraph_id": "233",
+        "text_sha256": "d18510610d84dcf963d0b074423fbdff2f0890a4958f30924129aea795b7c5e6",
+        "start_ms": 6936600,
+        "end_ms": 6982400,
+        "reason": "開始對照同一位神與以色列人所立的舊約及與基督徒所立的新約，對應圖中由神分出的兩欄。",
+        "provenance": {
+          "basis": "model_alignment",
+          "request_sha256": "2b729331211766d97b6e24ac67ee7744de01de89d96ef62aa781378700c69313",
+          "response_sha256": "7d025ecdb2901750e049c0c8ddddde8cf3e8b662a68ace695c822e188b8c11c5",
+          "transcript_sha256": "f4784644c7b22118378ad610f0414be17d748d482a3f26cc9b01428cb7e28eb0",
+          "slide_evidence_sha256": "55109b1c6a54a0dd9bd0d49350fb6e54e16849f715efd69957f8211078a8e04c",
+          "model": "gpt-6.1-sol",
+          "provider": "openai"
+        }
+      },
+      {
+        "schema_version": "slide-explanation-binding.v1",
+        "item": "2022年 NYSC 專題 馬太福音釋經（九）王守仁 教授  第一堂",
+        "event_id": "c-0210",
+        "image_sha256": "3310cf33d82369e0141b0fefa2370d9b5774675695cac1ebdfaa0ba3492d5ac9",
+        "time_ms": 6952400,
+        "capture_ms": 6953440,
+        "paragraph_id": "234",
+        "text_sha256": "6833d25edd0252754ff51bec30ae064b399d5c6f215327665fa825cebc9c4d93",
+        "start_ms": 6982400,
+        "end_ms": 7054600,
+        "reason": "逐項解釋兩約共有的施恩與要求，並對照摩西律法的細節條文與基督律法的一般原則。",
+        "provenance": {
+          "basis": "model_alignment",
+          "request_sha256": "2b729331211766d97b6e24ac67ee7744de01de89d96ef62aa781378700c69313",
+          "response_sha256": "7d025ecdb2901750e049c0c8ddddde8cf3e8b662a68ace695c822e188b8c11c5",
+          "transcript_sha256": "f4784644c7b22118378ad610f0414be17d748d482a3f26cc9b01428cb7e28eb0",
+          "slide_evidence_sha256": "55109b1c6a54a0dd9bd0d49350fb6e54e16849f715efd69957f8211078a8e04c",
+          "model": "gpt-6.1-sol",
+          "provider": "openai"
+        }
+      },
+      {
+        "schema_version": "slide-explanation-binding.v1",
+        "item": "2022年 NYSC 專題 馬太福音釋經（九）王守仁 教授  第一堂",
+        "event_id": "c-0210",
+        "image_sha256": "3310cf33d82369e0141b0fefa2370d9b5774675695cac1ebdfaa0ba3492d5ac9",
+        "time_ms": 6952400,
+        "capture_ms": 6953440,
+        "paragraph_id": "235",
+        "text_sha256": "24231de93155e44181f9798034ff3c07930420f05bf9469d034bb4ba926ca252",
+        "start_ms": 7054600,
+        "end_ms": 7093300,
+        "reason": "以幼稚園孩子需要逐步生活指示的例子，解釋舊約細節條文的特點。",
+        "provenance": {
+          "basis": "model_alignment",
+          "request_sha256": "2b729331211766d97b6e24ac67ee7744de01de89d96ef62aa781378700c69313",
+          "response_sha256": "7d025ecdb2901750e049c0c8ddddde8cf3e8b662a68ace695c822e188b8c11c5",
+          "transcript_sha256": "f4784644c7b22118378ad610f0414be17d748d482a3f26cc9b01428cb7e28eb0",
+          "slide_evidence_sha256": "55109b1c6a54a0dd9bd0d49350fb6e54e16849f715efd69957f8211078a8e04c",
+          "model": "gpt-6.1-sol",
+          "provider": "openai"
+        }
+      },
+      {
+        "schema_version": "slide-explanation-binding.v1",
+        "item": "2022年 NYSC 專題 馬太福音釋經（九）王守仁 教授  第一堂",
+        "event_id": "c-0210",
+        "image_sha256": "3310cf33d82369e0141b0fefa2370d9b5774675695cac1ebdfaa0ba3492d5ac9",
+        "time_ms": 6952400,
+        "capture_ms": 6953440,
+        "paragraph_id": "236",
+        "text_sha256": "ffa327c3a963c547acd1b1b61dfa95593cbd12875f8936a9114c716f069d05da",
+        "start_ms": 7093300,
+        "end_ms": 7133636,
+        "reason": "延續孩子長大上大學的比喻，以注意個人衛生的一般要求解釋新約的一般原則。",
+        "provenance": {
+          "basis": "model_alignment",
+          "request_sha256": "2b729331211766d97b6e24ac67ee7744de01de89d96ef62aa781378700c69313",
+          "response_sha256": "7d025ecdb2901750e049c0c8ddddde8cf3e8b662a68ace695c822e188b8c11c5",
+          "transcript_sha256": "f4784644c7b22118378ad610f0414be17d748d482a3f26cc9b01428cb7e28eb0",
+          "slide_evidence_sha256": "55109b1c6a54a0dd9bd0d49350fb6e54e16849f715efd69957f8211078a8e04c",
+          "model": "gpt-6.1-sol",
+          "provider": "openai"
+        }
+      },
+      {
+        "schema_version": "slide-explanation-binding.v1",
+        "item": "2022年 NYSC 專題 馬太福音釋經（九）王守仁 教授  第一堂",
+        "event_id": "c-0210",
+        "image_sha256": "3310cf33d82369e0141b0fefa2370d9b5774675695cac1ebdfaa0ba3492d5ac9",
+        "time_ms": 6952400,
+        "capture_ms": 6953440,
+        "paragraph_id": "237",
+        "text_sha256": "526cbcff3b4ea4877052e26706fe2566afcab02052cccb5129e27ee71d573035",
+        "start_ms": 7133636,
+        "end_ms": 7183800,
+        "reason": "直接解釋圖中舊約「字句」與新約「聖靈」的對照，說明聖靈同在與充滿的幫助。",
+        "provenance": {
+          "basis": "model_alignment",
+          "request_sha256": "2b729331211766d97b6e24ac67ee7744de01de89d96ef62aa781378700c69313",
+          "response_sha256": "7d025ecdb2901750e049c0c8ddddde8cf3e8b662a68ace695c822e188b8c11c5",
+          "transcript_sha256": "f4784644c7b22118378ad610f0414be17d748d482a3f26cc9b01428cb7e28eb0",
+          "slide_evidence_sha256": "55109b1c6a54a0dd9bd0d49350fb6e54e16849f715efd69957f8211078a8e04c",
+          "model": "gpt-6.1-sol",
+          "provider": "openai"
+        }
+      },
+      {
+        "schema_version": "slide-explanation-binding.v1",
+        "item": "2022年 NYSC 專題 馬太福音釋經（九）王守仁 教授  第一堂",
+        "event_id": "c-0210",
+        "image_sha256": "3310cf33d82369e0141b0fefa2370d9b5774675695cac1ebdfaa0ba3492d5ac9",
+        "time_ms": 6952400,
+        "capture_ms": 6953440,
+        "paragraph_id": "238",
+        "text_sha256": "abad2bbb50f7836d13c3a55292e5c51bd9630b1ac720a694d5e13d1e7455c7a1",
+        "start_ms": 7183800,
+        "end_ms": 7205000,
+        "reason": "總結兩約出於同一位神，並區分舊約與以色列民族、新約與每個基督徒的立約對象。",
+        "provenance": {
+          "basis": "model_alignment",
+          "request_sha256": "2b729331211766d97b6e24ac67ee7744de01de89d96ef62aa781378700c69313",
+          "response_sha256": "7d025ecdb2901750e049c0c8ddddde8cf3e8b662a68ace695c822e188b8c11c5",
+          "transcript_sha256": "f4784644c7b22118378ad610f0414be17d748d482a3f26cc9b01428cb7e28eb0",
+          "slide_evidence_sha256": "55109b1c6a54a0dd9bd0d49350fb6e54e16849f715efd69957f8211078a8e04c",
+          "model": "gpt-6.1-sol",
+          "provider": "openai"
+        }
+      }
+    ],
+    "coverage_source_sha256": "32f889d99bcdcc1cdbdb8942eb2bcc162a975ea20fa184e5811bce6d9ef9ba7d"
+  },
+  "occurrence": {
+    "asset_id": "a3310cf33d82369e0141b0fefa2370d9b5774675695cac1ebdfaa0ba3492d5ac9",
+    "time_ms": 6952400,
+    "capture_ms": 6953440,
+    "explanation_binding": {
+      "schema_version": "slide-explanation-binding.v1",
+      "item": "2022年 NYSC 專題 馬太福音釋經（九）王守仁 教授  第一堂",
+      "event_id": "c-0210",
+      "image_sha256": "3310cf33d82369e0141b0fefa2370d9b5774675695cac1ebdfaa0ba3492d5ac9",
+      "time_ms": 6952400,
+      "capture_ms": 6953440,
+      "paragraph_id": "233",
+      "text_sha256": "d18510610d84dcf963d0b074423fbdff2f0890a4958f30924129aea795b7c5e6",
+      "start_ms": 6936600,
+      "end_ms": 6982400,
+      "reason": "它幫讀者看懂同一位神所立舊約與新約的共同架構，以及摩西律法與基督律法、字句與聖靈的對照。",
+      "provenance": {
+        "basis": "model_alignment",
+        "request_sha256": "1adebaf59258895235de14c713ce7aa2d55cc562af2b0fae1d6e68a1986c6408",
+        "response_sha256": "38f11d3c19f8bd38e132468b10d9d1ce3bbbe397e0d9ca38b7fbe91b5d2277c9",
+        "transcript_sha256": "f4784644c7b22118378ad610f0414be17d748d482a3f26cc9b01428cb7e28eb0",
+        "slide_evidence_sha256": "a1d46fc898cfb03437d34355f9e9aa060616e5fce4949e971e2a1918d98fcfdb",
+        "model": "gpt-6.1-sol",
+        "provider": "openai"
+      }
+    }
+  },
+  "image_sha256": "3310cf33d82369e0141b0fefa2370d9b5774675695cac1ebdfaa0ba3492d5ac9",
+  "paragraph_bindings": {
+    "239": {
+      "source_paragraph_id": "239",
+      "start_ms": 7205000,
+      "end_ms": 7234000,
+      "word_alignment_status": "invalidated_by_text_revision"
+    },
+    "236": {
+      "source_paragraph_id": "236",
+      "start_ms": 7093300,
+      "end_ms": 7133636
+    },
+    "238": {
+      "source_paragraph_id": "238",
+      "start_ms": 7183800,
+      "end_ms": 7205000
+    },
+    "234": {
+      "source_paragraph_id": "234",
+      "start_ms": 6982400,
+      "end_ms": 7054600
+    },
+    "233": {
+      "source_paragraph_id": "233",
+      "start_ms": 6936600,
+      "end_ms": 6982400
+    },
+    "237": {
+      "source_paragraph_id": "237",
+      "start_ms": 7133636,
+      "end_ms": 7183800
+    },
+    "235": {
+      "source_paragraph_id": "235",
+      "start_ms": 7054600,
+      "end_ms": 7093300
+    }
+  },
+  "rows": [
+    {
+      "index": "233",
+      "end_index": "233",
+      "type": "content",
+      "text": "新約很重要的特點：我要赦免他們的罪孽，不再記念他們的罪惡。這是耶和華說的。各位看你看，神舊約是什麼？神舊約就是神跟以色列人所立的約。可是呢，同一位神跟基督徒立了新約。"
+    },
+    {
+      "index": "234",
+      "end_index": "234",
+      "type": "content",
+      "text": "\n\n-----\n\n那各位看這裏，這個約，宗主國、附庸國的約，有兩個重要的~~要~~要素：第一個，施恩；要求。舊約就是啊，新約，神施恩給基督徒，神對基督徒的要求。那在舊約裏面，神對猶太人的要求，是摩西的律法。神對基督徒的要求，新约的要求，就是基督的律法。你再看在舊約聖經裏面，神對猶太人的要求，摩西的律法，很多細節的條文，細節條文講得~~很~~很仔細，可是呢，神對新約的基督徒的要求，就是保羅所說的基督的律法，講一般的原則，因爲我們比較成熟一點。",
+      "user_id": "junyang168@gmail.com"
+    },
+    {
+      "index": "235",
+      "end_index": "235",
+      "type": "content",
+      "text": "說就好像~~我們孩子，~~我們孩子開始進幼稚園的時候，我們要跟他們講話，跟他講：「你早上起來，先要漱口、刷牙、洗臉，還有什麼？還有洗腳，把衣服穿好，把你的襪子穿好，穿鞋子，喫飽早餐之後，你纔可以去學校。」跟他講一步一步地講。"
+    },
+    {
+      "index": "236",
+      "end_index": "236",
+      "type": "content",
+      "text": "可是我們的孩子現在長大，離開家，要到上大學了，你不要再跟他們講說：「你早上起來要先漱牙，先什麼？要刷牙，~~要~~要什麼？要洗臉，要穿鞋子，要穿襪子穿鞋子。」講那麼多，不要嘛！我們只要說：「你到大學住在宿舍裏面，你每天要注意你的個人衛生。」一樣嘛，同樣嘛！"
+    },
+    {
+      "index": "237",
+      "end_index": "237",
+      "type": "content",
+      "text": "而且這兩個約當中有不一樣，字句，旧约那里說啊，字句，主告訴你、跟你講神對你要求的是什麼，可是新约不一樣，聖靈幫助我們。新约跟舊約，在新約裏面，每個人都可以得到聖靈與我們同在，每個人都可以得到聖靈的充滿，聖靈願意充滿我們，決定性地影響我們，可是有時候我們不肯讓聖靈決定性地幫助我們，所以你得不到。",
+      "user_id": "junyang168@gmail.com"
+    },
+    {
+      "index": "238",
+      "end_index": "238",
+      "type": "content",
+      "text": "所以啊這個要搞清楚，既然舊約跟新約是同一個神，旧约這個是跟以色列人、以色列民族，新约這個是跟每一個基督徒立了一个约。",
+      "user_id": "junyang168@gmail.com"
+    },
+    {
+      "index": "239",
+      "end_index": "239",
+      "type": "content",
+      "text": "所以啊，聖經明講加拉太三章23到25節，但這因信得救的理還沒有來以前，我們就被看守在律法之下。這個律法是指著摩西的律法，摩西的律法，直圈到那將來的真道。其實這個真道是πίστιν，信心的。",
+      "user_id": "junyang168@gmail.com"
+    }
+  ]
+}

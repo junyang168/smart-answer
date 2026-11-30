@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { remarkSlideColors } from "./slide-markdown";
+import { SlideDetail } from "./SlideDetail";
 import { ReviewTextDiff } from "./ReviewTextDiff";
 import { ReviewVideoFrame } from "./ReviewVideoFrame";
 import { pendingTimingIds } from "./review-timing";
@@ -17,7 +17,6 @@ import type { Editor as CodeMirrorEditor } from "codemirror";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import { remarkEditorialSoftDeletion } from "./editorial-markdown";
 import remarkGfm from "remark-gfm";
-import { editOcrText, ocrText } from "./review-ocr-text";
 import {
   toggleParagraphPlayback,
   prepareParagraphPlayback,
@@ -155,6 +154,7 @@ type Document = {
   paragraph_shas: Record<string, string>;
   group_shas: Record<string, string>;
   slide_review_status?: SlideReviewStatus;
+  slide_explanation_index?: Record<string, string[]>;
 };
 type Receipt = {
   version: string;
@@ -162,6 +162,7 @@ type Receipt = {
   paragraph_shas: Record<string, string>;
   group_shas: Record<string, string>;
   slide_review_status?: SlideReviewStatus;
+  slide_explanation_index?: Record<string, string[]>;
   reviews: Record<string, Decision>;
   visual_assets?: Context["visual_assets"];
   paragraph_bindings?: Context["paragraph_bindings"];
@@ -396,7 +397,6 @@ function TranscriptProofreader({
       .finally(() => { if (!cancelled) setScriptureLoading(false); });
     return () => { cancelled = true; };
   }, [base, showScripture, doc.context.source_video_sha256, scriptureRetry]);
-  const [peekSlide, setPeekSlide] = useState<string>();
   const [baseline, setBaseline] = useState<Row[] | null>(null);
   const [status, setStatus] = useState("已自動儲存");
   const [failure, setFailure] = useState("");
@@ -457,7 +457,6 @@ function TranscriptProofreader({
     setSelected(id);
     setInlineSlideOpen(false);
     setActiveGroup(undefined);
-    setPeekSlide(undefined);
   }, []);
   const checkParagraphEnd = useCallback(function check() {
     clearTimeout(boundaryTimer.current);
@@ -595,6 +594,7 @@ function TranscriptProofreader({
         paragraph_shas: result.paragraph_shas,
         group_shas: result.group_shas,
         slide_review_status: result.slide_review_status,
+        slide_explanation_index: result.slide_explanation_index ?? {},
         context: {
           ...current.current.context,
           revision: result.revision,
@@ -916,28 +916,6 @@ function TranscriptProofreader({
       setBusy(false);
     }
   };
-  const modifyGroup = (op: Operation) => {
-    const groups = current.current.context.groups.map((g) =>
-      g.id === op.id
-        ? {
-            ...g,
-            ...(op.kind === "representative"
-              ? { slide_id: op.slide_id as string }
-              : op.kind === "placement"
-                ? { before_paragraph_id: op.paragraph_id as string }
-                : {
-                    hidden: op.hidden as boolean,
-                    reason: op.reason as string,
-                  }),
-          }
-        : g,
-    );
-    updateDoc({
-      ...current.current,
-      context: { ...current.current.context, groups },
-    });
-    enqueue(op);
-  };
   const discardLocal = async () => {
     setBusy(true);
     editor.current?.setOption("readOnly", true);
@@ -965,19 +943,6 @@ function TranscriptProofreader({
     } finally {
       setBusy(false);
     }
-  };
-  const editOCR = (id: string, text: string) => {
-    const c = structuredClone(current.current.context);
-    if (!c.visual_assets[id].content || c.visual_assets[id].source_material) return;
-    const original = c.visual_assets[id].content!.text_regions;
-    const updated = editOcrText(original, text);
-    c.visual_assets[id].content!.text_regions = updated;
-    c.visual_assets[id].visible_text = ocrText(updated);
-    updateDoc({ ...current.current, context: c });
-    updated.forEach((r, i) => {
-      if (r.text !== original[i].text)
-        enqueue({ kind: "ocr", id, region_id: r.id, text: r.text });
-    });
   };
   const stopTimingPreview = () => {
     if (!previewTiming.current) return;
@@ -1154,12 +1119,9 @@ function TranscriptProofreader({
   );
   const row = doc.script.find((p) => p.index === selected);
   const group = selectReferenceGroup(doc.context.groups, selected, activeGroup);
-  const shownSlide =
-    group && peekSlide && group.member_ids.includes(peekSlide)
-      ? peekSlide
-      : group?.slide_id;
+  const shownSlide = group?.slide_id;
   const assetId = shownSlide && doc.context.occurrences[shownSlide]?.asset_id;
-  const asset = assetId && doc.context.visual_assets[assetId];
+  const asset = assetId ? doc.context.visual_assets[assetId] : undefined;
   const slideText = asset ? (asset.manual_resolution ? asset.manual_resolution.decision === "confirm_markdown" ? asset.manual_resolution.markdown : null : asset.source_material?.markdown?.verified) : null;
   const editedParagraphIds = new Set(
     [...queue.current, ...(packet.current?.operations || [])]
@@ -1449,318 +1411,62 @@ function TranscriptProofreader({
         : status;
   const audioOnly = doc.context.media_mime_type?.startsWith("audio/") ?? false;
   const MediaPlayer = audioOnly ? "audio" : "video";
+  const pendingMaterialReview = Boolean(asset?.source_material?.human_review && !asset.manual_resolution && !group?.hidden);
   const renderSlidePanel = (inline: boolean) => (
     <section
       id={inline ? "transcript-inline-slide" : "transcript-slide-reference"}
       className={`rounded-xl border bg-white p-3 ${inline ? "mb-3 lg:hidden" : inlineSlideOpen || !doc.context.groups.length ? "hidden lg:block" : ""}`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="font-semibold">投影片參考</h2>
-        {!inline && (
-          <select
-            aria-label="選擇圖片組"
-            className="max-w-[190px] rounded border p-1 text-sm"
-            value={group?.id || ""}
-            onChange={(e) => {
-              setActiveGroup(
-                e.target.value
-                  ? { paragraphId: selected, groupId: e.target.value }
-                  : undefined,
-              );
-              setPeekSlide(undefined);
-            }}
-          >
-            <option value="">本段圖片</option>
-            {doc.context.groups.map((g, i) => (
-              <option key={g.id} value={g.id}>
-                圖片 {i + 1}
-                {groupStatus(g) !== "requires_review"
-                  ? " ✓"
-                  : ""}
-                {g.hidden ? "（隱藏）" : ""}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
       {group && asset && assetId ? (
-        <>
-          <div className="mt-3 space-y-3">
-            <a
-              className="block rounded border border-slate-200 p-1 hover:border-blue-400"
-              title="在新分頁開啟原圖"
-              href={`${base}/assets/${assetId}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <p className="mb-1 text-[11px] font-medium text-slate-500">原圖</p>
-              <div className="relative">
-              <img
-                className="w-full rounded"
-                alt="影片中的原始投影片"
-                src={`${base}/assets/${assetId}`}
-              />
-                {asset.source_material?.human_review && asset.source_material.bbox_space === "normalized_xyxy_1000" && !asset.manual_resolution && asset.source_material.human_review.questions.map((issue,i)=><span key={i}
-                  aria-label={`待裁決位置 ${i+1}`} className="pointer-events-none absolute border-2 border-amber-500 bg-amber-200/10"
-                  style={{left:`${issue.bbox[0]/10}%`,top:`${issue.bbox[1]/10}%`,width:`${(issue.bbox[2]-issue.bbox[0])/10}%`,height:`${(issue.bbox[3]-issue.bbox[1])/10}%`}}>
-                  <span className="absolute left-0 top-0 bg-amber-100 px-1 text-xs text-amber-950">{i+1}</span>
-                </span>)}
-              </div>
-            </a>
-            {asset.svg_path && (
-              <details className="rounded border border-slate-200 p-2 text-xs text-slate-500">
-                <summary className="cursor-pointer">歷史重建附件（非原圖）</summary>
-              <a
-                className="block rounded border border-slate-200 bg-white p-1 hover:border-blue-400"
-                title="在新分頁開啟白底 SVG"
-                href={`${base}/assets/${assetId}/svg`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <p className="mb-1 text-[11px] font-medium text-slate-500">歷史 SVG</p>
-                <span className="underline">開啟歷史附件</span>
-              </a>
-              </details>
-            )}
-          </div>
-          {group.reason && (
-            <p className="mt-2 rounded bg-slate-50 p-2 text-xs text-slate-700">
-              {group.reason}
-            </p>
-          )}
-          <p className="mt-2 text-xs text-slate-500">
-            影片時間{" "}
-            {stamp(doc.context.occurrences[shownSlide!].time_ms || 0)} ·
-            原始畫面 · {group.member_ids.length} 個逐步狀態
-          </p>
-          <div
-            className="my-3 flex flex-wrap gap-2"
-            aria-label="本組逐步畫面"
-          >
-            {group.member_ids.map((sid, i) => (
-              <button
-                key={sid}
-                className={`rounded border p-1 ${shownSlide === sid ? "border-blue-600" : "border-slate-200"}`}
-                title={`查看中間畫面 ${i + 1}`}
-                onClick={() => setPeekSlide(sid)}
-              >
-                <img
-                  className="h-10 w-16 object-contain"
-                  alt={`中間畫面 ${i + 1}`}
-                  src={`${base}/assets/${doc.context.occurrences[sid].asset_id}`}
-                />
-              </button>
+        <SlideDetail
+          imageUrl={`${base}/assets/${assetId}`}
+          markdown={asset.source_material ? slideText : asset.visible_text}
+          imageOverlays={pendingMaterialReview && asset.source_material?.bbox_space === "normalized_xyxy_1000" &&
+            asset.source_material.human_review?.questions.map((issue,i)=>(
+              <span key={i} aria-label={`待裁決位置 ${i+1}`}
+                className="pointer-events-none absolute border-2 border-amber-500 bg-amber-200/10"
+                style={{left:`${issue.bbox[0]/10}%`,top:`${issue.bbox[1]/10}%`,width:`${(issue.bbox[2]-issue.bbox[0])/10}%`,height:`${(issue.bbox[3]-issue.bbox[1])/10}%`}}>
+                <span className="absolute left-0 top-0 bg-amber-100 px-1 text-xs text-amber-950">{i+1}</span>
+              </span>
             ))}
-          </div>
-          <button
-            className={button}
-            onClick={() => {
-              if (inline) {
-                setInlineSlideOpen(false);
-                setMobileMediaOpen(true);
-                requestAnimationFrame(() => video.current?.scrollIntoView({ block: "center" }));
-              }
-              if (video.current) {
-                clearTimeout(boundaryTimer.current);
-                contextPlayback.current = true;
-                playbackParagraph.current = selected;
-                video.current.currentTime =
-                  (doc.context.occurrences[shownSlide!].time_ms || 0) /
-                  1000;
-                void video.current.play();
-              }
-            }}
-          >
-            觀看此畫面在原片的上下文
-          </button>
-          <label className="mt-3 block text-sm">
-            本組代表畫面
-            <select
-              disabled={disabled}
-              className="mt-1 w-full rounded border p-2"
-              value={group.slide_id}
-              onChange={(e) => {
-                setPeekSlide(undefined);
-                modifyGroup({
-                  kind: "representative",
-                  id: group.id,
-                  slide_id: e.target.value,
-                });
-              }}
-            >
-              {group.member_ids.map((sid, i) => (
-                <option key={sid} value={sid}>
-                  畫面 {i + 1} · {sid}
-                </option>
+          review={pendingMaterialReview ? (
+            <div className="space-y-2 rounded border border-amber-300 bg-amber-50 p-3">
+              <p className="text-sm font-semibold">待人工核對</p>
+              {asset.source_material?.human_review?.questions.map((issue,i)=>(
+                <p key={i} className="text-sm">{i+1}. {issue.quote && <q>{issue.quote}</q>} {issue.reason}</p>
               ))}
-            </select>
-          </label>
-          <label className="mt-3 block text-sm">
-            放在此段之前
-            <select
-              disabled={disabled}
-              className="mt-1 w-full rounded border p-2"
-              value={group.before_paragraph_id || ""}
-              onChange={(e) =>
-                modifyGroup({
-                  kind: "placement",
-                  id: group.id,
-                  paragraph_id: e.target.value,
-                })
-              }
-            >
-              <option value="" disabled>
-                尚未指定
-              </option>
-              {spokenRows.map((p) => (
-                <option key={p.index} value={p.index}>
-                  {stamp(
-                    doc.context.paragraph_bindings[p.index]?.start_ms,
-                  )}{" "}
-                  · {p.text.slice(0, 30)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="mb-2 mt-4 text-sm font-medium">
-            {asset.source_material ? "投影片文字（非口述）" : "投影片文字（非口述；修改自動儲存）"}
-          </p>
-          {asset.fidelity_review?.repaired && groupStatus(group) === "requires_review" && (
-            <div className="mb-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
-              <p className="font-semibold">
-                AI 已依原圖自動修正錯字，請對照原圖核對：
-              </p>
-              <p className="mt-1">{asset.fidelity_review.summary}</p>
-              {asset.fidelity_review.issues &&
-                asset.fidelity_review.issues.length > 0 && (
-                  <ul className="mt-1 list-disc pl-4">
-                    {asset.fidelity_review.issues.map((issue, idx) => (
-                      <li key={idx}>{issue}</li>
-                    ))}
-                  </ul>
-                )}
-              {asset.fidelity_review.before_text && (
-                <div className="mt-2 rounded bg-white p-1.5">
-                  <ReviewTextDiff
-                    before={asset.fidelity_review.before_text}
-                    after={asset.visible_text}
-                  />
-                </div>
-              )}
+              {asset.source_material?.markdown && <label className="block text-sm">
+                Markdown
+                <textarea aria-label="人工裁決後的投影片文字" disabled={disabled} rows={8}
+                  className="mt-1 w-full rounded border bg-white p-2"
+                  value={sourceResolutionText[assetId] ?? asset.source_material.markdown.reviewed.markdown}
+                  onChange={e=>setSourceResolutionText(old=>({...old,[assetId]:e.target.value}))} />
+              </label>}
+              <div className="flex flex-wrap gap-2">
+                {asset.source_material?.markdown && <button className={button} disabled={disabled}
+                  onClick={()=>void resolveSlide(assetId,"confirm_markdown")}>確認裁決後文字</button>}
+                <button className={button} disabled={disabled}
+                  onClick={()=>void resolveSlide(assetId,"use_original_png")}>裁決通過，僅使用原圖</button>
+              </div>
             </div>
-          )}
-          {asset.source_material ? (
-            <div className="space-y-3" aria-label="原圖與覆核文字">
-              {slideText != null && asset.source_material.markdown ? <>
-                <div className="prose prose-sm max-w-none rounded border bg-stone-50 p-3">
-                  <ReactMarkdown remarkPlugins={[remarkGfm, remarkSlideColors]} components={{img: ({alt}) => <span>{alt}</span>, a: ({children}) => <span>{children}</span>}} skipHtml>{slideText}</ReactMarkdown>
-                </div>
-                <details className="rounded border p-2 text-xs text-stone-600">
-                  <summary className="cursor-pointer">查看 Markdown 原文（含標色標記）</summary>
-                  <pre aria-label="Markdown 原文（含標色標記）" className="mt-2 whitespace-pre-wrap break-words rounded bg-stone-50 p-2">{slideText}</pre>
-                </details>
-                <details className="rounded border p-2 text-xs text-stone-600">
-                  <summary className="cursor-pointer">初稿與覆核差異</summary>
-                  <ReviewTextDiff before={asset.source_material.markdown.draft.markdown} after={asset.source_material.markdown.reviewed.markdown} />
-                  {asset.source_material.markdown.reviewed.changes.map((change, i) => <p key={i} className="mt-2">{change.reason}</p>)}
-                </details>
-              </> : <p className="rounded bg-stone-50 p-3 text-sm">此頁直接使用原始圖片，保留圖中的線條、標色和對應關係。</p>}
-              {asset.source_material.human_review && !asset.manual_resolution && !group.hidden && <div className="rounded border border-amber-300 bg-amber-50 p-3">
-                <p className="text-sm font-semibold text-amber-950">關鍵疑點待人工裁決，尚未交給論證層</p>
-                <label className="mt-2 block text-sm">人工裁決後的文字
-                  <textarea aria-label="人工裁決後的投影片文字" disabled={disabled} rows={8} className="mt-1 w-full rounded border bg-white p-2"
-                    value={sourceResolutionText[assetId] ?? asset.source_material.markdown?.reviewed.markdown ?? ""}
-                    onChange={e=>setSourceResolutionText(old=>({...old,[assetId]:e.target.value}))} />
-                </label>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <button className={button} disabled={disabled} onClick={()=>void resolveSlide(assetId,"confirm_markdown")}>確認裁決後文字</button>
-                  <button className={button} disabled={disabled} onClick={()=>void resolveSlide(assetId,"use_original_png")}>裁決通過，僅使用原圖</button>
-                </div>
-              </div>}
-              {asset.source_material.uncertainties.length > 0 && <div className="rounded border border-stone-200 p-3 text-xs">
-                <p className="font-medium">{asset.manual_resolution ? "已裁決的歷史疑點" : "來源註記（原圖完整保留）"}</p>
-                <ol className="mt-2 list-decimal space-y-2 pl-4">{asset.source_material.uncertainties.map((issue, i) => <li key={i}>{issue.quote && <q>{issue.quote}</q>} {issue.reason}</li>)}</ol>
-              </div>}
+          ) : groupStatus(group) === "requires_review" ? (
+            <div className="space-y-2">
+              <p className="text-sm text-amber-900">{doc.slide_review_status?.[group.id]?.reason || "此投影片需人工核對"}</p>
+              <div className="flex flex-wrap gap-2">
+                <button disabled={disabled} className={button}
+                  onClick={()=>void confirm("group_review",group.id,"confirmed")}>確認投影片</button>
+                <button disabled={disabled} className={button}
+                  onClick={()=>void confirm("group_review",group.id,"question")}>有疑問</button>
+              </div>
             </div>
-          ) : asset.content ? (
-          <textarea
-            key={assetId}
-            aria-label="投影片文字"
-            disabled={disabled}
-            value={ocrText(asset.content!.text_regions)}
-            className="mb-2 w-full rounded border p-2 text-sm"
-            rows={Math.max(
-              6,
-              Math.min(
-                16,
-                ocrText(asset.content!.text_regions).split("\n").length,
-              ),
-            )}
-            onChange={(e) => editOCR(assetId, e.target.value)}
-          />
           ) : null}
-          <label className="mt-2 flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              disabled={disabled}
-              checked={group.hidden}
-              onChange={(e) =>
-                modifyGroup({
-                  kind: "hidden",
-                  id: group.id,
-                  hidden: e.target.checked,
-                  reason:
-                    group.reason || "重複或不適合閱讀展示，保留來源",
-                })
-              }
-            />{" "}
-            在閱讀版隱藏（來源仍保留）
-          </label>
-          <label className="mt-2 block text-xs">
-            本組處置原因
-            <textarea
-              disabled={disabled}
-              className="mt-1 w-full rounded border p-2 text-sm"
-              value={group.reason}
-              onChange={(e) =>
-                modifyGroup({
-                  kind: "hidden",
-                  id: group.id,
-                  hidden: group.hidden,
-                  reason: e.target.value,
-                })
-              }
-            />
-          </label>
-          <p className="my-3 text-xs text-slate-500">
-            {groupStatus(group) === "automatic" ? "自動處理，無需逐張確認。" + (doc.slide_review_status?.[group.id]?.reason || "原圖、SVG 及閱讀位置的版本均已核實。") : groupStatus(group) === "confirmed" ? "本組已由人工確認。" : "此組需人工核對：" + (doc.slide_review_status?.[group.id]?.reason || "缺少自動核對證據或內容已改動")}
-          </p>
-          <div className="flex gap-2">
-            {groupStatus(group) === "requires_review" && !(asset.source_material?.human_review && !asset.manual_resolution && !group.hidden) && <button
-              disabled={disabled || !group.reason.trim()}
-              className={button}
-              onClick={() =>
-                void confirm("group_review", group.id, "confirmed")
-              }
-            >
-              確認本組處置
-            </button>}
-            <button
-              disabled={disabled}
-              className={button}
-              onClick={() =>
-                void confirm("group_review", group.id, "question")
-              }
-            >
-              有疑問
-            </button>
-          </div>
-        </>
+        />
       ) : (
         <p className="py-6 text-sm text-slate-500">本段沒有投影片。</p>
       )}
     </section>
   );
+
   return (
     <main
       onCompositionStartCapture={() => {
@@ -2001,7 +1707,6 @@ function TranscriptProofreader({
             const paragraphId = inline ? first.before_paragraph_id : selected;
             if (inline) selectParagraph(paragraphId);
             setActiveGroup({ paragraphId, groupId: first.id });
-            setPeekSlide(undefined);
             setInlineSlideOpen(inline);
             if (!inline) setMobileMediaOpen(true);
             setNavigationTarget({ id: paragraphId, slide: true });
@@ -2369,7 +2074,8 @@ function TranscriptProofreader({
                   .filter(
                     (g) =>
                       !g.hidden &&
-                      g.before_paragraph_id === p.index,
+                      (g.before_paragraph_id === p.index || g.member_ids.some(sid =>
+                        doc.slide_explanation_index?.[sid]?.includes(p.index))),
                   )
                   .map((g) => {
                     const thumbAid = doc.context.occurrences[g.slide_id]?.asset_id;
@@ -2396,7 +2102,7 @@ function TranscriptProofreader({
                             alt="投影片錨點"
                             src={`${base}/assets/${thumbAid}`}
                           />{" "}
-                          本段投影片 · 檢視原圖與文字
+                          {g.before_paragraph_id === p.index ? "投影片插入位置" : "本段關聯投影片"} · 檢視原圖與文字
                           {groupStatus(g) === "requires_review" && (
                             <span className="ml-auto rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
                               需人工核對
