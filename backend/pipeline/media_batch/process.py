@@ -21,7 +21,11 @@ def create_refresh(store,manifest,config,actor):
     prepared=[]
     for job in jobs:
         out=Path(cfg['artifact_root'])/key(job)[:24]
-        plan=prepare(cfg['review_root'],job['item'],out,actor,source_run=job.get('source_run'),reuse_materials=job.get('reuse_materials'))
+        if job.get('refresh_explanations'):
+            from backend.pipeline.slide_binding_refresh import prepare as prepare_bindings
+            plan=prepare_bindings(cfg['review_root'],job['item'],out,actor)
+        else:
+            plan=prepare(cfg['review_root'],job['item'],out,actor,source_run=job.get('source_run'),reuse_materials=job.get('reuse_materials'))
         with store.connection() as c:
             prior=c.execute('SELECT id,source_sha FROM media_ingest.recordings WHERE item=%s',(job['item'],)).fetchone()
         sha=plan['source_video_sha256'] or (prior['source_sha'] if prior else key([job['item'],[(e['event_id'],e['image_sha256']) for e in plan['events']]]))
@@ -29,7 +33,8 @@ def create_refresh(store,manifest,config,actor):
         info={'source_sha':sha,'source':str(out/'refresh-plan.json'),'source_snapshot_sha256':file_sha(out/'refresh-plan.json'),'video':True,'duration':0,'bytes':0,
               'source_identity_kind':'video_sha256' if plan['source_video_sha256'] else 'existing_png_set'}
         prepared.append({'item':job['item'],'info':info,'recording':prior['id'] if prior else 'R-'+key([job['item'],sha])[:24],
-                         'wanted':['slides'],'out':str(out),'binding':key(plan)})
+                         'wanted':['slides'],'out':str(out),'binding':key(plan),
+                         'slide_binding_refresh':bool(job.get('refresh_explanations'))})
     cfg['scope']=prepared;batch=store.batch(cfg)
     with store.connection() as c:
         for e in prepared:
@@ -99,6 +104,10 @@ def execute(stage,payload):
     if payload['config']['implementation']!=implementation():raise Conflict('Frozen implementation changed')
     out=Path(payload['out'])
     if stage=='slides':
+        if payload.get('slide_binding_refresh'):
+            from backend.pipeline.slide_binding_refresh import execute as refresh_bindings
+            return refresh_bindings(read_json(out/'refresh-plan.json'),out,max_calls=payload['config']['max_calls'],
+                budget_usd=payload['config']['budget_usd'],offline=payload['config'].get('offline',False))
         return refresh(read_json(out/'refresh-plan.json'),out,max_calls=payload['config']['max_calls'],
                        budget_usd=payload['config']['budget_usd'],offline=payload['config'].get('offline',False))
     if stage=='delivery':

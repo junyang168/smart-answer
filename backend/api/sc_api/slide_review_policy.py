@@ -41,10 +41,12 @@ def slide_review_status(store, item, rows, context, *, committed_imports=None):
         pid = g.get('before_paragraph_id')
         target={'group':g,'assets':{aid:c['visual_assets'][aid].get('source_material') or c['visual_assets'][aid].get('content') for aid in assets}}
         return digest({'target': target,
-            'occurrences': {sid: c['occurrences'][sid] for sid in ids},
-            'assets': {aid: {k:v for k,v in c['visual_assets'][aid].items() if k!='manual_resolution'} for aid in assets},
-            'paragraph': next((r for r in script if r['index'] == pid), None),
-            'binding': c['paragraph_bindings'].get(pid)})
+            # Oral revisions invalidate semantic explanation proofs, not an
+            # unchanged image/material/placement review. Those proofs have
+            # their own SHA checks in resolve_explanation_bindings.
+            'occurrences': {sid: {k:v for k,v in c['occurrences'][sid].items()
+                                 if k!='explanation_binding'} for sid in ids},
+            'assets': {aid: {k:v for k,v in c['visual_assets'][aid].items() if k!='manual_resolution'} for aid in assets}})
 
     def eligible(c, g, *, allow_pending=False):
         if g.get('hidden') or not g.get('before_paragraph_id'):

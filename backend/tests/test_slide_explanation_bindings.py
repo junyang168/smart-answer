@@ -87,3 +87,14 @@ def test_native_import_preserves_explicit_explanation_but_never_promotes_placeme
         rows,c=store.load(item)
         c['occurrences'][occ['event_id']]['explanation_binding']['reason']='未經匯入的新解釋'
         assert occ['event_id'] not in resolve_explanation_bindings(item,rows,c,committed_slide_imports(store,item))
+
+
+def test_oral_edit_retains_unchanged_image_review_but_invalidates_explanation(setup,tmp_path):
+    store,root,rows,c,pid=legacy_import(setup,tmp_path)
+    assert store.slide_review_status('講道 test',rows,c)['g-e-00']['status']=='automatic'
+    changed=copy.deepcopy(rows);next(r for r in changed if r['index']==pid)['text']+=' 校對後的新文字'
+    timing=copy.deepcopy(c);timing['paragraph_bindings'][pid]['start_ms']+=1
+    assert store.slide_review_status('講道 test',changed,timing)['g-e-00']['status']=='automatic'
+    assert 'e-00' not in resolve_explanation_bindings('講道 test',changed,timing,committed_slide_imports(store,'講道 test'))
+    moved=copy.deepcopy(timing);next(g for g in moved['groups'] if g['id']=='g-e-00')['before_paragraph_id']=rows[1]['index']
+    assert store.slide_review_status('講道 test',changed,moved)['g-e-00']['status']=='requires_review'

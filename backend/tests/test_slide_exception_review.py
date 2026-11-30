@@ -70,7 +70,8 @@ def test_auto_review_invalidates_changed_evidence_or_binding(setup,change):
         if change=='audit':c['visual_assets'][aid]['fidelity_review']['status']='needs_review'
         atomic(store.folder(ITEM)/'context.json',c)
         atomic(root/'script_review'/f'{ITEM}.json',rows)
-    assert store.document('a',ITEM)['slide_review_status'][gid]['status']=='requires_review'
+    expected='automatic' if change=='paragraph' else 'requires_review'
+    assert store.document('a',ITEM)['slide_review_status'][gid]['status']==expected
 
 
 def test_negative_fidelity_and_legacy_sources_remain_manual(setup):
