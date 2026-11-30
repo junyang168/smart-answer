@@ -93,3 +93,29 @@ def test_maintenance_authority_cannot_be_reused_after_source_revision(setup,tmp_
     rows[0]['text']+=' corrected';store.commit(ITEM,'a','new-source-for-maintenance',{},rows,c,'edit')
     with pytest.raises(PermissionError):
         refresh.prepare(root,ITEM,tmp_path/'stale-authority','a',event_ids=['e-00'],multi_paragraph=True,maintenance_authority=authority)
+
+
+def test_existing_event_semantic_refresh_keeps_non_displayed_build_edges(setup,tmp_path,monkeypatch):
+    store,root,out,old_plan,calls=prepared(setup,tmp_path,monkeypatch)
+    rows,before=store.load(ITEM)
+    pid=str(next(p['index'] for p in rows if p.get('text')))
+    class Adapter:
+        provider='openai';model='gpt-6.1-sol';config={}
+        def contents(self,ids,paths):self.ids=ids;return [{'role':'user','content':[]}]
+        def generate(self,*args):
+            calls.append(self.ids)
+            return {'model':self.model,'transport':'codex_subscription','answer':{'results':[
+                {'event_id':sid,'category':'redundant_build','important':False,
+                 'explained_paragraphs':[{'paragraph_id':pid,'reason':'This build starts the argument explained here'}],
+                 'alignment_uncertainties':[],'helps_reader_understand':'','cross_channel_notes':''}
+                for sid in self.ids]}}
+        def text(self,raw):return json.dumps(raw['answer'])
+        def usage(self,raw):return {'estimated_usd_upper':0}
+    monkeypatch.setattr(align,'_prepare_adapter',lambda *a:Adapter())
+    out=tmp_path/'multi-refresh'
+    plan=refresh.prepare(root,ITEM,out,'a',event_ids=['e-00'],multi_paragraph=True)
+    receipt=refresh.execute(plan,out,max_calls=1,budget_usd=1)
+    after_rows,after=store.load(ITEM)
+    assert after_rows==rows and after['groups']==before['groups'] and after['reviews']==before['reviews']
+    assert after['occurrences']['e-00']['explanation_binding']['bindings'][0]['paragraph_id']==pid
+    assert receipt['pending']==0 and len(calls)==1

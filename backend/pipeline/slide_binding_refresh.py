@@ -139,7 +139,7 @@ def apply(plan,out,decisions):
     for b in decisions['bindings']:
         binding=b.get('explanation_binding') or {};members=explanation_members(binding)
         proof=members[0].get('provenance',{}) if members else {}
-        if not b.get('important') or not binding or b.get('alignment_uncertainties'):
+        if (not plan.get('multi_paragraph') and not b.get('important')) or not binding or b.get('alignment_uncertainties'):
             raise ValueError('Explanation remains unresolved; never inferred from a picture confirmation')
         folder=out/'alignment/calls'/proof.get('request_sha256','missing')
         raw=read_json(folder/'response.json');req=read_json(folder/'request.json');state=read_json(folder/'state.json')
@@ -180,7 +180,8 @@ def apply(plan,out,decisions):
             occ=c['occurrences'][sid];asset=c['visual_assets'][occ['asset_id']]
             if file_sha(store.root/asset['image'])!=asset['image_sha256']:raise ValueError('Live PNG changed')
             binding=b.get('explanation_binding')
-            if not b.get('important') or not valid_explanation_binding(binding,item,sid,occ,asset,visible,c['paragraph_bindings']):
+            if ((not plan.get('multi_paragraph') and not b.get('important'))
+                    or not valid_explanation_binding(binding,item,sid,occ,asset,visible,c['paragraph_bindings'])):
                 raise ValueError('Explanation remains unresolved; retained for source adjudication, never inferred from placement')
             updated['occurrences'][sid]['explanation_binding']=copy.deepcopy(binding)
         assert updated['groups']==c['groups'] and updated['reviews']==c['reviews']

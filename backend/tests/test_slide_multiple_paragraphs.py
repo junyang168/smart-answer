@@ -81,7 +81,8 @@ def test_multi_model_answer_rejects_invalid_edges_before_import(setup,tmp_path,m
     assert store.load(ITEM)[0]==rows
 
 
-def test_noncontiguous_edges_and_one_paragraph_using_two_events(tmp_path,monkeypatch):
+@pytest.mark.parametrize('important',[True,False])
+def test_noncontiguous_edges_and_one_paragraph_using_two_events(tmp_path,monkeypatch,important):
     from backend.tests.test_slide_editor_alignment import _write_fake_evidence
     ev=_write_fake_evidence(tmp_path);data=read_json(ev/'slide_evidence.json')
     data['occurrences'].append({**data['occurrences'][0],'event_id':'e-01','time_ms':245000})
@@ -92,15 +93,17 @@ def test_noncontiguous_edges_and_one_paragraph_using_two_events(tmp_path,monkeyp
         model='gpt-6.1-sol';provider='openai';config={}
         def contents(self,ids,paths):return [{'role':'user','content':[]}]
         def generate(self,contents):return {'results':[{
-            'event_id':sid,'category':'exegetical_evidence_text','important':True,
+            'event_id':sid,'category':'exegetical_evidence_text' if important else 'redundant_build','important':important,
             'explained_paragraphs':[{'paragraph_id':pid,'reason':'direct explanation'} for pid in pids],
-            'alignment_uncertainties':[],'helps_reader_understand':'explanation','cross_channel_notes':''}
+            'alignment_uncertainties':[],'helps_reader_understand':'explanation' if important else '', 'cross_channel_notes':''}
             for sid,pids in [('e-00',['1','3']),('e-01',['2','3'])]]}
         def text(self,raw):return json.dumps(raw)
         def usage(self,raw):return {'estimated_usd_upper':0}
     monkeypatch.setattr(align,'_prepare_adapter',lambda *a:Adapter())
     result=align.align_and_filter_important_slides(ev,script,tmp_path/'aligned',provider='openai',multi_paragraph=True)
     edges=[[e['paragraph_id'] for e in explanation_members(b['explanation_binding'])] for b in result['bindings']]
+    assert all(b['important']==important for b in result['bindings'])
+    assert all(b['source_role']==('visual_source_candidate' if important else 'excluded') for b in result['bindings'])
     assert edges==[['1','3'],['2','3']]  # no interval-fill or same-image event conflation
 
 
