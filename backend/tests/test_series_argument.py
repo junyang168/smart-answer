@@ -132,3 +132,15 @@ def test_a_refutation_only_its_own_unit_supports_is_demoted_to_its_claim():
     kept, out, demoted = s.demote(nodes, edges, CLAIMS)
     assert "R1" not in kept and demoted == ["R1"]
     assert [(e["from_id"], e["to_id"]) for e in out] == [("A1", "Q"), ("U03/C002", "A1"), ("U01/C002", "A1")]
+
+
+def test_verify_relabels_an_explicit_edge_his_words_do_not_connect():
+    from backend.pipeline import series_argument_verify as v
+    series = {"edges": [{"from_id": "U01/C001", "to_id": "A1", "attribution": "explicit"},
+                        {"from_id": "U02/C001", "to_id": "A1", "attribution": "explicit"}]}
+    result = {"all": [{"edge_id": "E01", "final": {"attribution_ok": False}, "judge": "claude"},
+                      {"edge_id": "E02", "final": {"attribution_ok": True}, "judge": "gpt"}]}
+    changes = v.relabel_attribution(series, result)
+    assert [e["attribution"] for e in series["edges"]] == ["editorial", "explicit"]
+    assert changes == [{"edge_id": "E01", "from": "U01/C001", "to": "A1", "before": "explicit",
+                        "after": "editorial", "judge": "claude"}]

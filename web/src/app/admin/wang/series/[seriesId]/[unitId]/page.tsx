@@ -378,6 +378,12 @@ function UnitReviewView({ unit, reload }: { unit: UnitDetail; reload: () => void
     sideComponents.find((c) => c.nodeIds.has(selectedId)) ??
     primaryComp;
 
+  // The series argument links here with ?node=C003 to open that Claim (#889).
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get("node");
+    if (wanted && nodes[wanted]) setSelectedId(wanted);
+  }, [nodes]);
+
   // Keep selectedId valid if unit changes
   useEffect(() => {
     if (primaryComp && (!selectedId || !nodes[selectedId])) {

@@ -7,6 +7,7 @@ The only write is appending an owner acceptance ruling under ``DATA_BASE_PATH / 
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -408,6 +409,65 @@ def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
         ],
         "units": unit_rows,
         "non_argument_shells": non_arg_rows,
+        "series_argument": _series_argument(
+            folder, {s["source_id"]: _short_lecture_label(s["source_id"], s["lecture"]) for s in seg.get("sources", [])}),
+    }
+
+
+def _series_argument(folder: Path, src_by_sid: dict[str, str]) -> Optional[dict[str, Any]]:
+    """The series argument candidate (#889): question, cross-unit Claims, edges to unit Claims.
+
+    ``stale`` lists units whose ``unit-argument.json`` changed since it was generated."""
+    path = folder / "series-argument.json"
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    verify_path = folder / "series-verify.json"
+    verdicts: dict[tuple[str, str], dict[str, Any]] = {}
+    verified_sha = None
+    if verify_path.exists():
+        vd = json.loads(verify_path.read_text(encoding="utf-8"))
+        verified_sha = vd.get("series_argument_sha256_after") or vd.get("series_argument_sha256")
+        for r in vd.get("all", []):
+            verdicts[(r["from"], r["to"])] = {"verdict": r["final"]["verdict"], "detail": r["final"]["detail"],
+                                              "judge": r["judge"]}
+    current_sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    stale = []
+    for uid, sha in (data.get("unit_sha256") or {}).items():
+        unit_file = folder / "units" / uid / "unit-argument.json"
+        if not unit_file.exists() or hashlib.sha256(unit_file.read_bytes()).hexdigest() != sha:
+            stale.append(uid)
+    sentences = data.get("sentences", {})
+
+    def quote(ids: list[str]) -> list[dict[str, Any]]:
+        out = []
+        for x in ids:
+            row = sentences.get(x)
+            if row:
+                out.append({"text": row["text"], "lecture": src_by_sid.get(row["source_id"], row["source_id"]),
+                            "start_ms": row.get("start_ms"), "unit": row.get("unit")})
+        return out
+
+    nodes = {k: {"statement": n["statement"], "kind": n["kind"], "existing_claim": n.get("existing_claim") or "",
+                 "words": quote(n["at"])} for k, n in data["series_claims"].items()}
+    units = data.get("unit_claims", {})
+    edges = []
+    for e in data["edges"]:
+        a = e["from_id"]
+        edges.append({"from_id": a, "to_id": e["to_id"], "relation": e["relation"], "reason": e["reason"],
+                      "attribution": e["attribution"], "words": quote(e["at"]),
+                      "unit": units[a]["unit"] if a in units else None,
+                      "statement": units[a]["statement"] if a in units else nodes.get(a, {}).get("statement", ""),
+                      "check": verdicts.get((a, e["to_id"]))})
+    return {
+        "status": data.get("status"),
+        "question": {"statement": data["question"]["statement"],
+                     "existing_claim": data["question"].get("existing_claim") or "",
+                     "words": quote(data["question"]["at"])},
+        "nodes": nodes,
+        "edges": edges,
+        "stale_units": stale,
+        "verified": verified_sha == current_sha,
     }
 
 
