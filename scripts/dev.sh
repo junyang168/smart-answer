@@ -239,7 +239,7 @@ do_start() {
     "${LABEL}" "$WEB_PORT" "$API_PORT"
 
   if [[ -z "${TRANSCRIPT_REVIEW_ACTION_SECRET:-}" && -f "$WEB_DIR/.env.local" ]]; then
-    TRANSCRIPT_REVIEW_ACTION_SECRET="$(grep -E '^TRANSCRIPT_REVIEW_ACTION_SECRET=' "$WEB_DIR/.env.local" | tail -n1 | cut -d= -f2- | tr -d '"'\''')"
+    TRANSCRIPT_REVIEW_ACTION_SECRET="$( (grep -E '^TRANSCRIPT_REVIEW_ACTION_SECRET=' "$WEB_DIR/.env.local" || true) | tail -n1 | cut -d= -f2- | tr -d '"'\''')"
     export TRANSCRIPT_REVIEW_ACTION_SECRET
   fi
   SMART_ANSWER_DEV_NO_LOGIN=1 "$BACKEND_PYTHON" -m uvicorn backend.api.main:app \
