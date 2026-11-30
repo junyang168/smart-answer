@@ -11,7 +11,7 @@ from backend.pipeline.slide_transcript_prompt_calibration import grade, summary
 
 POLICY = flow.CANDIDATE_POLICY
 PROMPT_PATH = flow.CANDIDATE_PROMPT_PATH
-REVIEW = flow.REVIEW_V2
+REVIEW = flow.REVIEW_V3
 MAX_CALLS = 48
 BUDGET = 7.50
 
@@ -25,6 +25,19 @@ def check_inputs(out):
         raise ValueError('Exact owner-approved Key required')
     if data['audio_inputs'] or data['production_writes'] or len(data['cases'])!=24:
         raise ValueError('Only the frozen 24 text/PNG cases are authorized')
+    authority_path=out/'round-authority.json'
+    if authority_path.exists():
+        authority=read_json(authority_path);parent=Path(authority['parent_root']).resolve()
+        if (authority.get('scope')!='one_round' or not authority.get('owner_instruction')
+                or not out.resolve().is_relative_to(parent/'rounds')
+                or authority['parent_receipt_sha256']!=file_sha(parent/'receipt.json')
+                or authority['parent_key_approval_sha256']!=file_sha(parent/'key-approved.json')
+                or file_sha(out/'input.json')!=file_sha(parent/'input.json')
+                or file_sha(out/'key-draft.json')!=file_sha(parent/'key-draft.json')):
+            raise ValueError('Follow-up round authority or original Key changed')
+        states=[read_json(p)['status'] for p in (parent/'model/calls').glob('*/state.json')]
+        if not states or any(state!='complete' for state in states):
+            raise ValueError('Follow-up cannot bypass unresolved parent calls')
     keys={k['case_id']:k for k in key['cases']}
     if len(keys)!=24 or len({c['id'] for c in data['cases']})!=24:raise ValueError('Duplicate/missing case')
     for case in data['cases']:
@@ -71,8 +84,8 @@ def grade_saved(out):
         'results':eligible,'withheld_paragraphs':withheld,'production_writes':0,'new_model_calls':0,
         'source_receipt_sha256':file_sha(out/'receipt.json'),
         'grading_policy':'actual-whole-paragraph-write-set.v1',
-        'original_scoring_limitation':'Original review-report graded approved subsets; this audit applies the unchanged production all-or-none paragraph rule.'}
-    report['adoption_passed']=all(report[phase]['missing']==report[phase]['extra']==report[phase]['ambiguities_missing']==0 for phase in ('generated','eligible'))
+        'original_scoring_limitation':('Original review-report graded approved subsets; this audit applies the unchanged production all-or-none paragraph rule.' if read_json(out/'receipt.json')['policy']=='slide-transcript-refinement.v2' else None)}
+    report['adoption_passed']=all(report[phase]['missing']==report[phase]['extra']==report[phase]['ambiguities_missing']==report[phase]['unnecessary_human']==report[phase]['clean_corrupted']==report[phase]['ambiguity_edits']==0 for phase in ('generated','eligible'))
     flow.immutable(out/'audit-report.json',report);return report
 
 
@@ -92,7 +105,7 @@ def run(out,database_url,source):
                Path('backend/pipeline/slide_pilot_models.py'),Path('backend/pipeline/codex_subscription_client.py'),
                Path('backend/pipeline/media_model_calls.py')]
         cfg={'pipeline':'slide-master-calibration.v1','capacity_root':capacity,'max_calls':MAX_CALLS,'budget_usd':BUDGET,
-             'artifact_root':str(out),'input_sha256':file_sha(out/'input.json'),'key_sha256':file_sha(out/'key-approved.json'),
+             'artifact_root':str(out),'round_authority_sha256':file_sha(out/'round-authority.json'),'input_sha256':file_sha(out/'input.json'),'key_sha256':file_sha(out/'key-approved.json'),
              'source':str(source),'code_sha256s':{p.name:file_sha(p) for p in paths},
              'prompt_sha256':file_sha(PROMPT_PATH),'review_prompt_sha256':object_sha(REVIEW)}
         flow.immutable(out/'intent.json',cfg)

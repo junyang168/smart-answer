@@ -3,7 +3,7 @@ import copy
 import hashlib
 from pathlib import Path
 from backend.pipeline.slide_change_pilot import read_json,save_json,file_sha,object_sha
-from backend.pipeline.transcript_correction_contract import packet,validate,postimage,SCHEMA,REVIEW as REVIEW_V1,REVIEW_V2,REVIEW_SCHEMA,review_validate,reviewed_answer
+from backend.pipeline.transcript_correction_contract import packet,validate,postimage,SCHEMA,REVIEW as REVIEW_V1,REVIEW_V2,REVIEW_V3,REVIEW_SCHEMA,review_validate,reviewed_answer
 from backend.pipeline.slide_material_source import build_slide_material_package
 from backend.pipeline.source_projection import spoken_source_rows,SOFT_DELETION
 from backend.api.sc_api.transcript_review import ReviewStore,digest,ReviewError
@@ -12,17 +12,17 @@ from backend.pipeline.slide_explanation_bindings import resolve_explanation_bind
 from backend.pipeline.media_model_calls import saved_call
 from backend.pipeline.slide_pilot_models import VisionReviewer
 
-# v2 remains an evaluated candidate until its owner-keyed adoption gate passes.
+# New prompts remain evaluated candidates until its owner-keyed adoption gate passes.
 POLICY='slide-transcript-refinement.v1'
 REVIEW=REVIEW_V1
-CANDIDATE_POLICY='slide-transcript-refinement.v2'
+CANDIDATE_POLICY='slide-transcript-refinement.v3'
 POLICIES=Path(__file__).with_name('policies')
 PROMPT_PATH=POLICIES/'slide_transcript_refinement_v1.txt'
-CANDIDATE_PROMPT_PATH=POLICIES/'slide_transcript_refinement_v2.txt'
+CANDIDATE_PROMPT_PATH=POLICIES/'slide_transcript_refinement_v3.txt'
 
 def record_policy(record):
     request=record['generation']['request']
-    for version,review in [('v1',REVIEW_V1),('v2',REVIEW_V2)]:
+    for version,review in [('v1',REVIEW_V1),('v2',REVIEW_V2),('v3',REVIEW_V3)]:
         if request['prompt']==(POLICIES/f'slide_transcript_refinement_{version}.txt').read_text():
             policy='slide-transcript-refinement.'+version
             if request.get('policy',policy)!=policy:raise ValueError('Generation policy label mismatch')
