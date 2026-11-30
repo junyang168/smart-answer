@@ -5,7 +5,7 @@ from pathlib import Path
 from backend.api.sc_api.transcript_review import ReviewStore,digest
 from backend.api.sc_api.slide_review_policy import committed_slide_imports
 from backend.pipeline.slide_change_pilot import read_json,save_json,file_sha,object_sha
-from backend.pipeline.slide_explanation_bindings import resolve_explanation_bindings,valid_explanation_binding
+from backend.pipeline.slide_explanation_bindings import resolve_explanation_bindings,valid_explanation_binding,explanation_members,explanation_coverage
 from backend.pipeline.source_projection import spoken_source_rows
 from backend.pipeline.slide_refresh import authorize,delivery_result,verify_delivery
 from backend.pipeline.slide_editor_alignment import align_and_filter_important_slides
@@ -29,17 +29,26 @@ def stale_events(store,item,rows,context):
     return sorted(visible-set(valid))
 
 
-def prepare(root,item,out,actor):
+def prepare(root,item,out,actor,*,event_ids=None,multi_paragraph=False):
     store=ReviewStore(Path(root));out=Path(out);out.mkdir(parents=True,exist_ok=True)
     path=out/'refresh-plan.json'
     if path.exists():
         plan=read_json(path)
         if (plan.get('policy'),plan['root'],plan['item'],plan['actor'])!=(POLICY,str(store.root.resolve()),item,actor):
             raise ValueError('Binding refresh directory belongs to another input')
+        if (plan.get('multi_paragraph',False),plan.get('requested_event_ids'))!=(multi_paragraph,event_ids):
+            raise ValueError('Refresh mode or selected event scope changed')
         return plan
     with store.lock(item):
         metadata=authorize(store,item,actor);rows,c=store.load(item)
         pending=stale_events(store,item,rows,c)
+        if event_ids is not None:
+            visible={sid for g in c['groups'] if not g.get('hidden') for sid in g['member_ids']}
+            if not event_ids or len(event_ids)!=len(set(event_ids)) or not set(event_ids)<=visible:
+                raise ValueError('Refresh scope includes unknown, duplicate or hidden events')
+            pending=list(event_ids)
+        elif multi_paragraph:
+            raise ValueError('Experimental multi-paragraph mode requires an explicit event scope')
         assets=[]
         for aid,a in c['visual_assets'].items():
             source=(store.root/a['image']).resolve(strict=True)
@@ -55,6 +64,7 @@ def prepare(root,item,out,actor):
         plan={'policy':POLICY,'root':str(store.root.resolve()),'item':item,'actor':actor,
               'version':digest(store.document_value(rows,c)),'metadata_sha256':metadata,
               'source_video_sha256':c.get('source_video_sha256'),'event_ids':pending,
+              'multi_paragraph':multi_paragraph,'requested_event_ids':event_ids,
               'script_sha256':file_sha(store.root/'script_review'/f'{item}.json'),
               'publication_sha256':file_sha(store.root/'script_published'/f'{item}.json')
                    if (store.root/'script_published'/f'{item}.json').exists() else None}
@@ -78,8 +88,9 @@ def apply(plan,out,decisions):
         raise ValueError('Alignment decision changed after saving')
     verify_evidence(plan,out)
     for b in decisions['bindings']:
-        binding=b.get('explanation_binding') or {};proof=binding.get('provenance') or {}
-        if not b.get('important') or not binding:
+        binding=b.get('explanation_binding') or {};members=explanation_members(binding)
+        proof=members[0].get('provenance',{}) if members else {}
+        if not b.get('important') or not binding or b.get('alignment_uncertainties'):
             raise ValueError('Explanation remains unresolved; never inferred from a picture confirmation')
         folder=out/'alignment/calls'/proof.get('request_sha256','missing')
         raw=read_json(folder/'response.json');req=read_json(folder/'request.json');state=read_json(folder/'state.json')
@@ -91,7 +102,15 @@ def apply(plan,out,decisions):
                 or raw.get('model')!='gpt-6.1-sol' or raw.get('transport')!='codex_subscription'):
             raise ValueError('Saved alignment proof is missing, stale or not Sol subscription')
         answer=next((r for r in raw['answer']['results'] if r['event_id']==b['event_id']),None)
-        if not answer or any(answer[k]!=b[k] for k in ('category','important','aligned_paragraph_id','helps_reader_understand','cross_channel_notes')):
+        fields=('category','important','helps_reader_understand','cross_channel_notes')
+        fields+=('explained_paragraphs','alignment_uncertainties') if 'explained_paragraphs' in b else ('aligned_paragraph_id',)
+        if 'explained_paragraphs' in b:
+            if explanation_coverage(binding,read_json(out/'script.json'))!='multi_paragraph_evaluated':
+                raise ValueError('Multi-paragraph coverage source drift')
+            if ([{'paragraph_id':e['paragraph_id'],'reason':e['reason']} for e in members]!=b['explained_paragraphs']
+                    or any(e['provenance']!=proof for e in members)):
+                raise ValueError('Explanation edges differ from actual model answer')
+        if not answer or any(answer[k]!=b[k] for k in fields):
             raise ValueError('Binding differs from actual model answer')
     with store.lock(item):
         prior=store.receipt(item,operation,actor,request)
@@ -139,7 +158,7 @@ def execute(plan,out,*,max_calls,budget_usd,offline=False):
         decisions=read_json(saved) if offline else align_and_filter_important_slides(out/'evidence',out/'script.json',out/'alignment',
             context_path=out/'context.json',provider='openai',event_ids=plan['event_ids'],
             occurrence_timeline=evidence['occurrences'],batch_size=len(plan['event_ids']),
-            max_calls=max_calls,budget_usd=budget_usd)
+            max_calls=max_calls,budget_usd=budget_usd, multi_paragraph=plan.get('multi_paragraph',False))
         apply(plan,out,decisions)
     result=delivery_result(Path(plan['root']),plan['item'],len(plan['event_ids']))
     store=ReviewStore(Path(plan['root']));rows,c=store.load(plan['item'])
@@ -150,3 +169,58 @@ def execute(plan,out,*,max_calls,budget_usd,offline=False):
     if plan['publication_sha256'] is not None and file_sha(publication)!=plan['publication_sha256']:
         raise ValueError('Published manuscript changed during binding refresh')
     save_json(receipt,result);return result
+
+
+def verify_experiment_source(plan,out):
+    out=Path(out);store=ReviewStore(Path(plan['root']))
+    with store.lock(plan['item']):
+        rows,c=store.load(plan['item']);store.version(rows,c,plan['version'])
+        if authorize(store,plan['item'],plan['actor'])!=plan['metadata_sha256']:
+            raise ValueError('Experiment ownership drift')
+        if rows!=read_json(out/'script.json') or c!=read_json(out/'context.json'):
+            raise ValueError('Frozen experiment source drift')
+        if file_sha(store.root/'script_review'/f"{plan['item']}.json")!=plan['script_sha256']:
+            raise ValueError('Experiment source drift')
+        for sid in plan['event_ids']:
+            a=c['visual_assets'][c['occurrences'][sid]['asset_id']]
+            if file_sha(store.root/a['image'])!=a['image_sha256']:raise ValueError('Experiment live PNG drift')
+        publication=store.root/'script_published'/f"{plan['item']}.json"
+        if plan['publication_sha256'] is not None and file_sha(publication)!=plan['publication_sha256']:
+            raise ValueError('Published source drift')
+
+
+def experiment(plan,out,*,max_calls=1):
+    """One bounded saved model run; never import or modify a manuscript."""
+    if not plan.get('multi_paragraph'):
+        raise ValueError('Experiment requires explicit multi-paragraph mode')
+    out=Path(out);verify_evidence(plan,out);verify_experiment_source(plan,out)
+    evidence=read_json(out/'evidence/slide_evidence.json')
+    result=align_and_filter_important_slides(out/'evidence',out/'script.json',out/'alignment',
+        context_path=out/'context.json',provider='openai',event_ids=plan['event_ids'],
+        occurrence_timeline=evidence['occurrences'],batch_size=len(plan['event_ids']),
+        max_calls=max_calls,budget_usd=1,multi_paragraph=True)
+    verify_experiment_source(plan,out)
+    report={'schema_version':'slide-multiple-paragraph-experiment.v1','item':plan['item'],
+        'source_version':plan['version'],'production_write':False,
+        'event_count':len(result['bindings']),
+        'edge_count':sum(len(explanation_members(b.get('explanation_binding'))) for b in result['bindings']),
+        'bindings':result['bindings']}
+    save_json(out/'experiment-report.json',report)
+    return report
+
+
+def main():
+    import argparse,json
+    parser=argparse.ArgumentParser(description='Read-only multi-paragraph slide experiment')
+    parser.add_argument('--root',type=Path,required=True)
+    parser.add_argument('--item',required=True)
+    parser.add_argument('--out',type=Path,required=True)
+    parser.add_argument('--actor',required=True)
+    parser.add_argument('--event-id',action='append',required=True)
+    args=parser.parse_args()
+    plan=prepare(args.root,args.item,args.out,args.actor,event_ids=args.event_id,multi_paragraph=True)
+    result=experiment(plan,args.out)
+    print(json.dumps({k:v for k,v in result.items() if k!='bindings'},ensure_ascii=False))
+
+
+if __name__=='__main__':main()

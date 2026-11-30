@@ -9,7 +9,7 @@ from pathlib import Path
 
 from backend.api.sc_api.transcript_review import ReviewStore, ReviewError, digest, file_hash, read
 from backend.api.sc_api.slide_review_policy import committed_slide_imports
-from backend.pipeline.slide_explanation_bindings import resolve_explanation_bindings, text_sha
+from backend.pipeline.slide_explanation_bindings import resolve_explanation_bindings, text_sha, explanation_members, renew_explanation
 from backend.pipeline.source_projection import spoken_source_rows
 from backend.pipeline.slide_change_pilot import object_sha, save_json
 
@@ -89,15 +89,12 @@ def postimage(rows, context, plan):
             row['text'] = change['after']
     visible = {str(p['index']): p for p in spoken_source_rows(rows)}
     for sid, old in plan['prior_bindings'].items():
-        pid = old['paragraph_id']
-        if pid not in changed:
+        if not any(e['paragraph_id'] in changed for e in explanation_members(old)):
             continue
-        binding = copy.deepcopy(old)
-        binding['text_sha256'] = text_sha(visible[pid]['text'])
-        binding['provenance'] = {'basis': 'deterministic_speaker_label_normalization',
-            'certificate_sha256': object_sha(plan), 'prior_binding_sha256': object_sha(old),
-            'postimage_sha256': binding['text_sha256']}
-        context['occurrences'][sid]['explanation_binding'] = binding
+        context['occurrences'][sid]['explanation_binding'] = renew_explanation(old,
+            {pid: text_sha(visible[pid]['text']) for pid in changed},lambda before,after: {
+                'basis': 'deterministic_speaker_label_normalization', 'certificate_sha256': object_sha(plan),
+                'prior_binding_sha256': object_sha(before), 'postimage_sha256': after['text_sha256']})
     # Retain every actual issue/verdict/hold; only renew an exact text anchor.
     before_visible = {str(p['index']): p for p in spoken_source_rows(
         [{**r, 'text': changed[str(r['index'])]['before']} if str(r['index']) in changed else r for r in rows])}

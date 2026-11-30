@@ -110,6 +110,30 @@ ALIGNMENT_SCHEMA = obj({
 })
 
 
+MULTI_ALIGNMENT_PROMPT_VERSION = 'slide-editor-alignment-multiple-paragraphs.v1'
+MULTI_ALIGNMENT_PROMPT = ALIGNMENT_PROMPT.replace(
+    '- aligned_paragraph_id: the single paragraph ID where Prof. Wang actually explains this slide (may differ from raw slide timestamp if he switches early/late), or null if none.',
+    '- explained_paragraphs: ALL supplied paragraph IDs substantively explaining or using THIS slide occurrence, each with its own reason. Use an empty array if none.') + """
+Read the original PNG, complete spoken transcript and occurrence timeline together. Select every paragraph
+that substantively explains, reads evidence from, or reasons with this occurrence, not only the first or best match.
+A paragraph can use multiple slides. A slide can explain multiple, including noncontiguous, paragraphs.
+Return explained_paragraphs in transcript order with no duplicates. Do not fill a time interval automatically;
+exclude unrelated interludes, administrative speech and merely similar words. Do not borrow explanations from
+another showing of the same image. The first explanation can start before the visual switch. Include the start
+and continuation of the explanation. Use only supplied IDs; never invent speech. There is no audio input.
+If a substantive relationship cannot be determined, put the specific question in alignment_uncertainties;
+never silently count an unresolved occurrence as fully checked. Empty uncertainties means no remaining issue
+within the supplied transcript, not human approval. Keep other fields under their original category rules.
+"""
+MULTI_ALIGNMENT_SCHEMA = obj({'results': {'type': 'array', 'items': obj({
+    'event_id': STRING, 'category': {'type': 'string', 'enum': list(ALL_CATEGORIES)},
+    'important': BOOL,
+    'explained_paragraphs': {'type': 'array', 'items': obj({'paragraph_id': STRING, 'reason': STRING})},
+    'alignment_uncertainties': {'type': 'array', 'items': STRING},
+    'helps_reader_understand': STRING, 'cross_channel_notes': STRING,
+})}})
+
+
 def _resolve_editor_paths(
     transcript_path: Path,
     context_path: Path | None = None,
@@ -488,15 +512,18 @@ def align_and_filter_important_slides(
     budget_usd: float = 2.0,
     event_ids: list[str] | None = None,
     occurrence_timeline: list[dict] | None = None,
+    multi_paragraph: bool = False,
 ) -> dict[str, Any]:
-    """Filter important slides (excluding pure scripture) and align each to its explained paragraph."""
+    """Filter important slides and align each to its explained paragraph(s)."""
+    if multi_paragraph and provider != "openai":
+        raise ValueError("Multi-paragraph experiment requires Sol vision subscription")
     evidence_path = evidence_dir / "slide_evidence.json"
     collection = read_json(evidence_path)
     assets_by_id = {a["asset_id"]: a for a in collection["assets"]}
     script_path, resolved_ctx = _resolve_editor_paths(transcript_path, context_path)
     paragraphs = load_transcript_paragraphs(script_path, context_path=resolved_ctx)
     from backend.pipeline.source_projection import spoken_source_rows
-    from backend.pipeline.slide_explanation_bindings import make_explanation_binding
+    from backend.pipeline.slide_explanation_bindings import make_explanation_binding, make_explanation_set
     transcript=read_json(script_path)
     source_rows=transcript.get('script') if isinstance(transcript,dict) else transcript
     if source_rows is None:source_rows=[{'index':p['paragraph_id'],'text':p['text']} for p in paragraphs]
@@ -504,13 +531,16 @@ def align_and_filter_important_slides(
     paragraph_times={p['paragraph_id']:p for p in paragraphs}
     source_item=(read_json(resolved_ctx).get('source_metadata') or {}).get('item') if resolved_ctx else None
     occurrences = collection["occurrences"]
-    complete_context = event_ids is not None
-    if complete_context:
+    complete_context = event_ids is not None or multi_paragraph
+    if event_ids is not None:
         if len(event_ids) != len(set(event_ids)) or not set(event_ids) <= {o['event_id'] for o in occurrences}:
             raise ValueError('Unknown or duplicate repair occurrence')
         occurrences = [o for o in occurrences if o['event_id'] in event_ids]
     prompt = UNBOUND_ALIGNMENT_PROMPT if complete_context else ALIGNMENT_PROMPT
     prompt_version = UNBOUND_ALIGNMENT_PROMPT_VERSION if complete_context else ALIGNMENT_PROMPT_VERSION
+    schema = MULTI_ALIGNMENT_SCHEMA if multi_paragraph else ALIGNMENT_SCHEMA
+    if multi_paragraph:
+        prompt, prompt_version = MULTI_ALIGNMENT_PROMPT, MULTI_ALIGNMENT_PROMPT_VERSION
     if not occurrences:
         raise ValueError("No slide occurrences to align")
     if math.ceil(len(occurrences) / batch_size) > max_calls:
@@ -526,7 +556,7 @@ def align_and_filter_important_slides(
         if provider == "codex_subscription"
         else None
     )
-    adapter = None if subscription_client is not None else _prepare_adapter(provider, prompt, ALIGNMENT_SCHEMA)
+    adapter = None if subscription_client is not None else _prepare_adapter(provider, prompt, schema)
     model_name = subscription_client.model if subscription_client is not None else adapter.model
     decisions, calls = [], []
     for start in range(0, len(occurrences), batch_size):
@@ -582,7 +612,7 @@ def align_and_filter_important_slides(
                 out_dir,
                 request,
                 0.0,
-                lambda: subscription_client.generate_json(prompt, user_payload, ALIGNMENT_SCHEMA),
+                lambda: subscription_client.generate_json(prompt, user_payload, schema),
                 max_calls=max_calls,
                 budget_usd=budget_usd,
             )
@@ -601,12 +631,23 @@ def align_and_filter_important_slides(
                 max_calls=max_calls,
                 budget_usd=budget_usd,
             )
-            parsed = parse_slide_answer(adapter.text(raw), ALIGNMENT_SCHEMA, id_field="event_id", expected_ids=ids)
+            parsed = parse_slide_answer(adapter.text(raw), schema, id_field="event_id", expected_ids=ids)
             usage = adapter.usage(raw)
-        check_schema(parsed, ALIGNMENT_SCHEMA)
+        check_schema(parsed, schema)
         if [r["event_id"] for r in parsed["results"]] != ids:
             raise ValueError("Alignment event IDs drifted")
         for occ, row in zip(batch, parsed["results"]):
+            if multi_paragraph:
+                edges = row['explained_paragraphs']
+                pids = [e['paragraph_id'] for e in edges]
+                if len(pids) != len(set(pids)) or not set(pids) <= supplied_ids[occ['event_id']]:
+                    raise ValueError('Duplicate or unprovided explained paragraph')
+                if any(not e['reason'].strip() for e in edges):
+                    raise ValueError('Every explanation edge needs a substantive reason')
+                order = {p['paragraph_id']: i for i,p in enumerate(paragraphs)}
+                if pids != sorted(pids, key=order.get):
+                    raise ValueError('Explained paragraphs are not in transcript order')
+                row = {**row, 'aligned_paragraph_id': pids[0] if pids else None}
             if row['aligned_paragraph_id'] is not None and row['aligned_paragraph_id'] not in supplied_ids[occ['event_id']]:
                 raise ValueError('Alignment chose a paragraph outside the supplied source candidates')
             is_important = row["category"] in IMPORTANT_CATEGORIES and bool(row["important"])
@@ -624,6 +665,13 @@ def align_and_filter_important_slides(
                     {'basis':'model_alignment','request_sha256':object_sha(request),'response_sha256':object_sha(raw),
                      'transcript_sha256':file_sha(script_path),'slide_evidence_sha256':file_sha(evidence_path),
                      'model':model_name,'provider':provider})
+            if multi_paragraph and is_important and (not row['explained_paragraphs'] or not row['helps_reader_understand'].strip()):
+                raise ValueError('Important slide lacks explanation edges or summary')
+            if multi_paragraph and is_important and row['explained_paragraphs']:
+                explanation = make_explanation_set([
+                    make_explanation_binding(source_item,occ,asset,e['paragraph_id'],spoken[e['paragraph_id']]['text'],
+                        paragraph_times[e['paragraph_id']],e['reason'],explanation['provenance'])
+                    for e in row['explained_paragraphs']],source_rows)
             decisions.append({
                 **row,
                 "important": is_important,
@@ -763,9 +811,14 @@ def import_bindings_to_review(
         evidence_assets={a['asset_id']:a for a in evidence['assets']}
         explanations={}
         for b in bindings_doc['bindings']:
+            if b.get('alignment_uncertainties'):raise ValueError('Unresolved explanation alignment')
             if b.get('explanation_binding') is None:continue
             explanation=copy.deepcopy(b['explanation_binding'])
-            if explanation.get('item') is None:explanation['item']=item
+            from backend.pipeline.slide_explanation_bindings import explanation_members,explanation_coverage
+            for edge in explanation_members(explanation):
+                if edge.get('item') is None:edge['item']=item
+            if explanation.get('schema_version')=='slide-explanation-binding.v2' and explanation_coverage(explanation,rows)!='multi_paragraph_evaluated':
+                raise ValueError('Multi-paragraph explanation binding coverage source drift')
             old_occ=evidence_occ_by_id.get(b['event_id'],{})
             capture=b.get('capture_ms') if b.get('capture_ms') is not None else old_occ.get('capture_ms',b['time_ms'])
             occurrence={'asset_id':b['asset_id'],'time_ms':b['time_ms'],'capture_ms':capture}

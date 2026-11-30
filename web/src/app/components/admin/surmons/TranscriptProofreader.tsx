@@ -155,6 +155,7 @@ type Document = {
   paragraph_shas: Record<string, string>;
   group_shas: Record<string, string>;
   slide_review_status?: SlideReviewStatus;
+  slide_explanation_index?: Record<string, string[]>;
 };
 type Receipt = {
   version: string;
@@ -162,6 +163,7 @@ type Receipt = {
   paragraph_shas: Record<string, string>;
   group_shas: Record<string, string>;
   slide_review_status?: SlideReviewStatus;
+  slide_explanation_index?: Record<string, string[]>;
   reviews: Record<string, Decision>;
   visual_assets?: Context["visual_assets"];
   paragraph_bindings?: Context["paragraph_bindings"];
@@ -595,6 +597,7 @@ function TranscriptProofreader({
         paragraph_shas: result.paragraph_shas,
         group_shas: result.group_shas,
         slide_review_status: result.slide_review_status,
+        slide_explanation_index: result.slide_explanation_index ?? {},
         context: {
           ...current.current.context,
           revision: result.revision,
@@ -2369,7 +2372,8 @@ function TranscriptProofreader({
                   .filter(
                     (g) =>
                       !g.hidden &&
-                      g.before_paragraph_id === p.index,
+                      (g.before_paragraph_id === p.index || g.member_ids.some(sid =>
+                        doc.slide_explanation_index?.[sid]?.includes(p.index))),
                   )
                   .map((g) => {
                     const thumbAid = doc.context.occurrences[g.slide_id]?.asset_id;
@@ -2396,7 +2400,7 @@ function TranscriptProofreader({
                             alt="投影片錨點"
                             src={`${base}/assets/${thumbAid}`}
                           />{" "}
-                          本段投影片 · 檢視原圖與文字
+                          {g.before_paragraph_id === p.index ? "投影片插入位置" : "本段關聯投影片"} · 檢視原圖與文字
                           {groupStatus(g) === "requires_review" && (
                             <span className="ml-auto rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
                               需人工核對

@@ -285,9 +285,21 @@ class ReviewStore:
                 and "assign_item" in permissions
                 and "assign_any_item" not in permissions,
                 "published": self.active_publication(item, meta),
-                "slide_review_status": self.slide_review_status(item, rows, context),
+                **self.slide_review_projection(item, rows, context),
                 **self.target_shas(rows, context),
             }
+
+    def explanation_index(self, item, rows, context, *, committed_imports=None):
+        from backend.pipeline.slide_explanation_bindings import resolve_explanation_bindings, explanation_members
+        from .slide_review_policy import committed_slide_imports
+        bindings = resolve_explanation_bindings(item,rows,context,committed_slide_imports(self,item) if committed_imports is None else committed_imports)
+        return {sid: [b['paragraph_id'] for b in explanation_members(value)] for sid,value in bindings.items()}
+
+    def slide_review_projection(self, item, rows, context):
+        from .slide_review_policy import committed_slide_imports
+        imports = committed_slide_imports(self,item)
+        return {"slide_review_status": self.slide_review_status(item,rows,context,committed_imports=imports),
+                "slide_explanation_index": self.explanation_index(item,rows,context,committed_imports=imports)}
 
     def slide_review_status(self, item, rows, context, *, committed_imports=None):
         from .slide_review_policy import slide_review_status
@@ -378,7 +390,7 @@ class ReviewStore:
             "revision_sha256": digest(snapshot),
             **self.target_shas(rows, context),
             "reviews": context["reviews"],
-            "slide_review_status": self.slide_review_status(item, rows, context),
+            **self.slide_review_projection(item, rows, context),
         }
         if any(op.get("kind") == "resolve_slide_material" for op in request.get("operations", [])):
             result["visual_assets"] = context["visual_assets"]
