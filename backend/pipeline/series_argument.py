@@ -56,6 +56,7 @@ ANSWERS_PROMPT = (
     "每一部分，教授在哪里亲口归结了答案。answers每部分恰好一条：找他归结这一部分答案的Claim，"
     "existing_claim填编号、statement照抄、at填它的句子；若他的归结句不在任何一条Claim里，existing_claim留空，"
     "照他的归结句写陈述，at填那几句，全部出自同一讲。选他最完整、最直接回答这一部分的那一次归结；"
+    "问题由几个分句组成时（例如是否如此、因而是否那样），选同时回答各个分句的那一次，不选只答其中一句的；"
     "不要列理由，不要列他反驳的看法，那是后面的步骤。找不到他的归结，就在gaps说明，不要编。"
 ) + COMMON
 
@@ -93,8 +94,9 @@ PLACES_PROMPT = (
     "逐条回答，一条不漏：它支持哪一个候选，还是留在单元里。to填你选的候选编号，只能从它自己的候选里选；"
     "两个都不支持，to留空，stays填它为什么留在单元：reading_method读经方法，application生活应用，side_topic旁支，"
     "unit_only本单元自己的判断，represented是本单元另一条更概括的Claim已经代表它连上去了。"
-    "同一单元里几条支持同一个候选的，只选最概括、最能代表本单元这一步的那一条连上去，其余标represented，"
-    "reason写由哪一条代表；系列论证要清楚，不要把一个单元的几条近似判断都连上去。直接回答问题某一部分的Claim，即使带着劝勉语气，也算支持那个答案。"
+    "原则是保持论证的条理：论证自顶向下，读者从答案往下应看到几条分明的理由。连上去的应是本单元这一步最概括的Claim；"
+    "同一单元里几条若是不同的理由，可以都连；若只是同一个理由的不同说法或细节，只连最概括的一条，其余标represented，"
+    "reason写由哪一条代表。already_linked列本单元已经连上去的节点，只有你的Claim是另一条理由时才再连同一个节点。直接回答问题某一部分的Claim，即使带着劝勉语气，也算支持那个答案。"
     "只因讲到同一节经文、用了同一个词或录音相邻，不算支持。reason说清它证明了那个候选的哪一部分；"
     "at列能证实这一点的句子。教授亲口把这一步连到答案上标explicit，你读出的标editorial。"
     "留在单元的，reason写一句理由，at填它自己的句子。"
@@ -292,11 +294,8 @@ def check_places(p, cands, sentences, taken=()):
             raise ValueError(f"{x['id']} needs either a candidate or a reason to stay, not both")
         if x["to"] and x["to"] not in cands[x["id"]]:
             raise ValueError(f"{x['id']} chose {x['to']}, which is not one of its candidates {cands[x['id']]}")
-    chosen = [x["to"] for x in p["places"] if x["to"]] + list(taken)
-    twice = sorted({t for t in chosen if chosen.count(t) > 1})
-    if twice:
-        raise ValueError(f"one Claim of this unit per series node; {twice} chosen more than once "
-                         f"(already linked by the unit's refutes edge: {sorted(taken)})")
+    # Several Claims of one unit may support one node when they are different reasons (owner
+    # 2026-11-29: 「一个单元连一条不是绝对的……原则是保持论证层的条理」); the prompt asks for it.
         if not x["reason"].strip():
             raise ValueError(f"{x['id']} needs a reason")
         _ids_ok(x["at"], sentences, x["id"])

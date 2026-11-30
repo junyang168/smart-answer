@@ -120,11 +120,9 @@ def test_a_claim_that_answers_or_refutes_inside_its_unit_is_still_top_level(tmp_
     assert [b["claim"] for b in positions["U01/N1"]["refuted_by"]] == ["U01/C001"]
 
 
-def test_one_claim_of_a_unit_per_series_node():
-    two = {"places": [place("U01/C002", to="A1"), place("U02/C002", to="A2"), place("U03/C001", stays="application")]}
-    s.check_places(two, CANDS, SENT)
-    with pytest.raises(ValueError, match="one Claim of this unit per series node"):
-        s.check_places(two, CANDS, SENT, taken=["A1"])
+def test_two_claims_of_one_unit_may_support_one_node():
+    two = {"places": [place("U01/C002", to="A1"), place("U02/C002", to="A1"), place("U03/C001", stays="application")]}
+    s.check_places(two, CANDS, SENT, taken=["A1"])
 
 
 def test_a_refutation_only_its_own_unit_supports_is_demoted_to_its_claim():
