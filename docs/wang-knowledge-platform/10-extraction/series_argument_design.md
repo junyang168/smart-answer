@@ -6,7 +6,7 @@
 >
 > **狀態**：当前设计草案，#889
 >
-> **與代碼對齊**：2026-11-29 核对到 `c746f14b`；第 5 节的数据库写入尚未实作
+> **與代碼對齊**：2026-11-29 核对到本卡入库提交；新写的跨单元 Claim 入库尚未实作（第 5 节）
 >
 > **權威範圍**：同一系列内跨单元的问题、Claim 与关系怎样生成、核查、存放和显示。单元内的生成仍按[单元论证设计](./unit_argument_design.md)。
 
@@ -90,7 +90,15 @@
 
 **文件。** 系列目录下写 `series-argument.json`，记录每个单元所依据的 `unit-argument.json` 的 SHA-256。
 
-**数据库。** 跨单元 Claim 是普通的 `claims` 对象，归在归结句所在的那一讲，因此仍服从「每份 Claim 有一个来源」的约束。系列关系是 `claim_relations`，端点引用各单元已入库的 Claim。整个系列写成一份 ChangeSet，命名空间 `SA-<series>`，与各单元的 `UA-<series>-<unit>` 分开。系列 ChangeSet 记下所依据的各单元 ChangeSet；装载前核对这些单元已入库，且版本一致。
+**数据库。** 入口是 [`series_argument_load.py`](../../../backend/pipeline/series_argument_load.py)（`--series <id>`，可加 `--dry-run`）。整个系列写成一份 ChangeSet，命名空间 `SA-<series>`，与各单元的 `UA-<series>-<unit>` 分开，状态一律为候选。
+
+- 系列节点若就是某条单元 Claim，库里用的就是那条单元 Claim，不另存一份。系列问题存为 `questions` 对象；从单元 Claim 出发的边存为 `claim_relations`，指向系列问题的存为 `knowledge_relations`。每条边带归属和核查结论。出处挂在单元已入库的 SourceFragment 上。
+- 各单元 Claim 的去向（连到哪里，或留在单元的原因）、被去掉的单单元反驳、所依据的各单元 ChangeSet，记在 ChangeSet 的元数据里。
+- 装载前核对：每个单元已入库，且入库的正是系列论证生成时用的那一版；`series-verify.json` 是为这一版做的；端点 Claim 与出处都在库里。全部写在一个事务里，写完回读比对。
+- 已有系列 ChangeSet 时，须用 `--replaces` 指明替换哪一份；旧版里没有沿用的对象标为退役。
+- 新写的跨单元 Claim（不是现成的单元 Claim）应归在归结句所在的那一讲，以服从「每份 Claim 有一个来源」。2021 系列没有这种节点，装载程序遇到时拒绝，不猜它的写法。
+
+2026-11-29 已装入 2021 系列：`series-argument-2021-nysc-matthew-8-b5ad110e60e2`，1 个问题、14 条关系。
 
 **失效。** 任何一个单元重做或重新入库，系列论证即标为过期。读取时比对 SHA 即可发现。重跑系列步骤：未变的步骤按请求的 SHA 重放已存的回答，不再调用；未受影响单元的边若端点与理由不变，核查结果沿用。过期的系列论证仍可查看，页面上标出「依据的单元已更新」。
 
@@ -103,7 +111,7 @@
 - 显示核查结果（fidelity、关系理由）和是否过期。
 - 单元页接受 `?node=C003`，从系列页点进来直接打开那一条 Claim。单元页到系列论证的反向链接尚未做。
 
-数据来自 `series_unit_reader.get_series` 新增的 `series_argument` 字段。已入库就从数据库读，否则从文件读，与单元相同。
+数据来自 `series_unit_reader.get_series` 新增的 `series_argument` 字段。页面读文件，因为文件里有他的原句和各 Claim 的去向；另比对库里的系列 ChangeSet，标出「已入库（候选）」「入库的是旧版」或「待入库」。
 
 ## 7. 评测
 

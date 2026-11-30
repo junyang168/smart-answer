@@ -468,7 +468,26 @@ def _series_argument(folder: Path, src_by_sid: dict[str, str]) -> Optional[dict[
         "edges": edges,
         "stale_units": stale,
         "verified": verified_sha == current_sha,
+        "store": _series_argument_store(folder.name, current_sha),
     }
+
+
+def _series_argument_store(series_id: str, current_sha: str) -> dict[str, Any]:
+    """Which series ChangeSet holds this series, and whether it is this file's version.
+
+    The page reads the file (it carries his sentences and the placements); the store row
+    says whether that same version is what the repository holds."""
+    try:
+        from backend.pipeline import argument_review
+        from backend.pipeline.series_argument_load import Store
+
+        with argument_review.connect() as conn:
+            cs = Store(conn).series_holder(series_id)
+            sha = conn.execute("SELECT source_sha256 FROM wang_knowledge.change_sets WHERE change_set_id=%s",
+                               (cs,)).fetchone() if cs else None
+    except Exception:
+        return {"change_set_id": None, "matches_file": False, "error": True}
+    return {"change_set_id": cs, "matches_file": bool(sha and sha[0] == current_sha)}
 
 
 def _resolve_media_map(data_base_dir: Path, sources: list[dict[str, Any]], lec_code_by_sid: dict[str, str]) -> dict[str, dict[str, Any]]:

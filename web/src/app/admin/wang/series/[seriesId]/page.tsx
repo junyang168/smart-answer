@@ -41,6 +41,7 @@ type SeriesArgument = {
   edges: SeriesEdge[];
   stale_units: string[];
   verified: boolean;
+  store?: { change_set_id: string | null; matches_file: boolean; error?: boolean };
 };
 
 type SeriesDetail = {
@@ -150,7 +151,13 @@ function SeriesArgumentPanel({ arg, seriesId, unitNo }: { arg: SeriesArgument; s
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-bold text-slate-900">整個系列的論證</h2>
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">候選</span>
+          {arg.store?.change_set_id && arg.store.matches_file ? (
+            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700" title={arg.store.change_set_id}>已入庫（候選）</span>
+          ) : arg.store?.change_set_id ? (
+            <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800" title={arg.store.change_set_id}>入庫的是舊版</span>
+          ) : (
+            <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 font-medium text-indigo-700">待入庫</span>
+          )}
           {arg.verified ? (
             <span className={`rounded-full px-2.5 py-0.5 ${flagged ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-700"}`}>
               關係核查 {checked - flagged}/{checked} 成立
