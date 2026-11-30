@@ -354,6 +354,46 @@ def run_phase_a(
     }
 
 
+def recheck_fidelity(
+    series_id: str,
+    unit_ids: list[str],
+    *,
+    data_base_dir: Path = DEFAULT_DATA_BASE_DIR,
+    gpt_client: Any = None,
+    opus_judge_client: Any = None,
+    wait_on_quota: bool = False,
+) -> dict[str, Any]:
+    """Prefilter and judge again from the saved unit candidate, reading no live source.
+
+    For a unit whose candidate changed after Phase A (``unit_claim_trim``): the saved lecture snapshot is the
+    source of record, so the live Editor is not consulted. Unchanged requests replay from their saved answers;
+    only changed ones are sent. The round-trip files are not touched."""
+    series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
+    judge_client = opus_judge_client or _build_opus_clients()[0]
+    if wait_on_quota and not isinstance(judge_client, QuotaWaitingClient):
+        judge_client = QuotaWaitingClient(judge_client)
+    out = []
+    for unit_id in unit_ids:
+        unit_dir = series_dir / "units" / unit_id
+        candidate = json.loads((unit_dir / "unit-argument.json").read_text(encoding="utf-8"))
+        fid_dir = unit_dir / "fidelity"
+        if (fid_dir / "prefilter.json").exists() or (unit_dir / "fidelity_summary.json").exists():
+            raise ValueError(f"{unit_id}: fidelity files already describe a candidate; move them aside first")
+        ports = artifacts.Models(gpt_client or _build_gpt_client(), unit_dir)
+        rows = fidelity.records(candidate)
+        pre = fidelity.prefilter_report(rows, fidelity.prefilter(rows, fid_dir, ports), candidate=candidate)
+        pre["usage"] = fidelity.usage(fid_dir)
+        fid_dir.mkdir(parents=True, exist_ok=True)
+        (fid_dir / "prefilter.json").write_text(json.dumps(pre, ensure_ascii=False, indent=1), encoding="utf-8")
+        t0 = time.time()
+        final_report = fidelity.run_judge(candidate, fid_dir, judge_client)
+        summary = _write_fidelity_summary(unit_dir, final_report, time.time() - t0)
+        data = json.loads(Path(summary).read_text(encoding="utf-8"))
+        out.append({"unit_id": unit_id, "faithful": data.get("faithful"), "total": data.get("total_nodes"),
+                    "changed": data.get("changed"), "added": data.get("added")})
+    return {"phase": "recheck", "series_id": series_id, "units": out}
+
+
 def run_phase_b(
     series_id: str,
     *,
@@ -441,7 +481,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--series", required=True, help="Series ID, e.g. 2016-nysc-matthew-5")
     parser.add_argument("--title", default=None, help="Optional display title for the series")
     parser.add_argument("--lectures", nargs="*", type=Path, default=None, help="Optional lecture filenames identifying API items (contents are not read)")
-    parser.add_argument("--phase", choices=["segment", "a", "b", "all"], default="a", help="Pipeline phase to run")
+    parser.add_argument("--phase", choices=["segment", "a", "b", "all", "recheck"], default="a", help="Pipeline phase to run")
     parser.add_argument("--data-base-dir", type=Path, default=DEFAULT_DATA_BASE_DIR)
     parser.add_argument("--skip-roundtrip-stage1", action="store_true", help="Skip Stage 1 blind reconstruction in Phase A")
     parser.add_argument("--offline-dir", type=Path, help="Store segmentation and API packages for an offline unit trial")
@@ -453,6 +493,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     out: dict[str, Any] = {"series_id": args.series, "phase": args.phase}
+    if args.phase == "recheck":
+        if not args.units:
+            parser.error("--phase recheck needs --units")
+        out["recheck"] = recheck_fidelity(args.series, args.units, data_base_dir=args.data_base_dir,
+                                          wait_on_quota=args.wait_on_quota)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
     if args.phase != "segment" and (args.offline_dir or args.include_unconfirmed):
         parser.error("--offline-dir and --include-unconfirmed apply to --phase segment")
     if args.phase == "segment":
