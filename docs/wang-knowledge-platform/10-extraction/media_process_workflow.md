@@ -72,3 +72,9 @@ backend/.venv/bin/python -m backend.pipeline.media_batch process \
 既有稿件使用 `backend.pipeline.transcript_speaker_label_cleanup`。命令必須指定 `--root`、精確 `--item`、目前認領人 `--actor`、`--expected-version` 及獨立 `--out`；加 `--apply` 才提交。輸出目錄保留計畫，原命令重跑沿用該計畫及操作回執，不覆寫新版本。舊來源中的完整 speaker turns 必須全為教授，且精確重建舊版程式產生的前綴，才刪除當前稿中相同結構的程式標籤；保留其餘 bytes、人工改字及刪除標記。人工核對過的段落、角色未明、多人對話及標籤結構已改者不自動清理。
 
 清理透過原 Editor 鎖、認領 epoch、版本檢查及多檔 journal 提交；保留原始來源與歷史，附機械變換證明。有效講解綁定與疑點文字 SHA 隨純標籤變換更新，時間、原圖、Markdown、人工裁決與來源 hold 不變。原本缺證明的投影片仍待核，不因清理而取得自動通過。交接標記 `pending_consumers`，不宣稱下游已更新。
+
+## 7 舊 ASR 提示的普通校對
+
+`possible_omission` 與 `asr_coverage_unverified` 是粗轉錄產生的提示，Editor 顯示具體疑似漏字或覆蓋問題，不一律聲稱「音源不清」，也不因此禁用普通校對確認。依負責人指示，使用者直接改正文即可：真實文字修改保存時結清本段提示，或在原文正確時照常按「確認並下一段」。不增加原聲核驗或另一個確認按鈕，不因這些提示重跑模型。
+
+沿用原認領、版本與段落內容／時間 SHA 校驗，保存 `source_hold_reviews`，保留舊提示及證據，記錄是 `human_text_edit` 或 `human_paragraph_review`；不宣稱已聽過原聲。空操作、過期確認或「有疑問」不結清提示，不清除別段狀態。實質內容歧義及未分類的來源問題不適用這個 ASR 提示規則；純程式排版清理亦不冒充人工改字。
