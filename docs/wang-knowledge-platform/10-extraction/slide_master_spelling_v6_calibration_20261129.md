@@ -56,3 +56,9 @@
 已增加 v1–v6 生成／覆核配對、v5 原答到 v6 新覆核的精確復用、錯版／錯來源拒絕、certificate／plan／case policy 一致性與整段可提交寫集的反例驗證。v1 和 v6 在同一來源鎖內輸出的實際保存來源 package 完全相同，歷史講解綁定不因新預設失效。工程回讀、機械重評沒有新增模型呼叫。
 
 本次更新預設及工程程式；正在人工校對的正式稿件未重跑，也未覆寫其文字或狀態。後續明確啟動新版流程時仍須使用當前來源、認領及版本，不能直接把舊測試稿套到已編輯正文。
+
+## 6 部署驗證
+
+PR #906 合併後，經 scripts/deploy.sh 部署 `79316c21bca53e8a1beb915052a48a2fcc5b0b3a`。實際 release 的 Python 模組讀回 POLICY 為 slide-transcript-refinement.v6，生成 prompt SHA 為 `1f2735ad4b90eb0c629eab06afb0184716599010acce32741f156039a2a47fa3`，覆核 prompt SHA 為 `fb6e67c93f54574a69804a8ad786163ea008437ad3f749bb6e4a28f25620d3e0`，均與採用證明相同。backend health 回報同一 release 且 status ok，frontend HTTP 200。
+
+最終 104 項後端測試及合併當前 main 後的前端型別檢查通過。docs checker 唯一失敗為原有 notes-to-sermon 項目的缺失錨點。從部署 release 零呼叫回讀舊來源：45 事件、39 已准入且有講解綁定、6 原待核；未重跑正文，未覆寫人工稿。證據保存在 rounds/v6/deployment-verification.json 及 completion-verification.json。此補記只有文檔變更，不影響已驗證的執行程式。
