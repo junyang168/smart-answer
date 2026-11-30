@@ -326,6 +326,19 @@ def create_review_router(root: Path, *, beta_owner: str | None = None, role_root
 
         return call(result)
 
+    @router.get("/review_document/{item}/scripture_references")
+    def scripture_references(item: str, request: Request):
+        from backend.pipeline.scripture_slide_references import listing
+        store = call(lambda: store_for(item))
+        return call(lambda: listing(store, item, authenticated_actor(request), asset_url_prefix=f'{api_base}/review_document'))
+
+    @router.get("/review_document/{item}/scripture_references/{event_id}/image")
+    def scripture_reference_image(item: str, event_id: str, request: Request):
+        from backend.pipeline.scripture_slide_references import image_path
+        store = call(lambda: store_for(item))
+        path = call(lambda: image_path(store, item, event_id, authenticated_actor(request)))
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
     @router.get("/review_document/{item}/assets/{asset_id}")
     def asset(item: str, asset_id: str, request: Request):
         store = call(lambda: store_for(item))

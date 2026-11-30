@@ -98,6 +98,8 @@ def execute(stage,payload):
         result=run(Namespace(root=review.root,video=source,sha256=payload['info']['source_sha'],
                              out=slide_out,item=item,replay=None,apply=True,
                              material_policy=payload['config'].get('slide_material_policy','legacy_svg')))
+        from backend.pipeline.scripture_slide_references import install as install_scripture_references
+        result['scripture_references'] = install_scripture_references(review, item, slide_out, actor)['references']
         report=read_json(slide_out/'report.json')
         held=[e for e in report['events'] if e['reason'] in ('missing placement','source highlight missing from SVG')
               or e['reason'].startswith(('fidelity:', 'layout:'))]
