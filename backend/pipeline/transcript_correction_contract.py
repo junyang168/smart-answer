@@ -97,6 +97,9 @@ REVIEW_V4 = """獨立核對原始目標、前後文、原 PNG、覆核 Markdown�
 REVIEW_V5 = REVIEW_V4 + """
 對抽象術語／關係標籤的疑點，再核對一個必要條件：另一讀法必須引入不同的施受主體、對象、規範來源，或互不相容的事件／時間，而非同一事件的近義說法、可以並存的角色描述或側重。若保留原文就能維持同一關係和推理、兩種說法可同時成立，該疑點應 reject，不能僅憑「可能是辨錯」轉人工。這不適用於另兩類真正的時間範圍衝突或異常技術搭配。"""
 
+REVIEW_V6 = REVIEW_V5 + """
+判斷「相容」時，須區分命題可同時成立與關鍵詞指涉已唯一確定：兩者不是一回事。若候選讀法把詞指向個人內在意向、另一個行動者或不同規範來源，即使都能放進同一句寬泛描述，也不能據此確認原詞；這種未決指涉應保留並 needs_human。只有候選確實仍描述同一主體／對象的同一事件或相容角色側重、沒有引入上述不同指涉時，才按近義表達 reject 疑點。不要把保留原文誤當成已證明其術語無疑。"""
+
 VERDICT = obj({'id':{'type':'string'},'decision':{'type':'string','enum':['approve','reject','needs_human']},'reason':{'type':'string'}})
 
 REVIEW_SCHEMA = obj({'postimage_sha256':{'type':'string'},'unchanged_preserved':{'type':'boolean'},

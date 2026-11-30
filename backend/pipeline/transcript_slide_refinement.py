@@ -3,7 +3,7 @@ import copy
 import hashlib
 from pathlib import Path
 from backend.pipeline.slide_change_pilot import read_json,save_json,file_sha,object_sha
-from backend.pipeline.transcript_correction_contract import packet,validate,postimage,SCHEMA,REVIEW as REVIEW_V1,REVIEW_V2,REVIEW_V3,REVIEW_V4,REVIEW_V5,REVIEW_SCHEMA,review_validate,reviewed_answer
+from backend.pipeline.transcript_correction_contract import packet,validate,postimage,SCHEMA,REVIEW as REVIEW_V1,REVIEW_V2,REVIEW_V3,REVIEW_V4,REVIEW_V5,REVIEW_V6,REVIEW_SCHEMA,review_validate,reviewed_answer
 from backend.pipeline.slide_material_source import build_slide_material_package
 from backend.pipeline.source_projection import spoken_source_rows,SOFT_DELETION
 from backend.api.sc_api.transcript_review import ReviewStore,digest,ReviewError
@@ -15,19 +15,32 @@ from backend.pipeline.slide_pilot_models import VisionReviewer
 # New prompts remain evaluated candidates until its owner-keyed adoption gate passes.
 POLICY='slide-transcript-refinement.v1'
 REVIEW=REVIEW_V1
-CANDIDATE_POLICY='slide-transcript-refinement.v5'
+CANDIDATE_POLICY='slide-transcript-refinement.v6'
 POLICIES=Path(__file__).with_name('policies')
 PROMPT_PATH=POLICIES/'slide_transcript_refinement_v1.txt'
-CANDIDATE_PROMPT_PATH=POLICIES/'slide_transcript_refinement_v5.txt'
+CANDIDATE_PROMPT_PATH=POLICIES/'slide_transcript_refinement_v6.txt'
 
 def record_policy(record):
     request=record['generation']['request']
-    for version,review in [('v1',REVIEW_V1),('v2',REVIEW_V2),('v3',REVIEW_V3),('v4',REVIEW_V4),('v5',REVIEW_V5)]:
-        if request['prompt']==(POLICIES/f'slide_transcript_refinement_{version}.txt').read_text():
-            policy='slide-transcript-refinement.'+version
-            if request.get('policy',policy)!=policy:raise ValueError('Generation policy label mismatch')
-            return policy,review
-    raise ValueError('Unknown generation policy')
+    versions={'v1':REVIEW_V1,'v2':REVIEW_V2,'v3':REVIEW_V3,'v4':REVIEW_V4,'v5':REVIEW_V5,'v6':REVIEW_V6}
+    policy=record.get('policy') or request.get('policy')
+    if policy is None:
+        matches=[v for v in versions if request['prompt']==(POLICIES/f'slide_transcript_refinement_{v}.txt').read_text()]
+        if len(matches)!=1:raise ValueError('Unknown or ambiguous generation policy')
+        policy='slide-transcript-refinement.'+matches[0]
+    version=policy.removeprefix('slide-transcript-refinement.')
+    if version not in versions:raise ValueError('Unknown generation policy')
+    expected=(POLICIES/f'slide_transcript_refinement_{version}.txt').read_text()
+    if request['prompt']!=expected:raise ValueError('Generation used different source/policy')
+    label=request.get('policy',policy)
+    if label!=policy:
+        # v6 changes review only: retain the original v5 request and answer bytes.
+        if not (version=='v6' and label=='slide-transcript-refinement.v5'
+                and expected==(POLICIES/'slide_transcript_refinement_v5.txt').read_text()):
+            raise ValueError('Generation policy label mismatch')
+    review=record.get('review')
+    if review and review['request'].get('policy',policy)!=policy:raise ValueError('Review policy label mismatch')
+    return policy,versions[version]
 
 
 def immutable(path,value):
@@ -193,7 +206,7 @@ def execute(plan,out,*,max_calls,budget_usd):
                     verify_case_record(prior_record);review={**prior_review,'reused_from':str(saved)}
                 else:review=model_call(out,case,REVIEW,REVIEW_SCHEMA,'review',payload,max_calls,budget_usd)
                 review_validate(review['raw']['answer'],a,case['target_paragraph']['text'])
-            record={'case':case,'generation':generation,'review':review};immutable(record_path,record)
+            record={'policy':POLICY,'case':case,'generation':generation,'review':review};immutable(record_path,record)
         if record_policy(record)[0]!=POLICY:raise ValueError('Saved case belongs to another policy')
         verify_case_record(record);records.append(record)
         progress('transcript_refinement',i+1,len(plan['cases']),'paragraphs')

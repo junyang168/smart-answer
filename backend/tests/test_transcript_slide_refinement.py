@@ -17,7 +17,7 @@ def proof(request,answer):
 
 def record(case,old,new,*,decision='approve',issues=None):
     answer={'proposals':[{'old':old,'new':new,'occurrence':1,'reason':'correct local recognition error','slide_event_ids':[case['events'][0]['event_id']]}], 'issues':issues or []}
-    generation=proof({'model':'gpt-6.1-sol','payload':packet(case),'prompt':flow.PROMPT_PATH.read_text(),'schema':SCHEMA,
+    generation=proof({'model':'gpt-6.1-sol','policy':flow.POLICY,'payload':packet(case),'prompt':flow.PROMPT_PATH.read_text(),'schema':SCHEMA,
                       'image_sha256s':[e['image_sha256'] for e in case['events']]},answer)
     a=validate(answer,case);after=postimage(case['target_paragraph']['text'],a['proposals'])
     payload={**packet(case),'candidate':a,'postimage':after,'postimage_sha256':hashlib.sha256(after.encode()).hexdigest()}
@@ -166,12 +166,12 @@ def test_repeated_filler_uncertainty_is_observation_but_negation_is_not():
     assert not flow.repeated_filler_observation('立約的雙方，放，另一方站在同等地位。',q)
 
 
-@pytest.mark.parametrize('version',['v1','v2','v3','v4','v5'])
+@pytest.mark.parametrize('version',['v1','v2','v3','v4','v5','v6'])
 def test_versioned_proofs_keep_their_review_and_only_current_policy_is_reused(setup,tmp_path,version):
     store,root,out,plan,cert,pid=prepared(setup,tmp_path)
     r=copy.deepcopy(cert['records'][0])
     policy='slide-transcript-refinement.'+version
-    review={'v1':flow.REVIEW_V1,'v2':flow.REVIEW_V2,'v3':flow.REVIEW_V3,'v4':flow.REVIEW_V4,'v5':flow.REVIEW_V5}[version]
+    review={'v1':flow.REVIEW_V1,'v2':flow.REVIEW_V2,'v3':flow.REVIEW_V3,'v4':flow.REVIEW_V4,'v5':flow.REVIEW_V5,'v6':flow.REVIEW_V6}[version]
     r['generation']['request'].update(policy=policy,prompt=(flow.POLICIES/f'slide_transcript_refinement_{version}.txt').read_text())
     r['generation']['request_sha256']=object_sha(r['generation']['request'])
     r['review']['request']['prompt']=review
@@ -188,7 +188,7 @@ def test_generation_policy_label_cannot_relabel_old_prompt(setup,tmp_path):
     *_,cert,pid=prepared(setup,tmp_path)
     r=cert['records'][0];r['generation']['request']['policy']='slide-transcript-refinement.v1' if flow.POLICY!='slide-transcript-refinement.v1' else flow.CANDIDATE_POLICY
     r['generation']['request_sha256']=object_sha(r['generation']['request'])
-    with pytest.raises(ValueError,match='label mismatch'):flow.verify_case_record(r)
+    with pytest.raises(ValueError,match='policy'):flow.verify_case_record(r)
 
 
 def test_eval_grades_the_actual_whole_paragraph_write_set():
@@ -206,3 +206,23 @@ def test_eval_grades_the_actual_whole_paragraph_write_set():
     r['review']['raw']['answer']['edit_verdicts'].append({'id':'edit-2','decision':'reject','reason':'unspoken addition'})
     r['review']['response_sha256']=object_sha(r['review']['raw'])
     assert eligible_answer(r)=={'proposals':[],'issues':[]}
+
+
+def test_review_only_version_reuses_exact_v5_proof_without_relabelling(setup,tmp_path):
+    from backend.pipeline.slide_master_calibration import reused_generation
+    *_,cert,pid=prepared(setup,tmp_path)
+    r=copy.deepcopy(cert['records'][0]);r['policy']='slide-transcript-refinement.v6'
+    r['generation']['request'].update(policy='slide-transcript-refinement.v5',prompt=(flow.POLICIES/'slide_transcript_refinement_v5.txt').read_text())
+    r['generation']['request_sha256']=object_sha(r['generation']['request'])
+    r['review']['request'].update(policy='slide-transcript-refinement.v6',prompt=flow.REVIEW_V6)
+    r['review']['request_sha256']=object_sha(r['review']['request'])
+    assert flow.verify_case_record(r)[0]
+    save_json(tmp_path/'generations'/(r['case']['id']+'.json'),r['generation'])
+    reused=reused_generation(tmp_path,r['case'])
+    assert reused['request']==r['generation']['request'] and reused['raw']==r['generation']['raw']
+    assert reused['request']['policy']=='slide-transcript-refinement.v5'
+    changed=copy.deepcopy(r['case']);changed['target_paragraph']['text']+='changed'
+    with pytest.raises(ValueError,match='exact unchanged'):reused_generation(tmp_path,changed)
+    r['generation']['request'].update(policy='slide-transcript-refinement.v1',prompt=(flow.POLICIES/'slide_transcript_refinement_v1.txt').read_text())
+    r['generation']['request_sha256']=object_sha(r['generation']['request'])
+    with pytest.raises(ValueError,match='policy'):flow.verify_case_record(r)

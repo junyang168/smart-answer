@@ -11,7 +11,7 @@ from backend.pipeline.slide_transcript_prompt_calibration import grade, summary
 
 POLICY = flow.CANDIDATE_POLICY
 PROMPT_PATH = flow.CANDIDATE_PROMPT_PATH
-REVIEW = flow.REVIEW_V5
+REVIEW = flow.REVIEW_V6
 MAX_CALLS = 48
 BUDGET = 7.50
 
@@ -93,9 +93,26 @@ def grade_saved(out):
     flow.immutable(out/'audit-report.json',report);return report
 
 
-def run(out,database_url,source):
+def reused_generation(source,case):
+    proof=read_json(Path(source)/'generations'/(case['id']+'.json'))
+    flow.verify_model_proof(proof);flow.record_policy({'generation':proof,'review':None});request=proof['request']
+    if (request['prompt']!=PROMPT_PATH.read_text() or request['schema']!=SCHEMA
+            or request['payload']!=packet(case)
+            or request['image_sha256s']!=[e['image_sha256'] for e in case['events']]):
+        raise ValueError('Saved generation is not the exact unchanged input/prompt')
+    validate(proof['raw']['answer'],case)
+    return {**proof,'reused_from':str(Path(source)/'generations'/(case['id']+'.json'))}
+
+
+def run(out,database_url,source,generation_reuse=None):
     from backend.pipeline.media_batch.store import Store, key as task_key
     out=Path(out).resolve();source=Path(source).resolve();data,keys=check_inputs(out)
+    reused={}
+    if generation_reuse:
+        generation_reuse=Path(generation_reuse).resolve()
+        if file_sha(out/'input.json')!=file_sha(generation_reuse/'input.json') or file_sha(out/'key-draft.json')!=file_sha(generation_reuse/'key-draft.json'):
+            raise ValueError('Generation reuse requires identical signed inputs and Key')
+        reused={c['id']:reused_generation(generation_reuse,c) for c in data['cases']}
     os.environ['MEDIA_BATCH_DATABASE_URL']=database_url;store=Store(database_url)
     with (out/'calibration.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -110,7 +127,8 @@ def run(out,database_url,source):
                Path('backend/pipeline/media_model_calls.py')]
         cfg={'pipeline':'slide-master-calibration.v1','capacity_root':capacity,'max_calls':MAX_CALLS,'budget_usd':BUDGET,
              'artifact_root':str(out),'round_authority_sha256':file_sha(out/'round-authority.json'),'input_sha256':file_sha(out/'input.json'),'key_sha256':file_sha(out/'key-approved.json'),
-             'source':str(source),'code_sha256s':{p.name:file_sha(p) for p in paths},
+             'source':str(source),'generation_reuse':str(generation_reuse) if generation_reuse else None,
+             'reused_proof_sha256s':{cid:object_sha(p) for cid,p in reused.items()},'code_sha256s':{p.name:file_sha(p) for p in paths},
              'prompt_sha256':file_sha(PROMPT_PATH),'review_prompt_sha256':object_sha(REVIEW)}
         flow.immutable(out/'intent.json',cfg)
         flow.immutable(out/'prompts.json',{'generation':PROMPT_PATH.read_text(),'review':REVIEW})
@@ -136,7 +154,7 @@ def run(out,database_url,source):
                     for i,case in enumerate(data['cases']):
                         path=out/'cases'/(case['id']+'.json');generation_path=out/'generations'/(case['id']+'.json')
                         if stage=='generate':
-                            proof=flow.model_call(out,case,PROMPT_PATH.read_text(),SCHEMA,'generate',packet(case),MAX_CALLS,BUDGET,policy=POLICY)
+                            proof=reused.get(case['id']) or flow.model_call(out,case,PROMPT_PATH.read_text(),SCHEMA,'generate',packet(case),MAX_CALLS,BUDGET,policy=POLICY)
                             flow.immutable(generation_path,proof)
                             answer=validate(proof['raw']['answer'],case)
                             generated.append({'id':case['id'],'split':case['split'],'grade':grade(proof['raw']['answer'],case,keys[case['id']])})
@@ -147,7 +165,7 @@ def run(out,database_url,source):
                                 payload={**packet(case),'candidate':answer,'postimage':after,'postimage_sha256':flow.text_sha(after)}
                                 review=flow.model_call(out,case,REVIEW,REVIEW_SCHEMA,'review',payload,MAX_CALLS,BUDGET,policy=POLICY)
                                 review_validate(review['raw']['answer'],answer,case['target_paragraph']['text'])
-                            record={'case':case,'generation':proof,'review':review};flow.verify_case_record(record);flow.immutable(path,record)
+                            record={'policy':POLICY,'case':case,'generation':proof,'review':review};flow.verify_case_record(record);flow.immutable(path,record)
                             final=eligible_answer(record)
                             reviewed.append({'id':case['id'],'split':case['split'],'grade':grade(final,case,keys[case['id']])})
                         store.update(job,progress={'stage':stage,'completed':i+1,'total':24})
@@ -156,7 +174,7 @@ def run(out,database_url,source):
                         'summary':summary(generated if stage=='generate' else reviewed)})
                 report={'batch':batch,'policy':POLICY,'baseline_real':old['summary'],
                     'generated':summary(generated),'reviewed':summary(reviewed),
-                    'production_writes':0,'audio_inputs':0,'model_calls':len(list((out/'model/calls').glob('*/state.json')))}
+                    'production_writes':0,'audio_inputs':0,'reused_generation_count':len(reused),'model_calls':len(list((out/'model/calls').glob('*/state.json')))}
                 flow.immutable(out/'receipt.json',report);store.update(job,state='complete',result=report);return report
             except BaseException as error:
                 with store.connection() as conn:
@@ -169,7 +187,7 @@ if __name__=='__main__':
     from dotenv import load_dotenv
     load_dotenv(Path(__file__).resolve().parents[2]/'.env');load_dotenv(Path(__file__).resolve().parents[1]/'.env')
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--out',required=True,type=Path)
-    p.add_argument('--source-records',type=Path);p.add_argument('--database-url');p.add_argument('--grade-saved',action='store_true')
+    p.add_argument('--source-records',type=Path);p.add_argument('--database-url');p.add_argument('--grade-saved',action='store_true');p.add_argument('--reuse-generations',type=Path)
     args=p.parse_args();dsn=args.database_url or os.getenv('MEDIA_BATCH_DATABASE_URL') or os.getenv('KNOWLEDGE_DATABASE_URL')
     if not args.grade_saved and not args.source_records:p.error('--source-records required for model round')
-    print(json.dumps(grade_saved(args.out) if args.grade_saved else run(args.out,dsn,args.source_records),ensure_ascii=False,indent=2))
+    print(json.dumps(grade_saved(args.out) if args.grade_saved else run(args.out,dsn,args.source_records,args.reuse_generations),ensure_ascii=False,indent=2))
