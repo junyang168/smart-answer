@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { remarkSlideColors } from "./slide-markdown";
 import { ReviewTextDiff } from "./ReviewTextDiff";
+import { ReviewVideoFrame } from "./ReviewVideoFrame";
 import { pendingTimingIds } from "./review-timing";
 import {
   SubtitleSuggestions,
@@ -412,6 +413,8 @@ function TranscriptProofreader({
   const [metadataOpen, setMetadataOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileMediaOpen, setMobileMediaOpen] = useState(false);
+  const [smallVideoClosed, setSmallVideoClosed] = useState(false);
+  useEffect(() => { if (mobileMediaOpen) setSmallVideoClosed(false); }, [mobileMediaOpen]);
   const [sourceResolutionText, setSourceResolutionText] = useState<Record<string,string>>({});
   const [generatingHeadings, setGeneratingHeadings] = useState(false);
   const [headingSuggestions, setHeadingSuggestions] = useState<{
@@ -1812,11 +1815,15 @@ function TranscriptProofreader({
               aria-expanded={mobileMediaOpen}
               aria-controls="transcript-review-media"
               onClick={() => {
+                if (smallVideoClosed && !audioOnly) {
+                  setSmallVideoClosed(false);
+                  return;
+                }
                 setInlineSlideOpen(false);
                 setMobileMediaOpen((open) => !open);
               }}
             >
-              媒體
+              {smallVideoClosed && !audioOnly ? "顯示畫面" : "媒體"}
             </button>
             <button
               type="button"
@@ -2172,14 +2179,15 @@ function TranscriptProofreader({
       <div className="mt-2 grid items-start gap-3 lg:mt-4 lg:grid-cols-[minmax(310px,0.85fr)_minmax(0,1.6fr)] lg:gap-5">
         <aside
           id="transcript-review-media"
-          className={`${mobileMediaOpen ? "block" : "hidden"} max-h-[calc(100vh-11rem)] space-y-4 overflow-y-auto lg:sticky lg:top-40 lg:block`}
+          className={`${mobileMediaOpen ? "block" : audioOnly ? "hidden" : "contents"} lg:max-h-[calc(100vh-11rem)] lg:space-y-4 lg:overflow-y-auto lg:sticky lg:top-40 lg:block`}
         >
-          <section className="overflow-hidden rounded-xl border bg-white">
-            <MediaPlayer
+          <section className={mobileMediaOpen || audioOnly ? "overflow-hidden rounded-xl border bg-white" : "contents lg:block lg:overflow-hidden lg:rounded-xl lg:border lg:bg-white"}>
+            <ReviewVideoFrame enabled={!audioOnly && !mobileMediaOpen} closed={smallVideoClosed} onClose={() => setSmallVideoClosed(true)} header={reviewHeader}>
+            {(mini) => <MediaPlayer
               ref={(element) => {
                 video.current = element;
               }}
-              controls
+              controls={!mini}
               playsInline={!audioOnly}
               preload="metadata"
               src={doc.context.legacy_timeline_sha256
@@ -2240,13 +2248,14 @@ function TranscriptProofreader({
                 if (timingEdit) setTimingCursor(Math.round(e.currentTarget.currentTime * 1000));
                 checkParagraphEnd();
               }}
-            />
-            <div className="flex flex-wrap items-center gap-2 p-3">
+            />}
+            </ReviewVideoFrame>
+            <div className={`${mobileMediaOpen ? "flex" : "hidden"} flex-wrap items-center gap-2 p-3 lg:flex`}>
               {playbackControls(audioOnly ? "音訊播放控制" : "影片播放控制")}
               <span className="text-xs text-slate-500">播放至本段結尾</span>
             </div>
           </section>
-          {renderSlidePanel(false)}
+          <div className={mobileMediaOpen ? "block" : "hidden lg:block"}>{renderSlidePanel(false)}</div>
         </aside>
         <section className="min-w-0 space-y-3" aria-label="逐段校對">
           {doc.script.map((p) => {
