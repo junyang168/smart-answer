@@ -388,6 +388,8 @@ class ReviewStore:
         if any(op.get("kind") == "resolve_transcript_refinement_issue" for op in request.get("operations", [])):
             result["transcript_refinement"] = context.get("transcript_refinement")
             result["timing_quality"] = context.get("timing_quality")
+        if any(op.get("kind") in ("text", "paragraph_review") for op in request.get("operations", [])):
+            result["timing_quality"] = context.get("timing_quality")
         files = {}
         if kind != "import_slide_bindings":
             files[self.root / "script_review" / f"{item}.json"] = rows
@@ -432,9 +434,12 @@ class ReviewStore:
                     if key not in by_id or not isinstance(op.get("text"), str):
                         raise ReviewError(400, "無效段落")
                     if by_id[key]["text"] != op["text"]:
+                        before_content_sha256 = digest({"text": by_id[key]["text"], **c["paragraph_bindings"].get(key, {})})
                         by_id[key]["text"] = op["text"]
                         by_id[key]["user_id"] = actor
                         c["reviews"].pop("p:" + key, None)
+                        from .transcript_source_review import resolve_asr_notice
+                        resolve_asr_notice(c, rows, actor, key, 'human_text_edit', before_content_sha256=before_content_sha256)
                 elif kind == "subtitles":
                     from backend.pipeline.sermon_subtitle_persistence import apply_insertions, SubtitlePersistenceError
                     if op.get("source_version") != request.get("version"):
@@ -474,14 +479,17 @@ class ReviewStore:
                         "pending",
                     ):
                         raise ReviewError(400, "無效確認")
-                    if op.get('decision')=='confirmed' and key in pending_source_ids(rows,c):
-                        raise ReviewError(409,'此段音源不清，粗稿仍未確認；不能用一般確認略過來源問題。原音與粗稿會保留。')
                     target = {
                         "text": by_id[key]["text"],
                         **c["paragraph_bindings"].get(key, {}),
                     }
                     if op.get("content_sha256") != digest(target):
                         raise ReviewError(412, "確認內容已改變")
+                    if op.get('decision')=='confirmed':
+                        from .transcript_source_review import resolve_asr_notice
+                        resolve_asr_notice(c, rows, actor, key, 'human_paragraph_review')
+                        if key in pending_source_ids(rows,c):
+                            raise ReviewError(409,'本段仍有音源不清或實質來源疑點，請先處理對應問題。')
                     c["reviews"]["p:" + key] = {
                         "decision": op["decision"],
                         "sha256": digest(target),

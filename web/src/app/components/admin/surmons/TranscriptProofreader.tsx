@@ -29,6 +29,7 @@ import {
 } from "./review-navigation";
 import { documentVersion, recoverTransportVersion } from "./review-version";
 import { onlyLegacyIssueDecisions, safeIssueRecovery } from "./review-issue-recovery";
+import { sourceHoldPresentation } from "./review-source-hold";
 import { reviewEditorHistoryEvents } from "./review-editor-history";
 import {
   FastForward,
@@ -575,6 +576,7 @@ function TranscriptProofreader({
           ...current.current.context,
           revision: result.revision,
           reviews: result.reviews,
+          ...(result.timing_quality && {timing_quality: result.timing_quality}),
           ...(result.transcript_refinement && {transcript_refinement: result.transcript_refinement, timing_quality: result.timing_quality}),
           ...(result.visual_assets && {visual_assets: result.visual_assets}),
           ...(result.paragraph_bindings && {
@@ -2284,6 +2286,7 @@ function TranscriptProofreader({
             const i = spokenRows.findIndex((row) => row.index === p.index);
             const active = p.index === selected;
             const binding = doc.context.paragraph_bindings[p.index];
+            const sourceHold = sourceHoldPresentation(doc.context.timing_quality?.source_holds?.[p.index]);
             const review = doc.context.reviews["p:" + p.index];
             const reviewed = paragraphReviewed(p.index);
             return (
@@ -2302,9 +2305,9 @@ function TranscriptProofreader({
                   {pendingTiming.includes(p.index) && (
                     <span
                       className="rounded bg-amber-50 px-2 py-1 text-amber-800"
-                      title={doc.context.timing_quality?.source_holds?.[p.index]?.reason === "transcript_content_ambiguity" ? "投影片與逐字稿仍有具體歧義，原文保留，請判決。" : doc.context.timing_quality?.source_holds?.[p.index]?.reason === "asr_coverage_unverified" ? "此區間的轉錄覆蓋待核，請聽原聲確認；不能當作靜音或完整轉錄。" : doc.context.timing_quality?.source_holds?.[p.index] ? "原音與粗稿保留；來源仍不清楚，不能確認或發佈。" : "本段的起點或結尾尚待確認；文字校對狀態保留。"}
+                      title={sourceHold?.message || (doc.context.timing_quality?.source_holds?.[p.index]?.reason === "transcript_content_ambiguity" ? "投影片與逐字稿仍有具體歧義，原文保留，請判決。" : "本段的起點或結尾尚待確認；文字校對狀態保留。")}
                     >
-                      {doc.context.timing_quality?.source_holds?.[p.index]?.reason === "transcript_content_ambiguity" ? "文字疑點待判決" : doc.context.timing_quality?.source_holds?.[p.index]?.reason === "asr_coverage_unverified" ? "轉錄覆蓋待核" : doc.context.timing_quality?.source_holds?.[p.index] ? "音源不清・粗稿未確認" : "時間待核對"}
+                      {sourceHold?.label || (doc.context.timing_quality?.source_holds?.[p.index]?.reason === "transcript_content_ambiguity" ? "文字疑點待判決" : "時間待核對")}
                     </span>
                   )}
                   {active && doc.can_edit && (
@@ -2365,6 +2368,11 @@ function TranscriptProofreader({
                       </div>
                     );
                   })}
+                {sourceHold && (
+                  <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+                    <p>{sourceHold.message}</p>
+                  </div>
+                )}
                 {doc.context.transcript_refinement?.issues.filter(q => q.paragraph_id === p.index && q.status === "needs_human").map(q => (
                   <div key={q.id} className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
                     <p className="font-medium">原疑點：「{q.old}」</p><p className="mt-1">{q.reason}</p>
@@ -2497,7 +2505,7 @@ function TranscriptProofreader({
                       </button>
                       <button
                         className={button + " min-h-11 lg:min-h-0"}
-                        disabled={disabled || (!!doc.context.timing_quality?.source_holds?.[p.index] && pendingTiming.includes(p.index))}
+                        disabled={disabled || (!!doc.context.timing_quality?.source_holds?.[p.index] && pendingTiming.includes(p.index) && !sourceHold?.isTranscriptNotice)}
                         onClick={() =>
                           void confirm("paragraph_review", p.index, "confirmed")
                         }
