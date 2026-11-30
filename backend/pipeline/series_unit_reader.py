@@ -490,6 +490,53 @@ def _series_argument_store(series_id: str, current_sha: str) -> dict[str, Any]:
     return {"change_set_id": cs, "matches_file": bool(sha and sha[0] == current_sha)}
 
 
+STAYS_LABEL = {
+    "reading_method": "讀經方法", "application": "應用", "side_topic": "旁支",
+    "unit_only": "本單元自己的判斷", "represented": "由另一條代表", "broader": "比候選更概括",
+}
+
+
+def series_places(folder: Path, unit_id: str) -> Optional[dict[str, Any]]:
+    """Where each of this unit's Claims sits in the series argument (#889), keyed by local id.
+
+    A Claim is a series node itself, links up to series nodes, or stays in the unit with the
+    reason the placement step gave. Claims that support another Claim in the unit were not
+    placed on their own and are absent. Edges are the authority; placements only explain stays."""
+    path = folder / "series-argument.json"
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    stale = (data.get("unit_sha256") or {}).get(unit_id)
+    unit_file = folder / "units" / unit_id / "unit-argument.json"
+    current = unit_file.exists() and hashlib.sha256(unit_file.read_bytes()).hexdigest() == stale
+    nodes = data["series_claims"]
+    targets = {"Q": {"kind": "question", "statement": data["question"]["statement"]},
+               **{k: {"kind": n["kind"], "statement": n["statement"]} for k, n in nodes.items()}}
+    as_ref = {n["existing_claim"]: k for k, n in nodes.items() if n.get("existing_claim")}
+    prefix = unit_id + "/"
+    out: dict[str, dict[str, Any]] = {}
+
+    def entry(local: str) -> dict[str, Any]:
+        return out.setdefault(local, {"series_node": None, "links": [], "stays": None, "reason": ""})
+
+    for ref, sid in as_ref.items():
+        if ref.startswith(prefix):
+            entry(ref[len(prefix):])["series_node"] = {"id": sid, **targets[sid]}
+    for e in data["edges"]:
+        ref = nodes[e["from_id"]].get("existing_claim", "") if e["from_id"] in nodes else e["from_id"]
+        if ref.startswith(prefix):
+            entry(ref[len(prefix):])["links"].append(
+                {"to": e["to_id"], **targets[e["to_id"]], "relation": e["relation"], "reason": e["reason"],
+                 "attribution": e["attribution"]})
+    for pl in data.get("unit_claim_places") or []:
+        if pl["id"].startswith(prefix):
+            ent = entry(pl["id"][len(prefix):])
+            if not ent["links"] and not ent["series_node"]:
+                ent["stays"] = STAYS_LABEL.get(pl.get("stays") or "", pl.get("stays") or "")
+                ent["reason"] = pl.get("reason") or ""
+    return {"current": bool(current), "claims": out}
+
+
 def _resolve_media_map(data_base_dir: Path, sources: list[dict[str, Any]], lec_code_by_sid: dict[str, str]) -> dict[str, dict[str, Any]]:
     sermons = audio.Sermons(Path(data_base_dir))
     media: dict[str, dict[str, Any]] = {}
@@ -803,4 +850,5 @@ def get_unit(data_base_dir: Path, series_id: str, unit_id: str) -> dict[str, Any
         "fidelity": fidelity_overview,
         "roundtrip": roundtrip_overview,
         "ruling": rulings.get(unit_id),
+        "series_places": series_places(folder, unit_id),
     }

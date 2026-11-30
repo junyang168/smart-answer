@@ -108,3 +108,30 @@ def test_refuses_a_new_cross_unit_claim(tmp_path):
     data["series_claims"]["A1"]["existing_claim"] = ""
     with pytest.raises(ValueError, match="not supported yet"):
         sal.build_package(data, {"all": []}, store, series_id=S)
+
+
+def test_series_places_for_the_unit_page(tmp_path):
+    import hashlib as _h
+    from backend.pipeline.series_unit_reader import series_places
+    (tmp_path / "units" / "U01").mkdir(parents=True)
+    unit = tmp_path / "units" / "U01" / "unit-argument.json"
+    unit.write_text("{}")
+    data = {
+        "unit_sha256": {"U01": _h.sha256(b"{}").hexdigest()},
+        "question": {"statement": "Q?"},
+        "series_claims": {"R1": {"kind": "refutation", "existing_claim": "U01/C001", "statement": "R"},
+                          "A1": {"kind": "answer", "existing_claim": "U02/C001", "statement": "A"}},
+        "edges": [{"from_id": "R1", "to_id": "A1", "relation": "supports", "reason": "r", "attribution": "explicit"},
+                  {"from_id": "U01/C002", "to_id": "R1", "relation": "supports", "reason": "r2", "attribution": "editorial"}],
+        "unit_claim_places": [{"id": "U01/C001", "stays": "", "to": "R1", "reason": "x"},
+                              {"id": "U01/C003", "stays": "reading_method", "to": "", "reason": "方法"}],
+    }
+    (tmp_path / "series-argument.json").write_text(json.dumps(data))
+    got = series_places(tmp_path, "U01")
+    assert got["current"] is True
+    c = got["claims"]
+    assert c["C001"]["series_node"]["id"] == "R1" and c["C001"]["links"][0]["to"] == "A1" and c["C001"]["stays"] is None
+    assert c["C002"]["links"][0]["to"] == "R1"
+    assert c["C003"]["stays"] == "讀經方法" and c["C003"]["links"] == []
+    unit.write_text('{"changed": 1}')
+    assert series_places(tmp_path, "U01")["current"] is False

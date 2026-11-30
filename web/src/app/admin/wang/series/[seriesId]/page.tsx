@@ -147,7 +147,7 @@ function SeriesArgumentPanel({ arg, seriesId, unitNo }: { arg: SeriesArgument; s
   const checked = arg.edges.filter((e) => e.check).length;
   const flagged = arg.edges.filter((e) => e.check && e.check.verdict !== "holds").length;
   return (
-    <section className="mt-6 rounded-xl border border-indigo-200 bg-white p-4">
+    <section id="series-argument" className="mt-6 scroll-mt-4 rounded-xl border border-indigo-200 bg-white p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-bold text-slate-900">整個系列的論證</h2>
         <div className="flex flex-wrap items-center gap-2 text-xs">
