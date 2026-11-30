@@ -81,7 +81,8 @@ def test_multi_model_answer_rejects_invalid_edges_before_import(setup,tmp_path,m
     assert store.load(ITEM)[0]==rows
 
 
-def test_noncontiguous_edges_and_one_paragraph_using_two_events(tmp_path,monkeypatch):
+@pytest.mark.parametrize('important',[True,False])
+def test_noncontiguous_edges_and_one_paragraph_using_two_events(tmp_path,monkeypatch,important):
     from backend.tests.test_slide_editor_alignment import _write_fake_evidence
     ev=_write_fake_evidence(tmp_path);data=read_json(ev/'slide_evidence.json')
     data['occurrences'].append({**data['occurrences'][0],'event_id':'e-01','time_ms':245000})
@@ -92,15 +93,17 @@ def test_noncontiguous_edges_and_one_paragraph_using_two_events(tmp_path,monkeyp
         model='gpt-6.1-sol';provider='openai';config={}
         def contents(self,ids,paths):return [{'role':'user','content':[]}]
         def generate(self,contents):return {'results':[{
-            'event_id':sid,'category':'exegetical_evidence_text','important':True,
+            'event_id':sid,'category':'exegetical_evidence_text' if important else 'redundant_build','important':important,
             'explained_paragraphs':[{'paragraph_id':pid,'reason':'direct explanation'} for pid in pids],
-            'alignment_uncertainties':[],'helps_reader_understand':'explanation','cross_channel_notes':''}
+            'alignment_uncertainties':[],'helps_reader_understand':'explanation' if important else '', 'cross_channel_notes':''}
             for sid,pids in [('e-00',['1','3']),('e-01',['2','3'])]]}
         def text(self,raw):return json.dumps(raw)
         def usage(self,raw):return {'estimated_usd_upper':0}
     monkeypatch.setattr(align,'_prepare_adapter',lambda *a:Adapter())
     result=align.align_and_filter_important_slides(ev,script,tmp_path/'aligned',provider='openai',multi_paragraph=True)
     edges=[[e['paragraph_id'] for e in explanation_members(b['explanation_binding'])] for b in result['bindings']]
+    assert all(b['important']==important for b in result['bindings'])
+    assert all(b['source_role']==('visual_source_candidate' if important else 'excluded') for b in result['bindings'])
     assert edges==[['1','3'],['2','3']]  # no interval-fill or same-image event conflation
 
 
@@ -140,3 +143,20 @@ def test_owner_approved_covenants_answer_keeps_analogies_and_excludes_next_slide
     assert all(e['provenance']['response_sha256']==key['saved_response_sha256'] for e in edges)
     assert valid_explanation_binding(saved['binding'],key['item'],key['event_id'],saved['occurrence'],
         {'image_sha256':key['image_sha256']},{str(p['index']):p for p in spoken_source_rows(saved['rows'])},saved['paragraph_bindings'])
+
+
+def test_owner_key_blocks_missing_analogy_before_commit(tmp_path):
+    from pathlib import Path
+    from backend.pipeline.slide_binding_refresh import validate_evaluation_keys
+    from backend.pipeline.slide_explanation_bindings import transcript_projection_sha
+    saved=read_json(Path(__file__).parent/'fixtures/slide_multiple_paragraph_covenants_answer.json')
+    save_json(tmp_path/'script.json',saved['rows'])
+    key={'event_id':'c-0210','paragraph_ids':['233','234','235','236','237','238'],'match':'exact','owner_approved':True,
+         'source_projection_sha256':transcript_projection_sha(saved['rows']),'image_sha256':saved['image_sha256']}
+    plan={'item':ITEM,'maintenance_authority':{'scope':[{'item':ITEM,'evaluation_keys':[key]}]}}
+    decisions={'bindings':[{'event_id':'c-0210','explanation_binding':saved['binding']}]}
+    assert validate_evaluation_keys(plan,tmp_path,decisions)[0]['covered']==6
+    incomplete=copy.deepcopy(decisions)
+    incomplete['bindings'][0]['explanation_binding']['bindings']=[b for b in saved['binding']['bindings'] if b['paragraph_id'] not in ('235','236')]
+    with pytest.raises(ValueError,match='regressed'):validate_evaluation_keys(plan,tmp_path,incomplete)
+    assert read_json(tmp_path/'owner-key-evaluation.json')[0]['missing']==['235','236']

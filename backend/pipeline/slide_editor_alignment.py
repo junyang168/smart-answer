@@ -659,18 +659,19 @@ def align_and_filter_important_slides(
             asset = assets_by_id[occ["asset_id"]]
             explanation=None
             pid=row.get('aligned_paragraph_id')
+            proof={'basis':'model_alignment','request_sha256':object_sha(request),'response_sha256':object_sha(raw),
+                   'transcript_sha256':file_sha(script_path),'slide_evidence_sha256':file_sha(evidence_path),
+                   'model':model_name,'provider':provider}
             if is_important and pid in spoken and row.get('helps_reader_understand'):
                 explanation=make_explanation_binding(source_item,occ,asset,pid,spoken[pid]['text'],
                     paragraph_times[pid],row['helps_reader_understand'],
-                    {'basis':'model_alignment','request_sha256':object_sha(request),'response_sha256':object_sha(raw),
-                     'transcript_sha256':file_sha(script_path),'slide_evidence_sha256':file_sha(evidence_path),
-                     'model':model_name,'provider':provider})
+                    proof)
             if multi_paragraph and is_important and (not row['explained_paragraphs'] or not row['helps_reader_understand'].strip()):
                 raise ValueError('Important slide lacks explanation edges or summary')
-            if multi_paragraph and is_important and row['explained_paragraphs']:
+            if multi_paragraph and row['explained_paragraphs']:
                 explanation = make_explanation_set([
                     make_explanation_binding(source_item,occ,asset,e['paragraph_id'],spoken[e['paragraph_id']]['text'],
-                        paragraph_times[e['paragraph_id']],e['reason'],explanation['provenance'])
+                        paragraph_times[e['paragraph_id']],e['reason'],proof)
                     for e in row['explained_paragraphs']],source_rows)
             decisions.append({
                 **row,

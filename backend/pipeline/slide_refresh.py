@@ -202,4 +202,12 @@ def delivery_result(root,item,updated_events):
 def verify_delivery(receipt):
     package=build_slide_material_package(Path(receipt['root']),receipt['item'])
     if package['editor_version']!=receipt['version'] or package['events_sha256']!=receipt['events_sha256']:raise ValueError('Delivered Editor source changed')
+    if receipt.get('scripture_markdown'):
+        from backend.pipeline.scripture_reference_materials import load_materials
+        from backend.pipeline.scripture_slide_references import catalog
+        store=ReviewStore(Path(receipt['root']));_,context=store.load(receipt['item'])
+        source=catalog(store,receipt['item'],context)
+        materials=load_materials(store,receipt['item'],source)
+        if len(materials)!=receipt['scripture_markdown']['references']:
+            raise ValueError('Delivered scripture Markdown scope changed')
     return receipt
