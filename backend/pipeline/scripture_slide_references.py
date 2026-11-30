@@ -141,12 +141,18 @@ def listing(store, item, actor, *, asset_url_prefix='/api/sc_api/review_document
         for pid, binding in context['paragraph_bindings'].items():
             if pid in visible:
                 positions.setdefault(str(binding['source_paragraph_id']), []).append(pid)
+        from backend.pipeline.scripture_reference_materials import load_materials
+        materials=load_materials(store,item,data)
         result = []
         for r in data['references']:
             candidates = positions.get(str(r['source_paragraph_id']), [])
             if len(candidates) != 1:
                 continue
+            material=materials.get(r['event_id'])
+            md=(material or {}).get('markdown')
+            markdown=md.get('verified') if md and not material.get('human_review') else None
             result.append({**r, 'before_paragraph_id': candidates[0],
+                'markdown':markdown,'markdown_status':'pending_human' if material and material.get('human_review') else 'reviewed' if markdown else 'missing',
                 'href': f'{asset_url_prefix}/{quote(item, safe="")}/scripture_references/{r["event_id"]}/image'})
         return {'references': result}
 
