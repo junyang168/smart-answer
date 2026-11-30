@@ -105,7 +105,63 @@ type UnitDetail = {
     distortions: { severity: string; explanation: string }[];
   } | null;
   ruling: { verdict: "approved" | "needs_revision"; note: string; at: string } | null;
+  series_places?: { current: boolean; claims: Record<string, SeriesPlace> } | null;
 };
+
+type SeriesTarget = { id?: string; to?: string; kind: "question" | "answer" | "refutation"; statement: string };
+type SeriesPlace = {
+  series_node: SeriesTarget | null;
+  links: (SeriesTarget & { relation: string; reason: string; attribution: "explicit" | "editorial" })[];
+  stays: string | null;
+  reason: string;
+};
+
+const SERIES_KIND_LABEL: Record<string, string> = { question: "系列問題", answer: "系列答案", refutation: "系列反駁" };
+const SERIES_REL_LABEL: Record<string, string> = { supports: "支持", answers: "回答", refutes: "反駁", qualifies: "限定" };
+
+/** Where the selected Claim sits in the series argument; links back to the series page. */
+function SeriesPlaceBox({ place, seriesId, current }: { place: SeriesPlace | undefined; seriesId: string; current: boolean }) {
+  const href = `/admin/wang/series/${encodeURIComponent(seriesId)}#series-argument`;
+  return (
+    <div className="mt-3 rounded-lg border border-indigo-100 bg-indigo-50/50 p-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-bold text-indigo-800">在系列論證中</span>
+        <a href={href} className="text-indigo-700 underline hover:text-indigo-900">打開系列論證</a>
+        {!current && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-rose-700">系列論證依據的是本單元的舊版</span>}
+      </div>
+      {!place ? (
+        <p className="mt-1.5 text-slate-600">不是單元的頂層 Claim；系列論證沒有單獨判它的去向。</p>
+      ) : (
+        <div className="mt-1.5 space-y-1.5 text-slate-700">
+          {place.series_node && (
+            <p>
+              本條就是{SERIES_KIND_LABEL[place.series_node.kind] ?? place.series_node.kind}
+              <span className="ml-1 font-mono text-slate-500">{place.series_node.id}</span>
+            </p>
+          )}
+          {place.links.map((l, i) => (
+            <div key={i}>
+              <p>
+                <span className="font-medium">{SERIES_REL_LABEL[l.relation] ?? l.relation}</span>
+                {" "}{SERIES_KIND_LABEL[l.kind] ?? l.kind}：{l.statement}
+                <span className={`ml-1.5 rounded px-1.5 py-0.5 ${l.attribution === "explicit" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
+                  {l.attribution === "explicit" ? "他親口連的" : "編輯歸納"}
+                </span>
+              </p>
+              <p className="text-slate-500">理由：{l.reason}</p>
+            </div>
+          ))}
+          {place.stays && (
+            <p>
+              留在單元：<span className="font-medium">{place.stays}</span>
+              {place.reason && <span className="text-slate-500">。{place.reason}</span>}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function clock(seconds: number | null): string {
   if (seconds == null) return "";
@@ -378,6 +434,12 @@ function UnitReviewView({ unit, reload }: { unit: UnitDetail; reload: () => void
     sideComponents.find((c) => c.nodeIds.has(selectedId)) ??
     primaryComp;
 
+  // The series argument links here with ?node=C003 to open that Claim (#889).
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get("node");
+    if (wanted && nodes[wanted]) setSelectedId(wanted);
+  }, [nodes]);
+
   // Keep selectedId valid if unit changes
   useEffect(() => {
     if (primaryComp && (!selectedId || !nodes[selectedId])) {
@@ -565,6 +627,13 @@ function UnitReviewView({ unit, reload }: { unit: UnitDetail; reload: () => void
                 playAt={playAt}
                 rootId={activeComp?.root.id ?? primaryComp.root.id}
               />
+              {unit.series_places && nodes[selectedId].kind === "claim" && (
+                <SeriesPlaceBox
+                  place={unit.series_places.claims[selectedId]}
+                  seriesId={unit.series_id}
+                  current={unit.series_places.current}
+                />
+              )}
             </div>
           )}
         </section>
