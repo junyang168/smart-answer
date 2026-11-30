@@ -232,3 +232,61 @@ def test_connection_request_sends_speaker_and_digression_rules(tmp_path, monkeyp
     except RuntimeError:
         pass
     assert seen and argument.SPEAKER_RULE in seen[0] and argument.DIGRESSION_RULE in seen[0]
+
+
+def _group_fixture():
+    from types import SimpleNamespace
+    sentences = [{"start": 0, "end": 20}]
+    reading = SimpleNamespace(sentences=sentences, verify=lambda: None)
+    passages = [{"key": "R0001", "text": "新約很重要的特點：我要赦免他們的罪孽。", "source_id": "S", "paragraph": "S0233",
+                 "modality": "spoken", "positions": [1]}]
+    return SimpleNamespace(reading=reading), passages
+
+
+def _claim(quote, statement="新約的特點是赦罪。"):
+    return {"conclusion_anchor": {"segment_index": "R0001", "verbatim_excerpt": quote, "start_time": None, "end_time": None},
+            "existing_claim_id": None, "statement": statement, "related_ranges": [{"first": "R0001", "last": "R0001"}]}
+
+
+class _Slides:
+    """Returns the scripted replies in order and records what each call was sent."""
+    def __init__(self, replies):
+        self.replies, self.sent = list(replies), []
+
+    def for_rows(self, rows):
+        return {"slide_images": [{"locator": "slide:c-0210"}]}
+
+    def call(self, root, ports, task, content, contract, prompt, verify):
+        self.sent.append(content)
+        return {"candidates": self.replies.pop(0)}
+
+
+def test_claim_anchored_on_slide_text_is_sent_back_once_then_accepted(tmp_path, monkeypatch):
+    """#913: the 115:52 diagram reached a group that never heard it explained; the model quoted the picture."""
+    from backend.pipeline import claim_unit_argument as ua
+    context, passages = _group_fixture()
+    slides = _Slides([[_claim("一般原則")], []])
+    monkeypatch.setattr(ua.creation, "calibrate", lambda rows, paragraphs: [])
+    got = ua.extract_claims(tmp_path, context, "新約應許", passages, None, slides)
+    assert got == [] and len(slides.sent) == 2
+    assert "rejected_reply" not in slides.sent[0]
+    assert "一般原則" in slides.sent[1]["rejected_reply"]["reason"] and "投影片" in slides.sent[1]["rejected_reply"]["rule"]
+
+
+def test_a_spoken_anchor_is_accepted_without_a_second_call(tmp_path, monkeypatch):
+    from backend.pipeline import claim_unit_argument as ua
+    context, passages = _group_fixture()
+    slides = _Slides([[_claim("我要赦免他們的罪孽")]])
+    monkeypatch.setattr(ua.creation, "calibrate", lambda rows, paragraphs: [])
+    got = ua.extract_claims(tmp_path, context, "新約應許", passages, None, slides)
+    assert len(got) == 1 and len(slides.sent) == 1 and got[0]["at"] == [1]
+
+
+def test_a_second_rejection_still_stops_the_unit(tmp_path, monkeypatch):
+    import pytest
+    from backend.pipeline import claim_unit_argument as ua
+    context, passages = _group_fixture()
+    slides = _Slides([[_claim("一般原則")], [_claim("字句")]])
+    monkeypatch.setattr(ua.creation, "calibrate", lambda rows, paragraphs: [])
+    with pytest.raises(ValueError, match="not bound to its supplied passage"):
+        ua.extract_claims(tmp_path, context, "新約應許", passages, None, slides)
