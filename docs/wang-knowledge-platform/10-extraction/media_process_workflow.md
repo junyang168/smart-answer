@@ -3,8 +3,8 @@
 > **讀者**：Developer
 > **類型**：流程
 > **狀態**：當前實作方案
-> **與代碼對齊**：2026-11-29（本次核對經文參考頁開關、保存與影音入口；既有流程沿用先前核對）
-> **權威範圍**：#886 的命令串聯、既有投影片更新與續跑；不改模型提示、內容判準或發布政策
+> **與代碼對齊**：2026-11-29（本次核對 v6 精修預設、版本證明及命令接入；其他流程沿用先前核對）
+> **權威範圍**：#886 的命令串聯、既有投影片更新與續跑；模型提示與內容判準依各專項設計及已簽 Key，發布政策不變
 
 ## 1 入口
 
@@ -61,7 +61,7 @@ backend/.venv/bin/python -m backend.pipeline.media_batch process \
 
 `gemini-media-jobs.v1` 已支援 `deliverables: ["transcript_refinement"]`，job 包含 item、expected_version，可選 mode（candidate_only／apply_approved）、paragraph_ids 和 reuse_generation。只取已准入 PNG／Markdown 及明確講解綁定，不讀音訊、不重跑轉錄。既有稿件須由目前認領人啟動；不接管別人的稿件。完整新稿的 editor_draft＋slides 自動接續這一階段，無合格 slide 時記 no_eligible_slide。新稿若需認領，使用現有 claim 權限及版本化操作，不繞過 epoch。
 
-仍使用同一 `media_batch process --manifest ... --config ... --out ... --actor ...`。模型是 Sol subscription 的 v1 生成＋固定獨立複核；保存的相同輸入回答可復用。原子 revision 同時提交正文、來源更動證明、重綁及精確下游交接；不更新公開稿件、不自動重建論證。未決內容只交人工，表面口語雜字作觀察。詳見[聯合精修設計](slide_assisted_transcript_refinement_design.md)。
+仍使用同一 `media_batch process --manifest ... --config ... --out ... --actor ...`。模型是 Sol subscription 的 v6 生成／獨立複核；生成 prompt 沿用已通過的 v5 內容，外文按投影片 master 修正，漢字音譯與有效中文表達保留。保存的完全相同輸入及 prompt 回答可復用，跨版復用保留原請求／原答並重新核對所需覆核版本。原子 revision 同時提交正文、來源更動證明、重綁及精確下游交接；不更新公開稿件、不自動重建論證。未決內容只交人工，表面口語雜字作觀察。詳見[聯合精修設計](slide_assisted_transcript_refinement_design.md)。
 
 ## 7 講員標籤排版與舊稿清理
 

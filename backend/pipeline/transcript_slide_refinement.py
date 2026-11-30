@@ -12,12 +12,12 @@ from backend.pipeline.slide_explanation_bindings import resolve_explanation_bind
 from backend.pipeline.media_model_calls import saved_call
 from backend.pipeline.slide_pilot_models import VisionReviewer
 
-# New prompts remain evaluated candidates until its owner-keyed adoption gate passes.
-POLICY='slide-transcript-refinement.v1'
-REVIEW=REVIEW_V1
+# v6 passed the owner-keyed 24-case eval; historical policies remain verifiable.
+POLICY='slide-transcript-refinement.v6'
+REVIEW=REVIEW_V6
 CANDIDATE_POLICY='slide-transcript-refinement.v6'
 POLICIES=Path(__file__).with_name('policies')
-PROMPT_PATH=POLICIES/'slide_transcript_refinement_v1.txt'
+PROMPT_PATH=POLICIES/'slide_transcript_refinement_v6.txt'
 CANDIDATE_PROMPT_PATH=POLICIES/'slide_transcript_refinement_v6.txt'
 
 def record_policy(record):
@@ -28,6 +28,7 @@ def record_policy(record):
         matches=[v for v in versions if request['prompt']==(POLICIES/f'slide_transcript_refinement_{v}.txt').read_text()]
         if len(matches)!=1:raise ValueError('Unknown or ambiguous generation policy')
         policy='slide-transcript-refinement.'+matches[0]
+    if not isinstance(policy,str):raise ValueError('Invalid generation policy')
     version=policy.removeprefix('slide-transcript-refinement.')
     if version not in versions:raise ValueError('Unknown generation policy')
     expected=(POLICIES/f'slide_transcript_refinement_{version}.txt').read_text()
@@ -222,6 +223,8 @@ def execute(plan,out,*,max_calls,budget_usd):
     immutable(receipt,result);return result
 
 def apply(store,plan,certificate,operation):
+    if certificate.get('policy')!=plan.get('policy') or any(record_policy(r)[0]!=certificate.get('policy') for r in certificate['records']):
+        raise ValueError('Correction certificate and record policy differ')
     item=plan['item'];actor=plan['actor'];request={'operation_id':operation,'version':plan['version'],'certificate_sha256':object_sha(certificate),
         'operations':[{'kind':'apply_transcript_corrections','id':r['case']['target_paragraph']['index']} for r in certificate['records']]}
     changed_ids={str(r['case']['target_paragraph']['index']) for r in certificate['records'] if verify_case_record(r)[0]}
@@ -306,6 +309,7 @@ def valid_committed_revision(store,item,revision):
         c=revision['context'];value=c['transcript_refinement']
         if cert['item']!=item or cert['operation_id']!=operation or object_sha(cert)!=value['certificate_sha256'] or cert['mode']!='apply_approved':return False
         if revision['before_script_sha256']!=cert['rows_sha256'] or revision['before_context_sha256']!=cert['context_sha256']:return False
+        if cert.get('policy')!=value.get('policy') or any(record_policy(r)[0]!=cert.get('policy') for r in cert['records']):return False
         changed={x['paragraph_id']:x for x in value['source_handoff']['changes']}
         visible={str(p['index']):p for p in spoken_source_rows(revision['script'])}
         for record in cert['records']:

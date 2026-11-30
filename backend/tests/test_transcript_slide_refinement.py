@@ -167,7 +167,7 @@ def test_repeated_filler_uncertainty_is_observation_but_negation_is_not():
 
 
 @pytest.mark.parametrize('version',['v1','v2','v3','v4','v5','v6'])
-def test_versioned_proofs_keep_their_review_and_only_current_policy_is_reused(setup,tmp_path,version):
+def test_versioned_proofs_keep_their_review_and_only_identical_generation_is_reused(setup,tmp_path,version):
     store,root,out,plan,cert,pid=prepared(setup,tmp_path)
     r=copy.deepcopy(cert['records'][0])
     policy='slide-transcript-refinement.'+version
@@ -178,7 +178,9 @@ def test_versioned_proofs_keep_their_review_and_only_current_policy_is_reused(se
     r['review']['request_sha256']=object_sha(r['review']['request'])
     assert flow.verify_case_record(r)[0]
     reuse=tmp_path/'saved';save_json(reuse/'cases'/(r['case']['id']+'.json'),r)
-    assert bool(flow.reuse_generation(reuse,r['case']))==(policy==flow.POLICY)
+    allowed={flow.POLICY}
+    if flow.POLICY=='slide-transcript-refinement.v6':allowed.add('slide-transcript-refinement.v5')
+    assert bool(flow.reuse_generation(reuse,r['case']))==(policy in allowed)
     r['review']['request']['prompt']=flow.REVIEW_V4 if version!='v4' else flow.REVIEW_V1
     r['review']['request_sha256']=object_sha(r['review']['request'])
     with pytest.raises(ValueError,match='postimage'):flow.verify_case_record(r)
@@ -226,3 +228,15 @@ def test_review_only_version_reuses_exact_v5_proof_without_relabelling(setup,tmp
     r['generation']['request'].update(policy='slide-transcript-refinement.v1',prompt=(flow.POLICIES/'slide_transcript_refinement_v1.txt').read_text())
     r['generation']['request_sha256']=object_sha(r['generation']['request'])
     with pytest.raises(ValueError,match='policy'):flow.verify_case_record(r)
+
+
+def test_certificate_cannot_label_another_policy_as_current(setup,tmp_path):
+    store,root,out,plan,cert,pid=prepared(setup,tmp_path)
+    cert['policy']='slide-transcript-refinement.v1' if flow.POLICY!='slide-transcript-refinement.v1' else 'slide-transcript-refinement.v2'
+    with pytest.raises(ValueError,match='certificate and record policy'):flow.apply(store,plan,cert,cert['operation_id'])
+
+
+def test_corrupt_policy_type_is_a_validation_error(setup,tmp_path):
+    *_,cert,pid=prepared(setup,tmp_path)
+    r=cert['records'][0];r['policy']=7
+    with pytest.raises(ValueError,match='Invalid generation policy'):flow.verify_case_record(r)
