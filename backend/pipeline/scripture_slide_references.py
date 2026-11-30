@@ -1,4 +1,5 @@
 """Optional Editor-only scripture PNGs, separate from argument-source admission."""
+import copy
 import json
 import re
 from pathlib import Path
@@ -15,7 +16,18 @@ def install(store, item, source_run, actor):
     if not parts:
         return {'references': 0}
     original = read(run / 'context.json')
-    if not original or not re.fullmatch('[a-f0-9]{64}', str(original.get('source_video_sha256', ''))):
+    source = (original or {}).get('source_video_sha256')
+    snapshot = None
+    if original and not source:
+        snapshot = read(run / 'snapshot.json')
+        frozen_rows = read(run / 'script.json')
+        if (not snapshot or snapshot.get('item') != item
+                or snapshot.get('script') != file_hash(run / 'script.json')
+                or snapshot.get('context') != file_hash(run / 'context.json')
+                or snapshot.get('version') != digest(store.document_value(frozen_rows, original))):
+            raise ValueError('Legacy video identity requires the exact verified runner snapshot')
+        source = snapshot.get('source')
+    if not original or not re.fullmatch('[a-f0-9]{64}', str(source or '')):
         raise ValueError('Scripture references require a verified original video identity')
     source_item = (original.get('source_metadata') or {}).get('item')
     if source_item and source_item != item:
@@ -31,7 +43,7 @@ def install(store, item, source_run, actor):
         if (decisions.get('transcript_sha256') != script_sha
                 or decisions.get('slide_evidence_sha256') != file_hash(evidence_path)
                 or (decisions.get('context_sha256') and decisions['context_sha256'] != context_sha)
-                or evidence['source_video_sha256'] != original['source_video_sha256']):
+                or evidence['source_video_sha256'] != source):
             raise ValueError('Saved scripture-reference source proof changed')
         assets = {a['asset_id']: a for a in evidence['assets']}
         events = {o['event_id']: o for o in evidence['occurrences']}
@@ -58,7 +70,7 @@ def install(store, item, source_run, actor):
                 'alignment_sha256': file_hash(path), 'evidence_sha256': file_hash(evidence_path),
                 '_png': png})
     references.sort(key=lambda r: (r['time_ms'], r['event_id']))
-    catalog = {'policy': POLICY, 'item': item, 'source_video_sha256': original['source_video_sha256'],
+    catalog = {'policy': POLICY, 'item': item, 'source_video_sha256': source,
                'references': [{k: v for k, v in r.items() if k != '_png'} for r in references]}
     operation = 'scripture-references-' + digest(catalog)[:24]
     catalog['operation_id'] = operation
@@ -66,7 +78,19 @@ def install(store, item, source_run, actor):
     with store.lock(item):
         meta = store.meta(item)[1]
         store.require(actor, item, write=True, epoch=meta.get('assignment_epoch'))
-        _, current = store.load(item)
+        rows, current = store.load(item)
+        if snapshot and not current.get('source_video_sha256'):
+            if rows != frozen_rows or current['paragraph_bindings'] != original['paragraph_bindings']:
+                raise ReviewError(409, '舊稿已變更，不能補入此影片來源')
+            updated = copy.deepcopy(current)
+            updated['source_video_sha256'] = source
+            identity_operation = 'bind-slide-video-' + digest(snapshot)[:24]
+            store.commit(item, actor, identity_operation,
+                {'version': digest(store.document_value(rows, current)),
+                 'snapshot_sha256': file_hash(run / 'snapshot.json'),
+                 'operations': [{'kind': 'bind_slide_video_identity', 'id': 'video'}]},
+                rows, updated, 'bind_slide_video_identity')
+            _, current = store.load(item)
         if current.get('source_video_sha256') != catalog['source_video_sha256']:
             raise ReviewError(409, '經文參考頁與目前影片來源不同')
         prior = store.receipt(item, operation, actor, request)

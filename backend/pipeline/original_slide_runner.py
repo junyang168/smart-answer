@@ -9,6 +9,85 @@ from backend.pipeline.original_slide_extraction import extract_originals, POLICY
 from backend.pipeline import slide_editor_alignment as alignment
 
 
+def align_part(part, out, timeline, *, qualify_legacy=False):
+    """Keep accepted answers; repair unbound occurrences once with the complete lecture.
+
+    Both passes share the original calls directory and its unchanged 20-call/$2
+    reservation cap. The initial decisions and every raw answer remain immutable.
+    """
+    folder=part/'alignment'; path=folder/'editor_slide_bindings.json'
+    initial=folder/'initial_editor_slide_bindings.json'
+    repair=folder/'unbound_repair.json'
+    evidence=part/'evidence/slide_evidence.json'
+    expected={'slide_evidence_sha256':file_sha(evidence),
+              'transcript_sha256':file_sha(out/'script.json'),
+              'context_sha256':file_sha(out/'context.json')}
+    if qualify_legacy:
+        qualified=folder/'complete_context_alignment.json'
+        parent=folder/'before_complete_context_alignment.json'
+        intent_path=folder/'complete_context_alignment.request.json'
+        if qualified.exists():
+            result=read_json(qualified)
+            if any(result.get(k)!=v for k,v in expected.items()):raise ValueError('Qualified alignment source drift')
+            save_json(path,result)
+            return result
+        if not parent.exists():shutil.copyfile(path,parent)
+        events=[o['event_id'] for o in read_json(evidence)['occurrences']]
+        intent={**expected,'parent_sha256':file_sha(parent),'event_ids':events,
+                'normal_budget_usd':2.0,'engineering_additional_calls':1,
+                'engineering_additional_reserved_usd':0.2}
+        if intent_path.exists() and read_json(intent_path)!=intent:raise ValueError('Qualification scope changed')
+        if not intent_path.exists():save_json(intent_path,intent)
+        try:
+            result=alignment.align_and_filter_important_slides(part/'evidence',out/'script.json',folder,
+                context_path=out/'context.json',provider='openai',event_ids=events,
+                occurrence_timeline=timeline,batch_size=len(events),budget_usd=2.0+0.2)
+        except BaseException:
+            shutil.copyfile(parent,path)
+            raise
+        result['complete_context_qualification']={'parent_sha256':file_sha(parent),'intent_sha256':file_sha(intent_path)}
+        save_json(qualified,result);save_json(path,result)
+        return result
+    if not path.exists():
+        event_ids=[o['event_id'] for o in read_json(evidence)['occurrences']]
+        alignment.align_and_filter_important_slides(part/'evidence',out/'script.json',folder,
+            context_path=out/'context.json',provider='openai',event_ids=event_ids,
+            occurrence_timeline=timeline,batch_size=len(event_ids))
+    current=read_json(path)
+    if any(current.get(k)!=v for k,v in expected.items()):
+        raise ValueError('Saved alignment source changed')
+    if current.get('unbound_repair'):
+        proof=current['unbound_repair']
+        if file_sha(initial)!=proof['initial_sha256'] or file_sha(repair)!=proof['repair_sha256']:
+            raise ValueError('Saved alignment repair proof changed')
+        return current
+    if not initial.exists():shutil.copyfile(path,initial)
+    prior=read_json(initial)
+    if any(prior.get(k)!=v for k,v in expected.items()):raise ValueError('Initial alignment source changed')
+    pending=[b['event_id'] for b in prior['bindings'] if b['important'] and b['aligned_paragraph_id'] is None]
+    if not pending:return prior
+    if repair.exists():
+        fixed=read_json(repair)
+        if any(fixed.get(k)!=v for k,v in expected.items()):raise ValueError('Repair alignment source changed')
+    else:
+        try:
+            fixed=alignment.align_and_filter_important_slides(part/'evidence',out/'script.json',folder,
+                context_path=out/'context.json',provider='openai',event_ids=pending,
+                occurrence_timeline=timeline,batch_size=len(pending))
+        except BaseException:
+            shutil.copyfile(initial,path)
+            raise
+        save_json(repair,fixed)
+    replacements={b['event_id']:b for b in fixed['bindings']}
+    if set(replacements)!=set(pending):raise ValueError('Unbound repair changed its scope')
+    merged={**prior,'bindings':[replacements.get(b['event_id'],b) for b in prior['bindings']],
+            'unbound_repair':{'initial_sha256':file_sha(initial),'repair_sha256':file_sha(repair),
+                             'event_ids':pending,'prompt_version':fixed['prompt_version']}}
+    merged['important_count']=sum(b['important'] for b in merged['bindings'])
+    save_json(path,merged)
+    return merged
+
+
 def produce(video, out, source):
     duration=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration',
         '-of','default=nw=1:nk=1',str(video)],text=True))
@@ -34,8 +113,8 @@ def produce(video, out, source):
             for aid in asset_map if aid in needed]}
         save_json(part/'report.json',{'source_sha256':source,'events':rows})
         save_json(part/'evidence/slide_evidence.json',part_evidence)
-        alignment.align_and_filter_important_slides(part/'evidence',out/'script.json',part/'alignment',
-                                                   context_path=out/'context.json',provider='openai')
+        align_part(part,out,evidence['occurrences'],
+                   qualify_legacy=(out.parent/'alignment-contract-rejection.request.json').exists())
 
 
 def assemble(run,snap,out):
@@ -96,6 +175,7 @@ def assemble(run,snap,out):
                 occurrences.append(occ);reason='attached'
             reports.append({'event_id':sid,'time_ms':occ['time_ms'],'capture_ms':occ['capture_ms'],
                             'reason':reason,'paragraph':b.get('aligned_paragraph_id'),
+                            'cross_channel_notes':b.get('cross_channel_notes',''),
                             'human_review_required':reason=='attached' and bool(a.get('source_material',{}).get('human_review')),
                             'helps_reader_understand':b.get('helps_reader_understand','')})
         if {b['event_id'] for b in decisions['bindings']}!=set(by_id):

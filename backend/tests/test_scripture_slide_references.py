@@ -73,3 +73,75 @@ def test_non_scripture_exclusions_remain_excluded(setup, tmp_path):
     data = read(path); data['bindings'][0]['category'] = 'cover_or_transition'; atomic(path, data)
     assert install(store, ITEM, run, 'a')['references'] == 0
     assert listing(store, ITEM, 'a') == {'references': []}
+
+
+@pytest.mark.parametrize('fault', [None, 'snapshot', 'source', 'manuscript'])
+def test_legacy_video_import_binds_verified_snapshot_identity_without_changing_text(setup, tmp_path, fault):
+    """Old reviewed drafts lack a video SHA; the fresh video snapshot proves it."""
+    from backend.api.sc_api.transcript_review import digest
+    from backend.pipeline.slide_editor_alignment import import_bindings_to_review
+    store, root, before, run = saved_run(setup, tmp_path)
+    source = before['context']['source_video_sha256']
+    rows, context = store.load(ITEM)
+    context.pop('source_video_sha256')
+    atomic(store.folder(ITEM) / 'context.json', context)
+    atomic(run / 'context.json', context)
+    atomic(run / 'snapshot.json', {'item': ITEM, 'source': source,
+        'script': file_hash(run / 'script.json'), 'context': file_hash(run / 'context.json'),
+        'version': digest(store.document_value(rows, context))})
+    path = run / 'part-0000/alignment/editor_slide_bindings.json'
+    decisions = read(path); decisions['context_sha256'] = file_hash(run / 'context.json'); atomic(path, decisions)
+    evidence = path.parent.parent / 'evidence'
+    import_bindings_to_review(evidence, path, store.folder(ITEM),
+        expected_version=digest(store.document_value(rows, context)))
+    if fault == 'snapshot':
+        p=run/'snapshot.json';v=read(p);v['context']='0'*64;atomic(p,v)
+    elif fault == 'source':
+        p=run/'snapshot.json';v=read(p);v['source']='1'*64;atomic(p,v)
+    elif fault == 'manuscript':
+        p=root/'script_review'/f'{ITEM}.json';v=read(p);v[0]['text']+=' changed';atomic(p,v)
+        p=store.folder(ITEM)/'context.json';v=read(p);v['script_sha256']=file_hash(root/'script_review'/f'{ITEM}.json');atomic(p,v)
+    if fault:
+        before_attempt=store.load(ITEM)
+        with pytest.raises((ValueError,ReviewError)):install(store, ITEM, run, 'a')
+        assert store.load(ITEM)==before_attempt
+        assert not (store.folder(ITEM)/'scripture-references.json').exists()
+        return
+    assert install(store, ITEM, run, 'a')['references'] == 1
+    after_rows, after = store.load(ITEM)
+    assert after_rows == rows
+    assert after['source_video_sha256'] == source
+    assert after['paragraph_bindings'] == context['paragraph_bindings']
+    assert after['reviews'] == context['reviews']
+
+
+@pytest.mark.parametrize('fault',[None,'version','scope'])
+def test_alignment_replacement_is_scoped_and_native_version_guarded(setup,tmp_path,fault):
+    from backend.api.sc_api.transcript_review import digest
+    from backend.pipeline.slide_editor_alignment import import_bindings_to_review
+    store,root,before,run=saved_run(setup,tmp_path)
+    path=run/'part-0000/alignment/editor_slide_bindings.json';evidence=path.parent.parent/'evidence'
+    import_bindings_to_review(evidence,path,store.folder(ITEM),expected_version=before['version'])
+    rows,ctx=store.load(ITEM)
+    atomic(evidence/'snapshot.json',{'retained_source':'exact original input'})
+    proof=tmp_path/'recovery.request.json'
+    atomic(proof,{'schema_version':'slide-alignment-contract-rejection.v1','item':ITEM,
+        'root':str(root.resolve()),'snapshot_sha256':file_hash(evidence/'snapshot.json'),
+        'script_sha256':file_hash(root/'script_review'/f'{ITEM}.json'),
+        'source_video_sha256':ctx['source_video_sha256'],
+        'editor_version':digest(store.document_value(rows,ctx)),
+        'event_ids':['e-00'] if fault!='scope' else [],'group_ids':['g-e-00']})
+    changed=read(path);changed['bindings'][0]['helps_reader_understand']='qualified source placement';atomic(path,changed)
+    if fault=='version':
+        ctx['revision']+=1;atomic(store.folder(ITEM)/'context.json',ctx)
+    prior=store.load(ITEM)
+    if fault:
+        with pytest.raises((ValueError,ReviewError)):
+            import_bindings_to_review(evidence,path,store.folder(ITEM),expected_version=before['version'],replacement_proof=proof)
+        assert store.load(ITEM)==prior
+    else:
+        result=import_bindings_to_review(evidence,path,store.folder(ITEM),expected_version=before['version'],replacement_proof=proof)
+        assert store.load(ITEM)[0]==rows
+        assert sum(g['id']=='g-e-00' for g in store.load(ITEM)[1]['groups'])==1
+        assert [g for g in store.load(ITEM)[1]['groups'] if g['id']!='g-e-00']==[g for g in prior[1]['groups'] if g['id']!='g-e-00']
+        assert import_bindings_to_review(evidence,path,store.folder(ITEM),expected_version=before['version'],replacement_proof=proof)==result

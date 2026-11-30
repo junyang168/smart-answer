@@ -27,6 +27,7 @@ import hashlib
 
 FIDELITY_PROMPT_VERSION = "slide-fidelity-audit.v1"
 ALIGNMENT_PROMPT_VERSION = "slide-editor-alignment.v1"
+UNBOUND_ALIGNMENT_PROMPT_VERSION = "slide-editor-alignment-complete-context.v2"
 
 IMPORTANT_CATEGORIES = (
     "professor_referenced_diagram",
@@ -69,6 +70,17 @@ For every slide:
 - aligned_paragraph_id: the single paragraph ID where Prof. Wang actually explains this slide (may differ from raw slide timestamp if he switches early/late), or null if none.
 - helps_reader_understand: one Traditional Chinese sentence answering "它幫讀者看懂哪一段的什麼？" (empty string if not important).
 - cross_channel_notes: any factual mismatch between slide and speech (e.g. ASR typo on Greek term vs slide), without altering either; empty string if none."""
+
+UNBOUND_ALIGNMENT_PROMPT = ALIGNMENT_PROMPT + """
+You have the complete spoken transcript and the timeline of all visual occurrences. Judge this occurrence,
+not just the general usefulness of its image. A page briefly flashed during a break, setup or navigation is not
+an explained occurrence. Do not borrow an explanation from an earlier showing or a later return of the same page.
+If this occurrence is not explained, return important=false, aligned_paragraph_id=null and an empty
+helps_reader_understand; retain the appropriate page category and explain the omission in cross_channel_notes.
+If explained, choose the FIRST paragraph that substantively begins its explanation, not a later paragraph
+with a longer quotation or more matching words. The lecturer may begin just before the switch. Use the full
+episode and its neighbouring speech to decide, rather than the capture timestamp alone. Never invent speech.
+"""
 
 FIDELITY_SCHEMA = obj({
     "results": {
@@ -474,6 +486,8 @@ def align_and_filter_important_slides(
     window_padding_ms: int = 45000,
     max_calls: int = 20,
     budget_usd: float = 2.0,
+    event_ids: list[str] | None = None,
+    occurrence_timeline: list[dict] | None = None,
 ) -> dict[str, Any]:
     """Filter important slides (excluding pure scripture) and align each to its explained paragraph."""
     evidence_path = evidence_dir / "slide_evidence.json"
@@ -490,6 +504,13 @@ def align_and_filter_important_slides(
     paragraph_times={p['paragraph_id']:p for p in paragraphs}
     source_item=(read_json(resolved_ctx).get('source_metadata') or {}).get('item') if resolved_ctx else None
     occurrences = collection["occurrences"]
+    complete_context = event_ids is not None
+    if complete_context:
+        if len(event_ids) != len(set(event_ids)) or not set(event_ids) <= {o['event_id'] for o in occurrences}:
+            raise ValueError('Unknown or duplicate repair occurrence')
+        occurrences = [o for o in occurrences if o['event_id'] in event_ids]
+    prompt = UNBOUND_ALIGNMENT_PROMPT if complete_context else ALIGNMENT_PROMPT
+    prompt_version = UNBOUND_ALIGNMENT_PROMPT_VERSION if complete_context else ALIGNMENT_PROMPT_VERSION
     if not occurrences:
         raise ValueError("No slide occurrences to align")
     if math.ceil(len(occurrences) / batch_size) > max_calls:
@@ -505,7 +526,7 @@ def align_and_filter_important_slides(
         if provider == "codex_subscription"
         else None
     )
-    adapter = None if subscription_client is not None else _prepare_adapter(provider, ALIGNMENT_PROMPT, ALIGNMENT_SCHEMA)
+    adapter = None if subscription_client is not None else _prepare_adapter(provider, prompt, ALIGNMENT_SCHEMA)
     model_name = subscription_client.model if subscription_client is not None else adapter.model
     decisions, calls = [], []
     for start in range(0, len(occurrences), batch_size):
@@ -513,9 +534,11 @@ def align_and_filter_important_slides(
         ids = [o["event_id"] for o in batch]
         paths = [evidence_dir / assets_by_id[o["asset_id"]]["original_image"] for o in batch]
         context_items = []
+        supplied_ids = {}
         for occ in batch:
             asset = assets_by_id[occ["asset_id"]]
-            cands = candidate_paragraphs_for_time(paragraphs, occ["time_ms"], window_padding_ms=window_padding_ms)
+            cands = paragraphs if complete_context else candidate_paragraphs_for_time(paragraphs, occ["time_ms"], window_padding_ms=window_padding_ms)
+            supplied_ids[occ['event_id']]={p['paragraph_id'] for p in cands}
             svg_rel = asset["svg"]["path"] if asset.get("svg") else None
             svg_file = (evidence_dir / svg_rel) if svg_rel else None
             svg_xml = svg_file.read_text(encoding="utf-8") if svg_file and svg_file.exists() else None
@@ -534,7 +557,13 @@ def align_and_filter_important_slides(
                     "text_region_colors": [r["color"] for r in asset["content"]["text_regions"]],
                     "has_diagram": asset["content"]["has_diagram"], "shape_count": len(asset["content"]["shapes"]),
                     "edge_count": len(asset["content"]["edges"]), "candidate_paragraphs": cands}
+            if complete_context:
+                context_item.pop('candidate_paragraphs')
+                context_item['candidate_paragraph_ids']=[p['paragraph_id'] for p in cands]
             context_items.append(context_item)
+        if complete_context:
+            context_items.append({'complete_spoken_transcript':paragraphs,
+                                  'occurrence_timeline': occurrence_timeline or collection['occurrences']})
         user_payload = "Slide occurrences and candidate transcript paragraphs:\n" + json.dumps(context_items, ensure_ascii=False)
         request = {
             "stage": "slide_editor_alignment",
@@ -542,7 +571,8 @@ def align_and_filter_important_slides(
             "slide_evidence_sha256": file_sha(evidence_path),
             "transcript_sha256": file_sha(script_path),
             **({"context_sha256": file_sha(resolved_ctx)} if resolved_ctx is not None else {}),
-            "prompt_version": ALIGNMENT_PROMPT_VERSION,
+            "prompt_version": prompt_version,
+            **({'repair_event_ids': event_ids, 'occurrence_timeline_sha256': object_sha(occurrence_timeline or collection['occurrences'])} if complete_context else {}),
             "model": model_name,
             "event_ids": ids,
             "context_items": context_items,
@@ -552,7 +582,7 @@ def align_and_filter_important_slides(
                 out_dir,
                 request,
                 0.0,
-                lambda: subscription_client.generate_json(ALIGNMENT_PROMPT, user_payload, ALIGNMENT_SCHEMA),
+                lambda: subscription_client.generate_json(prompt, user_payload, ALIGNMENT_SCHEMA),
                 max_calls=max_calls,
                 budget_usd=budget_usd,
             )
@@ -577,6 +607,8 @@ def align_and_filter_important_slides(
         if [r["event_id"] for r in parsed["results"]] != ids:
             raise ValueError("Alignment event IDs drifted")
         for occ, row in zip(batch, parsed["results"]):
+            if row['aligned_paragraph_id'] is not None and row['aligned_paragraph_id'] not in supplied_ids[occ['event_id']]:
+                raise ValueError('Alignment chose a paragraph outside the supplied source candidates')
             is_important = row["category"] in IMPORTANT_CATEGORIES and bool(row["important"])
             source_role = (
                 "visual_source_candidate" if is_important
@@ -614,7 +646,7 @@ def align_and_filter_important_slides(
         "fidelity_audit_sha256": file_sha(fidelity_path) if fidelity_path.exists() else None,
         "provider": provider,
         "model": model_name,
-        "prompt_version": ALIGNMENT_PROMPT_VERSION,
+        "prompt_version": prompt_version,
         "occurrence_count": len(decisions),
         "important_count": sum(1 for d in decisions if d["important"]),
         "pure_scripture_excluded_count": sum(1 for d in decisions if d["category"] == "pure_scripture_only"),
@@ -647,6 +679,7 @@ def import_bindings_to_review(
     actor: str = "slide_editor_alignment",
     operation_id: str | None = None,
     expected_version: str | None = None,
+    replacement_proof: Path | None = None,
 ) -> dict[str, Any]:
     """Attach aligned white-background SVG slides to transcript_review via ReviewStore versioned commit."""
     import copy
@@ -665,6 +698,18 @@ def import_bindings_to_review(
 
     with store.lock(item):
         rows, context = store.load(item)
+        replacement = read_json(replacement_proof) if replacement_proof else None
+        if replacement:
+            if (replacement.get('schema_version')!='slide-alignment-contract-rejection.v1'
+                    or replacement.get('item')!=item
+                    or replacement.get('root')!=str(root.resolve())
+                    or replacement.get('snapshot_sha256')!=file_sha(evidence_dir/'snapshot.json')
+                    or replacement.get('script_sha256')!=file_sha(root/'script_review'/f'{item}.json')
+                    or replacement.get('source_video_sha256')!=evidence['source_video_sha256']):
+                raise ValueError('Alignment replacement does not bind this exact source')
+            expected_version=replacement['editor_version']
+            if not {b['event_id'] for b in bindings_doc['bindings']} <= set(replacement['event_ids']):
+                raise ValueError('Replacement exceeds its certified occurrence scope')
         from backend.pipeline.source_projection import spoken_source_rows
         from backend.pipeline.slide_explanation_bindings import valid_explanation_binding
         visible_paragraphs={str(p['index']):p for p in spoken_source_rows(rows)}
@@ -679,6 +724,7 @@ def import_bindings_to_review(
         if expected_version is not None:
             request["bindings_sha256"] = file_sha(bindings_path)
             request["evidence_sha256"] = file_sha(evidence_path)
+        if replacement:request['replacement_proof_sha256']=file_sha(replacement_proof)
         prior = store.receipt(item, op_id, actor, request)
         if prior:
             _, current_context = store.load(item)
@@ -699,7 +745,7 @@ def import_bindings_to_review(
             existing_group_ids = {g["id"] for g in context.get("groups", [])}
             for b in bindings_doc["bindings"]:
                 if (b["event_id"] in context.get("occurrences", {})
-                        or f"g-{b['event_id']}" in existing_group_ids):
+                        or f"g-{b['event_id']}" in existing_group_ids) and not replacement:
                     raise ValueError(f"Attachment already occupies {b['event_id']}")
             for a in evidence["assets"]:
                 aid = a["asset_id"]
@@ -711,7 +757,7 @@ def import_bindings_to_review(
                     dest = target / name
                     if dest.exists() and file_sha(dest) != file_sha(evidence_dir / source):
                         raise ValueError(f"Conflicting attachment file {aid}/{name}")
-                if aid in context.get("visual_assets", {}):
+                if aid in context.get("visual_assets", {}) and not replacement:
                     raise ValueError(f"Existing Editor asset {aid} is already in use")
 
         evidence_assets={a['asset_id']:a for a in evidence['assets']}
@@ -762,7 +808,8 @@ def import_bindings_to_review(
             }
 
         next_assets = {**(context.get("visual_assets") or {}), **imported_assets}
-        next_occurrences = dict(context.get("occurrences") or {})
+        next_occurrences = {sid:o for sid,o in (context.get("occurrences") or {}).items()
+                            if not replacement or sid not in replacement['event_ids']}
         imported_groups: list[dict[str, Any]] = []
         valid_paragraphs = set(context.get("paragraph_bindings", {}))
 
@@ -795,7 +842,8 @@ def import_bindings_to_review(
         imported_group_ids = {g["id"] for g in imported_groups}
         preserved_groups = [
             g for g in (context.get("groups") or [])
-            if g.get("id") not in imported_group_ids
+            if g.get("id") not in imported_group_ids and
+               (not replacement or g.get('id') not in replacement['group_ids'])
         ]
         next_groups = preserved_groups + imported_groups
 
@@ -803,6 +851,9 @@ def import_bindings_to_review(
         next_context["visual_assets"] = next_assets
         next_context["occurrences"] = next_occurrences
         next_context["groups"] = next_groups
+        if replacement:
+            used={o['asset_id'] for o in next_occurrences.values()}
+            next_context['visual_assets']={aid:a for aid,a in next_assets.items() if aid in used}
 
         receipt = store.commit(
             item,

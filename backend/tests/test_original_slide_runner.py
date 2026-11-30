@@ -64,7 +64,74 @@ def test_video_orchestration_explicitly_uses_sol_for_change_detection_and_alignm
     monkeypatch.setattr(runner,'extract_originals',lambda *a,**k:{
         'assets':[{'asset_id':'a1','original_image':'original.png'}],
         'occurrences':[{'event_id':'e1','asset_id':'a1'}]})
-    monkeypatch.setattr(runner.alignment,'align_and_filter_important_slides',
-        lambda *a,**k:calls.append(('alignment',k['provider'])))
+    output=tmp_path/'output'
+    save_json(output/'script.json',[])
+    save_json(output/'context.json',{})
+    def align(evidence,script,folder,**kwargs):
+        calls.append(('alignment',kwargs['provider']))
+        save_json(folder/'editor_slide_bindings.json',{
+            'slide_evidence_sha256':file_sha(evidence/'slide_evidence.json'),
+            'transcript_sha256':file_sha(script),'context_sha256':file_sha(kwargs['context_path']),
+            'bindings':[]})
+    monkeypatch.setattr(runner.alignment,'align_and_filter_important_slides',align)
     runner.produce(tmp_path/'video.mp4',tmp_path/'output','source')
     assert calls==[('changes','openai'),('alignment','openai')]
+
+
+def test_unbound_repair_keeps_accepted_answers_and_initial_verdicts(tmp_path,monkeypatch):
+    from backend.pipeline import original_slide_runner as runner
+    run,out,part=fixture(tmp_path)
+    path=part/'alignment/editor_slide_bindings.json'
+    prior=read_json(path)
+    accepted=prior['bindings'][0].copy()
+    prior['bindings'].append({**accepted,'event_id':'e2','aligned_paragraph_id':None})
+    save_json(path,prior)
+    calls=[]
+    def repair(evidence,script,folder,**kwargs):
+        calls.append(kwargs)
+        result={**prior,'prompt_version':'repair',
+                'bindings':[{**prior['bindings'][1],'important':False,'helps_reader_understand':''}]}
+        save_json(path,result)
+        return result
+    monkeypatch.setattr(runner.alignment,'align_and_filter_important_slides',repair)
+    timeline=[{'event_id':'e1','time_ms':0},{'event_id':'e2','time_ms':100}]
+    fixed=runner.align_part(part,out,timeline)
+    assert fixed['bindings'][0]==accepted
+    assert fixed['bindings'][1]['important'] is False
+    assert read_json(part/'alignment/initial_editor_slide_bindings.json')==prior
+    assert calls[0]['event_ids']==['e2'] and calls[0]['batch_size']==1
+    assert calls[0]['occurrence_timeline']==timeline
+    assert runner.align_part(part,out,timeline)==fixed and len(calls)==1
+
+
+def test_unbound_repair_does_not_hide_an_unresolved_call(tmp_path,monkeypatch):
+    from backend.pipeline import original_slide_runner as runner
+    run,out,part=fixture(tmp_path)
+    path=part/'alignment/editor_slide_bindings.json';prior=read_json(path)
+    prior['bindings'][0]['aligned_paragraph_id']=None;save_json(path,prior)
+    def unknown(*args,**kwargs):raise ValueError('unknown dispatch: never resend')
+    monkeypatch.setattr(runner.alignment,'align_and_filter_important_slides',unknown)
+    with pytest.raises(ValueError,match='unknown dispatch'):runner.align_part(part,out,[])
+    assert read_json(path)==prior
+    assert not (part/'alignment/unbound_repair.json').exists()
+
+
+def test_legacy_complete_context_qualification_is_once_and_preserves_parent(tmp_path,monkeypatch):
+    from backend.pipeline import original_slide_runner as runner
+    run,out,part=fixture(tmp_path);path=part/'alignment/editor_slide_bindings.json'
+    prior=read_json(path);calls=[]
+    def qualify(evidence,script,folder,**kwargs):
+        calls.append(kwargs)
+        result={**prior,'prompt_version':runner.alignment.UNBOUND_ALIGNMENT_PROMPT_VERSION}
+        save_json(path,result)
+        return result
+    monkeypatch.setattr(runner.alignment,'align_and_filter_important_slides',qualify)
+    fixed=runner.align_part(part,out,[],qualify_legacy=True)
+    assert read_json(part/'alignment/before_complete_context_alignment.json')==prior
+    intent=read_json(part/'alignment/complete_context_alignment.request.json')
+    assert intent['normal_budget_usd']==2 and intent['engineering_additional_calls']==1
+    assert calls[0]['event_ids']==['e1']
+    assert runner.align_part(part,out,[],qualify_legacy=True)==fixed and len(calls)==1
+    save_json(out/'context.json',{'changed':'source drift'})
+    with pytest.raises(ValueError,match='source drift'):
+        runner.align_part(part,out,[],qualify_legacy=True)

@@ -555,3 +555,46 @@ def test_import_bindings_uses_editor_versioning_preserves_times_dimensions_and_p
         assert source_svg in published_text
     assert "<svg " in published_text
     assert 'fill="#ffffff"' in published_text.lower()
+
+
+def test_alignment_rejects_a_real_paragraph_not_supplied_to_that_request(tmp_path,monkeypatch):
+    ev=_write_fake_evidence(tmp_path);script=tmp_path/'script.json'
+    save_json(script,[{'index':'provided','text':'第一段','start_time':230,'end_time':250},
+                      {'index':'outside','text':'後面才講','start_time':700,'end_time':750}])
+    class Adapter:
+        provider='openai';model='fixture';config={}
+        def contents(self,*args):return [{'role':'user','content':[]}]
+        def generate(self,*args):return {'results':[{'event_id':'e-00','category':'exegetical_evidence_text',
+            'important':True,'aligned_paragraph_id':'outside','helps_reader_understand':'later quotation',
+            'cross_channel_notes':''}]}
+        def text(self,raw):return json.dumps(raw)
+        def usage(self,raw):return {'estimated_usd_upper':0}
+    monkeypatch.setattr(align,'_prepare_adapter',lambda *a:Adapter())
+    with pytest.raises(ValueError,match='outside the supplied source candidates'):
+        align.align_and_filter_important_slides(ev,script,tmp_path/'alignment',provider='openai')
+    assert not (tmp_path/'alignment/editor_slide_bindings.json').exists()
+
+
+def test_complete_context_supplies_the_transcript_once_with_per_event_ids(tmp_path,monkeypatch):
+    ev=_write_fake_evidence(tmp_path);script=tmp_path/'script.json'
+    save_json(script,[{'index':'first','text':'先開始講解','start_time':230,'end_time':250},
+                      {'index':'later','text':'稍後的引文','start_time':700,'end_time':750}])
+    evidence=json.loads((ev/'slide_evidence.json').read_text())
+    evidence['occurrences'].append({**evidence['occurrences'][0],'event_id':'e-01','time_ms':700000})
+    save_json(ev/'slide_evidence.json',evidence)
+    class Adapter:
+        provider='openai';model='fixture';config={}
+        def contents(self,*args):return [{'role':'user','content':[]}]
+        def generate(self,*args):return {'results':[{'event_id':sid,'category':'exegetical_evidence_text',
+            'important':True,'aligned_paragraph_id':pid,'helps_reader_understand':'starts here',
+            'cross_channel_notes':''} for sid,pid in [('e-00','first'),('e-01','later')]]}
+        def text(self,raw):return json.dumps(raw)
+        def usage(self,raw):return {'estimated_usd_upper':0}
+    monkeypatch.setattr(align,'_prepare_adapter',lambda *a:Adapter())
+    align.align_and_filter_important_slides(ev,script,tmp_path/'alignment',provider='openai',
+        event_ids=['e-00','e-01'],occurrence_timeline=evidence['occurrences'],batch_size=2)
+    request=json.loads(next((tmp_path/'alignment/calls').glob('*/request.json')).read_text())
+    source=[x for x in request['context_items'] if 'complete_spoken_transcript' in x]
+    assert len(source)==1 and [p['paragraph_id'] for p in source[0]['complete_spoken_transcript']]==['first','later']
+    assert all('candidate_paragraphs' not in x for x in request['context_items'])
+    assert request['context_items'][0]['candidate_paragraph_ids']==['first','later']
