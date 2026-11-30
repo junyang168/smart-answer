@@ -51,6 +51,7 @@ const MarkdownEditor = dynamic(() => import("react-simplemde-editor"), {
 });
 type Operation = { kind: string; id?: string; [key: string]: unknown };
 type Row = { index: string; text: string; type: string };
+type ScriptureReference = { event_id: string; before_paragraph_id: string; time_ms: number; href: string };
 type Group = {
   id: string;
   member_ids: string[];
@@ -94,6 +95,7 @@ type Metadata = {
   core_bible_verse?: Verse[];
 };
 type Context = {
+  source_video_sha256?: string;
   transcript_refinement?: { applied: number; checked: number; issues: { id: string; paragraph_id: string; old: string; reason: string; status: string }[] };
   source_notices?: { start_ms: number; end_ms: number; note: string; paragraph_ids: string[]; status: string }[];
   speaker_attribution?: {
@@ -375,6 +377,24 @@ function TranscriptProofreader({
   );
   const [activeGroup, setActiveGroup] = useState<SlideInspection>();
   const [inlineSlideOpen, setInlineSlideOpen] = useState(false);
+  const [showScripture, setShowScripture] = useState(false);
+  const [scriptureReferences, setScriptureReferences] = useState<ScriptureReference[]>([]);
+  const [scriptureLoading, setScriptureLoading] = useState(false);
+  const [scriptureError, setScriptureError] = useState("");
+  const [scriptureRetry, setScriptureRetry] = useState(0);
+  useEffect(() => {
+    try { setShowScripture(localStorage.getItem("transcript-editor:show-scripture") === "1"); } catch { /* Optional preference. */ }
+  }, []);
+  useEffect(() => {
+    if (!showScripture) return;
+    let cancelled = false;
+    setScriptureLoading(true); setScriptureError(""); setScriptureReferences([]);
+    request<{references: ScriptureReference[]}>(base + "/scripture_references")
+      .then((value) => { if (!cancelled) setScriptureReferences(value.references); })
+      .catch((error) => { if (!cancelled) setScriptureError((error as Error).message); })
+      .finally(() => { if (!cancelled) setScriptureLoading(false); });
+    return () => { cancelled = true; };
+  }, [base, showScripture, doc.context.source_video_sha256, scriptureRetry]);
   const [peekSlide, setPeekSlide] = useState<string>();
   const [baseline, setBaseline] = useState<Row[] | null>(null);
   const [status, setStatus] = useState("已自動儲存");
@@ -1947,6 +1967,16 @@ function TranscriptProofreader({
           <span className={doc.context.groups.length ? "" : "hidden lg:inline"}>
             圖片已處理 {groupsConfirmed}/{doc.context.groups.length} · 自動通過 {automaticGroups} · 需人工核對 {pendingGroups}
           </span>
+          <label className="flex cursor-pointer items-center gap-1.5">
+            <input type="checkbox" checked={showScripture} onChange={(e) => {
+              setShowScripture(e.target.checked);
+              try { localStorage.setItem("transcript-editor:show-scripture", e.target.checked ? "1" : "0"); } catch { /* Editing remains available. */ }
+            }} />
+            顯示純經文投影片
+          </label>
+          {showScripture && scriptureLoading && <span>正在載入經文參考頁…</span>}
+          {showScripture && !scriptureLoading && !scriptureError && <span>經文參考 {scriptureReferences.length} 頁</span>}
+          {showScripture && scriptureError && <span className="text-amber-800">經文參考頁暫時無法載入。<button className="underline" onClick={() => setScriptureRetry((n) => n + 1)}>重試</button></span>}
           <button
             className="text-blue-700 disabled:text-slate-400"
             disabled={!pendingParagraph || busy}
@@ -2368,6 +2398,18 @@ function TranscriptProofreader({
                       </div>
                     );
                   })}
+                {showScripture && scriptureReferences.filter((r) => r.before_paragraph_id === p.index).map((r) => (
+                  <details key={r.event_id} className="mb-3 rounded-lg border border-slate-200 bg-slate-50 p-2" aria-label="經文參考投影片">
+                    <summary className="flex cursor-pointer items-center gap-2 text-sm">
+                      <img src={r.href} alt="經文參考原圖縮圖" className="h-9 w-14 rounded object-contain" />
+                      經文參考 · 檢視原圖
+                    </summary>
+                    <a href={r.href} target="_blank" rel="noreferrer" className="mt-2 block">
+                      <img src={r.href} alt="影片中的經文參考原圖" className="w-full rounded" />
+                    </a>
+                    <p className="mt-2 text-xs text-slate-500">影片時間 {stamp(r.time_ms)} · 原始經文頁</p>
+                  </details>
+                ))}
                 {sourceHold && (
                   <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
                     <p>{sourceHold.message}</p>

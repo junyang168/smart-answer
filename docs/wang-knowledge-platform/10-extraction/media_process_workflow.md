@@ -3,7 +3,7 @@
 > **讀者**：Developer
 > **類型**：流程
 > **狀態**：當前實作方案
-> **與代碼對齊**：2026-11-29（本次核對講員標籤排版、清理入口及 Editor／投影片證明；process 串聯沿用既有方案）
+> **與代碼對齊**：2026-11-29（本次核對經文參考頁開關、保存與影音入口；既有流程沿用先前核對）
 > **權威範圍**：#886 的命令串聯、既有投影片更新與續跑；不改模型提示、內容判準或發布政策
 
 ## 1 入口
@@ -57,13 +57,13 @@ backend/.venv/bin/python -m backend.pipeline.media_batch process \
 
 工程實測與曾發生的失敗見[單命令串聯驗收記錄](media_process_validation_20261128.md)。
 
-## 5 投影片輔助逐字稿精修
+## 6 投影片輔助逐字稿精修
 
 `gemini-media-jobs.v1` 已支援 `deliverables: ["transcript_refinement"]`，job 包含 item、expected_version，可選 mode（candidate_only／apply_approved）、paragraph_ids 和 reuse_generation。只取已准入 PNG／Markdown 及明確講解綁定，不讀音訊、不重跑轉錄。既有稿件須由目前認領人啟動；不接管別人的稿件。完整新稿的 editor_draft＋slides 自動接續這一階段，無合格 slide 時記 no_eligible_slide。新稿若需認領，使用現有 claim 權限及版本化操作，不繞過 epoch。
 
 仍使用同一 `media_batch process --manifest ... --config ... --out ... --actor ...`。模型是 Sol subscription 的 v1 生成＋固定獨立複核；保存的相同輸入回答可復用。原子 revision 同時提交正文、來源更動證明、重綁及精確下游交接；不更新公開稿件、不自動重建論證。未決內容只交人工，表面口語雜字作觀察。詳見[聯合精修設計](slide_assisted_transcript_refinement_design.md)。
 
-## 6 講員標籤排版與舊稿清理
+## 7 講員標籤排版與舊稿清理
 
 轉錄視窗中的臨時 speaker ID 不代表跨視窗換人。相鄰片段已判為 professor 時，`proofreading_speaker_text` 合併展示分區；整段都是教授就不加「教授」標籤。原始 speaker turns 與角色判定仍保留，聽眾插話後教授回答的標籤仍顯示，未明講員不由排版程序重新判為教授。此為確定性排版，不改模型提示、不呼叫模型。
 
@@ -73,8 +73,24 @@ backend/.venv/bin/python -m backend.pipeline.media_batch process \
 
 清理透過原 Editor 鎖、認領 epoch、版本檢查及多檔 journal 提交；保留原始來源與歷史，附機械變換證明。有效講解綁定與疑點文字 SHA 隨純標籤變換更新，時間、原圖、Markdown、人工裁決與來源 hold 不變。原本缺證明的投影片仍待核，不因清理而取得自動通過。交接標記 `pending_consumers`，不宣稱下游已更新。
 
-## 7 舊 ASR 提示的普通校對
+## 8 舊 ASR 提示的普通校對
 
 `possible_omission` 與 `asr_coverage_unverified` 是粗轉錄產生的提示，Editor 顯示具體疑似漏字或覆蓋問題，不一律聲稱「音源不清」，也不因此禁用普通校對確認。依負責人指示，使用者直接改正文即可：真實文字修改保存時結清本段提示，或在原文正確時照常按「確認並下一段」。不增加原聲核驗或另一個確認按鈕，不因這些提示重跑模型。
 
 沿用原認領、版本與段落內容／時間 SHA 校驗，保存 `source_hold_reviews`，保留舊提示及證據，記錄是 `human_text_edit` 或 `human_paragraph_review`；不宣稱已聽過原聲。空操作、過期確認或「有疑問」不結清提示，不清除別段狀態。實質內容歧義及未分類的來源問題不適用這個 ASR 提示規則；純程式排版清理亦不冒充人工改字。
+
+## 9 可選經文參考頁
+
+Editor 頂部「顯示純經文投影片」預設關閉，瀏覽器記住選擇。開啟後，原先已判為 `pure_scripture_only` 且非重要頁的原始 PNG，按保存的段落位置提供縮圖及展開原圖；封面或過場不因此顯示。載入失敗可單獨重試，不阻止文字編輯。
+
+`scripture_slide_references` 核對保存流程的逐字稿、context、對齊結果、影片及圖片 SHA，只使用已有插入位置，不推斷新的講解綁定。資料保存在 ReviewStore 的獨立參考目錄與圖片資料夾，以原鎖、認領權限及 journal 提交，可重放；不修改 Editor 版本、正文、校對狀態、正式投影片數或論證層材料。其 `layout_anchor_only` 身分不是講解證明，模型原判決不改，無新增模型呼叫。
+
+新影音流程在 slides 階段自動保存參考頁。對舊保存流程可執行：
+
+```bash
+backend/.venv/bin/python -m backend.pipeline.scripture_slide_references \
+  --root /path/to/data --item '精確 item ID' \
+  --source-run /path/to/editor-slides --actor owner
+```
+
+本步為確定性讀圖展示；測試須驗證開關預設與刷新記憶、原圖位置及可讀取性、來源漂移拒絕、權限、重放，以及安裝前後 Editor 文件與論證材料完全相同。
