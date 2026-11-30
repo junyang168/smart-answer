@@ -295,13 +295,18 @@ def valid_committed_revision(store,item,revision):
     except (OSError,ValueError,KeyError,TypeError,ReviewError):return False
 
 
-def resolve_issue(context,rows,issue_id,actor,decision):
-    if decision!='keep_original':raise ReviewError(400,'請明確判決保留原文')
+def resolve_issue(context,rows,issue_id,actor,decision,content_sha256=None):
+    if decision not in ('keep_original','confirm_current'):raise ReviewError(400,'請明確判決目前文字')
     issue=next((q for q in (context.get('transcript_refinement') or {}).get('issues',[]) if q['id']==issue_id),None)
     if not issue or issue['status']!='needs_human':raise ReviewError(409,'疑點已處理或版本已變更')
     pid=issue['paragraph_id'];visible={str(p['index']):p for p in spoken_source_rows(rows)}
-    if pid not in visible or text_sha(visible[pid]['text'])!=issue['text_sha256']:raise ReviewError(412,'疑點原文已變更，請先比較新稿')
-    issue.update(status='resolved',decision='keep_original',actor=actor)
+    row=next((r for r in rows if str(r['index'])==pid),None)
+    if pid not in visible or row is None:raise ReviewError(409,'疑點段落已變更，請重新檢查')
+    if decision=='keep_original':
+        if text_sha(visible[pid]['text'])!=issue['text_sha256']:raise ReviewError(409,'此段已修改，請使用「確認目前文字」判決')
+    elif content_sha256!=digest({'text':row['text'],**context['paragraph_bindings'].get(pid,{})}):
+        raise ReviewError(412,'待判決段落已更新，請重新檢查目前文字')
+    issue.update(status='resolved',decision=decision,actor=actor,resolved_text_sha256=text_sha(visible[pid]['text']))
     holds=(context.get('timing_quality') or {}).get('source_holds') or {}
     hold=holds.get(pid,{})
     if hold.get('reason')=='transcript_content_ambiguity' and not any(q['paragraph_id']==pid and q['status']=='needs_human' for q in context['transcript_refinement']['issues']):

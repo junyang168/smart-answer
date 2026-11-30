@@ -464,7 +464,7 @@ class ReviewStore:
                     c["reviews"].pop("p:" + key, None)
                 elif kind == "resolve_transcript_refinement_issue":
                     from backend.pipeline.transcript_slide_refinement import resolve_issue
-                    resolve_issue(c, rows, key, actor, op.get("decision"))
+                    resolve_issue(c, rows, key, actor, op.get("decision"), op.get("content_sha256"))
                 elif kind == "paragraph_timing":
                     self.confirm_paragraph_timing(item, actor, c, by_id.get(key), op)
                 elif kind == "paragraph_review":

@@ -59,7 +59,7 @@ def prepare_recovery(store,actor,item,request):
         for field in ('source_video_sha256','source_record_sha256'):
             if old.get(field)!=new.get(field):raise ReviewError(409,'原始講道來源已更換；本機修改仍保留')
         before={p['index']:copy.deepcopy(p) for p in base['script']};now={p['index']:copy.deepcopy(p) for p in rows}
-        rebased=[];recheck=[]
+        rebased=[];recheck=[];recheck_issues=[];inapplicable_issue_decisions=0
         def conflict(key):raise ReviewError(409,f'第 {key} 項已有其他修改，不能自動覆蓋；本機修改仍保留，請下載備份後比較')
         def paragraph(key):
             if key not in before or key not in now:conflict(key)
@@ -109,6 +109,23 @@ def prepare_recovery(store,actor,item,request):
                         op['content_sha256']=digest(b)
                     existing=new['reviews'].get('p:'+key,{})
                     if existing.get('sha256')==digest(b) and existing.get('decision')==op['decision']:continue
+            elif kind=='resolve_transcript_refinement_issue':
+                if op.get('decision') not in ('keep_original','confirm_current'):
+                    raise ReviewError(400,'無效本機疑點判決；草稿仍保留')
+                issue=next((q for q in (new.get('transcript_refinement') or {}).get('issues',[]) if q['id']==key),None)
+                if not issue:conflict('疑點 '+key)
+                pid=issue['paragraph_id'];paragraph(pid)
+                if issue['status']=='needs_human':
+                    recheck.append(pid);recheck_issues.append(key)
+                    from backend.pipeline.source_projection import spoken_source_rows
+                    from backend.pipeline.slide_explanation_bindings import text_sha
+                    visible={str(p['index']):p for p in spoken_source_rows(list(now.values()))}
+                    if (op.get('decision')=='keep_original' and pid in visible
+                            and issue.get('text_sha256')!=text_sha(visible[pid]['text'])):
+                        inapplicable_issue_decisions+=1
+                # A human verdict is never rebound to another text during recovery.
+                # Return the issue for a fresh, explicit decision, retaining the queue backup.
+                continue
             elif kind=='metadata':
                 if not isinstance(op.get('value'),dict):raise ReviewError(400,'無效標題簡介修改')
                 for field,value in op['value'].items():
@@ -133,4 +150,6 @@ def prepare_recovery(store,actor,item,request):
             rebased.append(op)
         return {'version':digest(store.document_value(rows,context)),'epoch':request['epoch'],
                 'operations':rebased,'recheck_paragraph_ids':list(dict.fromkeys(recheck)),
+                'recheck_refinement_issue_ids':list(dict.fromkeys(recheck_issues)),
+                'only_inapplicable_issue_decisions':bool(operations) and inapplicable_issue_decisions==len(operations),
                 'base_version':request['base_version'],'read_only':True}
