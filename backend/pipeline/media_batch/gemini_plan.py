@@ -25,7 +25,7 @@ def implementation():
            'media_batch/costs.py','codex_subscription_client.py','subscription_process.py','media_flash_subscription.py','agy_subscription_client.py',
            'media_batch/service.py','media_batch/runtime_snapshot.py',
            'media_batch/runtime_storage.py','media_batch/layout_recovery.py','editor_slide_display.py','slide_source_ink.py',
-           'media_call_mirror.py','scripture_slide_references.py',
+           'media_call_mirror.py','scripture_slide_references.py','scripture_reference_materials.py',
            'media_batch/timeout_recovery.py','media_batch/credit_recovery.py',
            '../api/sc_api/transcript_review.py','../api/sc_api/slide_review_policy.py','slide_visual_evidence.py','slide_model_response.py']
     return key({name:file_sha(code/name) for name in files})

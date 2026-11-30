@@ -51,7 +51,7 @@ const MarkdownEditor = dynamic(() => import("react-simplemde-editor"), {
 });
 type Operation = { kind: string; id?: string; [key: string]: unknown };
 type Row = { index: string; text: string; type: string };
-type ScriptureReference = { event_id: string; before_paragraph_id: string; time_ms: number; href: string };
+type ScriptureReference = { event_id: string; before_paragraph_id: string; time_ms: number; href: string; markdown?: string | null; markdown_status?: string };
 type Group = {
   id: string;
   member_ids: string[];
@@ -2116,13 +2116,9 @@ function TranscriptProofreader({
                 {showScripture && scriptureReferences.filter((r) => r.before_paragraph_id === p.index).map((r) => (
                   <details key={r.event_id} className="mb-3 rounded-lg border border-slate-200 bg-slate-50 p-2" aria-label="經文參考投影片">
                     <summary className="flex cursor-pointer items-center gap-2 text-sm">
-                      <img src={r.href} alt="經文參考原圖縮圖" className="h-9 w-14 rounded object-contain" />
-                      經文參考 · 檢視原圖
+                      經文參考 · 檢視原圖與文字
                     </summary>
-                    <a href={r.href} target="_blank" rel="noreferrer" className="mt-2 block">
-                      <img src={r.href} alt="影片中的經文參考原圖" className="w-full rounded" />
-                    </a>
-                    <p className="mt-2 text-xs text-slate-500">影片時間 {stamp(r.time_ms)} · 原始經文頁</p>
+                    <div className="mt-2"><SlideDetail imageUrl={r.href} markdown={r.markdown} /></div>
                   </details>
                 ))}
                 {sourceHold && (
