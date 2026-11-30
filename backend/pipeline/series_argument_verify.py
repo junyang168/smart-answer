@@ -33,6 +33,13 @@ INSTRUCTION = (
 ) + SPEAKER_RULE
 
 
+def edge_key(e):
+    """An edge whose ends, reason and cited sentences are unchanged keeps its verdict.
+    Attribution is left out: the relabel below is reapplied from the same verdict."""
+    return hashlib.sha256(json.dumps([e["from_id"], e["to_id"], e["relation"], e["reason"], sorted(e["at"])],
+                                     ensure_ascii=False).encode()).hexdigest()
+
+
 def rows(series):
     nodes, units, sentences = series["series_claims"], series["unit_claims"], series["sentences"]
 
@@ -49,7 +56,7 @@ def rows(series):
 
     out = []
     for i, e in enumerate(series["edges"], 1):
-        out.append({"edge_id": f"E{i:02d}", "from": e["from_id"], "to": e["to_id"], "relation": e["relation"],
+        out.append({"edge_id": f"E{i:02d}", "key": edge_key(e), "from": e["from_id"], "to": e["to_id"], "relation": e["relation"],
                     "from_statement": statement(e["from_id"]), "to_statement": statement(e["to_id"]),
                     "reason": e["reason"], "attribution": e["attribution"],
                     "his_words": "".join(sentences[x]["text"] for x in e["at"] if x in sentences),
@@ -85,7 +92,7 @@ def report(items, gpt, opus):
     for x in items:
         g = by_gpt[x["edge_id"]]
         final = by_opus.get(x["edge_id"], g)
-        out.append({**{k: x[k] for k in ("edge_id", "from", "to", "attribution")},
+        out.append({**{k: x[k] for k in ("edge_id", "key", "from", "to", "attribution")},
                     "gpt": {k: g[k] for k in ("verdict", "attribution_ok", "detail")},
                     "final": {k: final[k] for k in ("verdict", "attribution_ok", "detail")},
                     "judge": "claude" if x["edge_id"] in by_opus else "gpt"})
@@ -122,13 +129,25 @@ def main():
     series = json.loads(Path(a.series_argument).read_text())
     out = Path(a.out).resolve()
     items = rows(series)
+    previous = {}
+    if (out / "series-verify.json").exists():
+        previous = {r["key"]: r for r in json.loads((out / "series-verify.json").read_text()).get("all", []) if "key" in r}
+    reused = [x for x in items if x["key"] in previous]
+    items_new = [x for x in items if x["key"] not in previous]
     gpt = CodexSubscriptionClient(model="gpt-6.1-sol", reasoning_effort="medium", max_output_tokens=16000)
     gpt.capture_usage_events = True
-    g = gpt_check(items, out, Models(gpt, out / "gpt-check"))
-    flagged = [x for x in items if any(r["edge_id"] == x["edge_id"] and (r["verdict"] != "holds" or not r["attribution_ok"])
-                                       for r in g)]
+    g = gpt_check(items_new, out, Models(gpt, out / "gpt-check")) if items_new else []
+    flagged = [x for x in items_new if any(r["edge_id"] == x["edge_id"] and (r["verdict"] != "holds" or not r["attribution_ok"])
+                                           for r in g)]
     o = opus_check(flagged, out, ClaudeSubscriptionClient(model=JUDGE_MODEL, reasoning_effort="high")) if flagged else []
+    # Unchanged edges replay their earlier GPT and final verdicts under their new edge ids.
+    for x in reused:
+        p = previous[x["key"]]
+        g.append({"edge_id": x["edge_id"], **p["gpt"]})
+        if p["judge"] == "claude":
+            o.append({"edge_id": x["edge_id"], **p["final"]})
     result = report(items, g, o)
+    result["reused_verdicts"] = len(reused)
     before = hashlib.sha256(Path(a.series_argument).read_bytes()).hexdigest()
     result["series_argument_sha256"] = before
     # Design section 4: an explicit edge his words do not connect becomes editorial; the edge stays.

@@ -26,7 +26,7 @@ TEXT = {"type": "string"}
 IDS = creation.array(TEXT)
 ATTRIBUTION = {"type": "string", "enum": ["explicit", "editorial"]}
 # Where a top-level unit Claim goes when it does not support the series.
-STAYS = ["reading_method", "application", "side_topic", "unit_only", "represented"]
+STAYS = ["reading_method", "application", "side_topic", "unit_only", "represented", "broader"]
 
 COMMON = (
     "输入是同一系列各单元已经生成的Claim，编号形如U03/C001，每条带它在原文中作出的句子，句子编号形如U03#41；"
@@ -93,7 +93,8 @@ PLACES_PROMPT = (
     "你是系列讲课的论证整理者。输入是一个单元的Claim，每条带它的原句和两个候选：它可能支持的系列答案或反驳。"
     "逐条回答，一条不漏：它支持哪一个候选，还是留在单元里。to填你选的候选编号，只能从它自己的候选里选；"
     "两个都不支持，to留空，stays填它为什么留在单元：reading_method读经方法，application生活应用，side_topic旁支，"
-    "unit_only本单元自己的判断，represented是本单元另一条更概括的Claim已经代表它连上去了。"
+    "unit_only本单元自己的判断，represented是本单元另一条更概括的Claim已经代表它连上去了，"
+    "broader是它比候选更概括、候选反而是它的理由之一（这时不要把它连到候选下面，方向会反）。"
     "原则是保持论证的条理：论证自顶向下，读者从答案往下应看到几条分明的理由。连上去的应是本单元这一步最概括的Claim；"
     "同一单元里几条若是不同的理由，可以都连；若只是同一个理由的不同说法或细节，只连最概括的一条，其余标represented，"
     "reason写由哪一条代表。already_linked列本单元已经连上去的节点，只有你的Claim是另一条理由时才再连同一个节点。直接回答问题某一部分的Claim，即使带着劝勉语气，也算支持那个答案。"

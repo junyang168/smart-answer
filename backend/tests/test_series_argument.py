@@ -144,3 +144,11 @@ def test_verify_relabels_an_explicit_edge_his_words_do_not_connect():
     assert [e["attribution"] for e in series["edges"]] == ["editorial", "explicit"]
     assert changes == [{"edge_id": "E01", "from": "U01/C001", "to": "A1", "before": "explicit",
                         "after": "editorial", "judge": "claude"}]
+
+
+def test_edge_key_ignores_attribution_but_not_reason():
+    from backend.pipeline import series_argument_verify as v
+    e = {"from_id": "U01/C001", "to_id": "A1", "relation": "supports", "reason": "r", "at": ["U01#2", "U01#1"],
+         "attribution": "explicit"}
+    assert v.edge_key(e) == v.edge_key({**e, "attribution": "editorial", "at": ["U01#1", "U01#2"]})
+    assert v.edge_key(e) != v.edge_key({**e, "reason": "other"})
