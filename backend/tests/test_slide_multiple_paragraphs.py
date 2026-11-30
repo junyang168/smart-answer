@@ -126,3 +126,17 @@ def test_experiment_source_drift_rejected_before_dispatch(setup,tmp_path,monkeyp
     def forbidden(*a,**k):raise AssertionError('must not dispatch stale experiment')
     monkeypatch.setattr(align,'_prepare_adapter',forbidden)
     with pytest.raises(ReviewError):experiment(plan,out)
+
+
+def test_owner_approved_covenants_answer_keeps_analogies_and_excludes_next_slide():
+    """Replay the actual saved answer, not a fabricated replacement or new model run."""
+    from pathlib import Path
+    repo=Path(__file__).resolve().parents[2]
+    key=read_json(repo/'fixtures/slide_multiple_paragraph_covenants_key_v1.json')
+    saved=read_json(Path(__file__).parent/'fixtures/slide_multiple_paragraph_covenants_answer.json')
+    edges=explanation_members(saved['binding'])
+    assert [e['paragraph_id'] for e in edges]==key['expected_paragraph_ids']
+    assert not set(key['excluded_paragraph_ids']) & {e['paragraph_id'] for e in edges}
+    assert all(e['provenance']['response_sha256']==key['saved_response_sha256'] for e in edges)
+    assert valid_explanation_binding(saved['binding'],key['item'],key['event_id'],saved['occurrence'],
+        {'image_sha256':key['image_sha256']},{str(p['index']):p for p in spoken_source_rows(saved['rows'])},saved['paragraph_bindings'])
