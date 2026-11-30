@@ -28,6 +28,7 @@ import {
   scrollToReviewParagraph,
 } from "./review-navigation";
 import { documentVersion, recoverTransportVersion } from "./review-version";
+import { onlyLegacyIssueDecisions, safeIssueRecovery } from "./review-issue-recovery";
 import { reviewEditorHistoryEvents } from "./review-editor-history";
 import {
   FastForward,
@@ -703,9 +704,31 @@ function TranscriptProofreader({
           if (receipt) {
             saved.packet = undefined;
             saved.baseVersion = receipt.version;
+            updateDoc(await loadDocument(base));
           }
         }
         if (saved.operations.length || saved.packet) {
+          if (onlyLegacyIssueDecisions(saved)) {
+            const latest = await loadDocument(base);
+            const plan = await request<{
+              operations: Operation[];
+              recheck_refinement_issue_ids: string[];
+              only_inapplicable_issue_decisions: boolean;
+            }>(base + "/recover_pending", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "If-Match": `"${latest.version}"` },
+              body: JSON.stringify({ operation_id: crypto.randomUUID(), version: latest.version,
+                epoch: latest.epoch, base_version: saved.baseVersion,
+                pending_operations: [...(saved.packet?.operations || []), ...saved.operations], pending_packet: saved.packet }),
+            });
+            if (safeIssueRecovery(plan)) {
+              await draftStorage(identity + ":recovery-backup:" + crypto.randomUUID(), saved);
+              await draftStorage(identity, null);
+              updateDoc(latest);
+              setRecoveryNotice("上次未完成的舊原文判決已保留備份；此段已有修改，請檢查後按「確認目前文字」。");
+              return;
+            }
+          }
           blocked.current = true;
           setRecovered(saved);
           setFailure("找到上次尚未同步的修改；請先檢視或恢復。");
@@ -823,6 +846,16 @@ function TranscriptProofreader({
         markdown: decision === "confirm_markdown" ? sourceResolutionText[id] ?? a.source_material?.markdown?.reviewed.markdown ?? "" : ""});
       await flush();
     } catch(error) { setFailure((error as Error).message); }
+    finally { setBusy(false); }
+  };
+  const resolveTranscriptIssue = async (id: string, paragraphId: string) => {
+    setBusy(true);
+    try {
+      await flush();
+      enqueue({kind: "resolve_transcript_refinement_issue", id, decision: "confirm_current",
+        content_sha256: current.current.paragraph_shas[paragraphId]});
+      await flush();
+    } catch (error) { setFailure((error as Error).message); }
     finally { setBusy(false); }
   };
   const confirm = async (
@@ -1237,6 +1270,7 @@ function TranscriptProofreader({
         epoch: string;
         operations: Operation[];
         recheck_paragraph_ids: string[];
+        recheck_refinement_issue_ids?: string[];
       }>(base + "/recover_pending", {
         method: "POST",
         headers: {
@@ -1303,7 +1337,9 @@ function TranscriptProofreader({
       }
       if (plan.recheck_paragraph_ids.length)
         setRecoveryNotice(
-          `本機文字已恢復。第 ${plan.recheck_paragraph_ids.join("、")} 段播放時間已更新，待存的「已核對」未套用，請重聽確認。`,
+          plan.recheck_refinement_issue_ids?.length
+            ? `本機文字已恢復。第 ${plan.recheck_paragraph_ids.join("、")} 段的舊疑點判決未套用，請檢查後按「確認目前文字」。`
+            : `本機文字已恢復。第 ${plan.recheck_paragraph_ids.join("、")} 段播放時間已更新，待存的「已核對」未套用，請重聽確認。`,
         );
     } catch (error) {
       setFailure((error as Error).message);
@@ -2331,9 +2367,9 @@ function TranscriptProofreader({
                   })}
                 {doc.context.transcript_refinement?.issues.filter(q => q.paragraph_id === p.index && q.status === "needs_human").map(q => (
                   <div key={q.id} className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
-                    <p className="font-medium">文字疑點：「{q.old}」</p><p className="mt-1">{q.reason}</p>
+                    <p className="font-medium">原疑點：「{q.old}」</p><p className="mt-1">{q.reason}</p>
                     {doc.can_edit && <button className="mt-2 rounded border bg-white px-3 py-2" disabled={disabled}
-                      onClick={() => enqueue({kind: "resolve_transcript_refinement_issue", id: q.id, decision: "keep_original"})}>判決保留原文</button>}
+                      onClick={() => void resolveTranscriptIssue(q.id, p.index)}>確認目前文字</button>}
                   </div>
                 ))}
                 {active && doc.can_edit && !doc.context.timing_quality?.source_holds?.[p.index] && (
