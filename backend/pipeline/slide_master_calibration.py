@@ -11,7 +11,7 @@ from backend.pipeline.slide_transcript_prompt_calibration import grade, summary
 
 POLICY = flow.CANDIDATE_POLICY
 PROMPT_PATH = flow.CANDIDATE_PROMPT_PATH
-REVIEW = flow.REVIEW_V4
+REVIEW = flow.REVIEW_V5
 MAX_CALLS = 48
 BUDGET = 7.50
 

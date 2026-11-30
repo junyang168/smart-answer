@@ -19,7 +19,7 @@ def implementation():
            'transcript_word_timing.py','gemini_review.py','media_operations.py','media_model_calls.py',
            'original_slide_extraction.py','original_slide_runner.py','slide_material_source.py','slide_material_resolution.py','slide_material_adoption.py','slide_refresh.py','slide_explanation_bindings.py','slide_pilot_models.py','editor_slide_runner.py','slide_editor_alignment.py','slide_fidelity_policy.py',
            'media_batch/process.py','media_batch/__main__.py','media_batch/refinement.py',
-           'transcript_slide_refinement.py','transcript_correction_contract.py','source_projection.py','policies/slide_transcript_refinement_v1.txt','policies/slide_transcript_refinement_v2.txt','policies/slide_transcript_refinement_v3.txt','policies/slide_transcript_refinement_v4.txt',
+           'transcript_slide_refinement.py','transcript_correction_contract.py','source_projection.py','policies/slide_transcript_refinement_v1.txt','policies/slide_transcript_refinement_v2.txt','policies/slide_transcript_refinement_v3.txt','policies/slide_transcript_refinement_v4.txt','policies/slide_transcript_refinement_v5.txt',
            'media_batch/gemini_plan.py','media_batch/gemini_stages.py','media_batch/gemini_media.py',
            'media_batch/runtime.py','media_batch/worker.py','media_batch/store.py','media_batch/engineering_recovery.py',
            'media_batch/costs.py','codex_subscription_client.py','subscription_process.py','media_flash_subscription.py','agy_subscription_client.py',

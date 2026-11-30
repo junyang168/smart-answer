@@ -21,7 +21,7 @@ def record(case,old,new,*,decision='approve',issues=None):
                       'image_sha256s':[e['image_sha256'] for e in case['events']]},answer)
     a=validate(answer,case);after=postimage(case['target_paragraph']['text'],a['proposals'])
     payload={**packet(case),'candidate':a,'postimage':after,'postimage_sha256':hashlib.sha256(after.encode()).hexdigest()}
-    review=proof({'model':'gpt-6.1-sol','payload':payload,'prompt':REVIEW,'schema':REVIEW_SCHEMA,'image_sha256s':[e['image_sha256'] for e in case['events']]},
+    review=proof({'model':'gpt-6.1-sol','payload':payload,'prompt':flow.REVIEW,'schema':REVIEW_SCHEMA,'image_sha256s':[e['image_sha256'] for e in case['events']]},
         {'postimage_sha256':payload['postimage_sha256'],'unchanged_preserved':True,
          'edit_verdicts':[{'id':'edit-1','decision':decision,'reason':'independently checked'}],
          'issue_verdicts':[{'id':'issue-'+str(i+1),'decision':'needs_human','reason':'unresolved alternatives'} for i in range(len(issues or []))]})
@@ -166,24 +166,27 @@ def test_repeated_filler_uncertainty_is_observation_but_negation_is_not():
     assert not flow.repeated_filler_observation('立約的雙方，放，另一方站在同等地位。',q)
 
 
-def test_candidate_proofs_validate_but_do_not_replace_v1_default(setup,tmp_path):
+@pytest.mark.parametrize('version',['v1','v2','v3','v4','v5'])
+def test_versioned_proofs_keep_their_review_and_only_current_policy_is_reused(setup,tmp_path,version):
     store,root,out,plan,cert,pid=prepared(setup,tmp_path)
-    old=copy.deepcopy(cert['records'][0])
-    old['generation']['request'].update(policy=flow.CANDIDATE_POLICY,prompt=flow.CANDIDATE_PROMPT_PATH.read_text())
-    old['generation']['request_sha256']=object_sha(old['generation']['request'])
-    old['review']['request']['prompt']=flow.REVIEW_V4
-    old['review']['request_sha256']=object_sha(old['review']['request'])
-    assert flow.verify_case_record(old)[0]
-    reuse=tmp_path/'old';save_json(reuse/'cases'/(old['case']['id']+'.json'),old)
-    assert flow.reuse_generation(reuse,old['case']) is None
-    old['review']['request']['prompt']=REVIEW
-    old['review']['request_sha256']=object_sha(old['review']['request'])
-    with pytest.raises(ValueError,match='postimage'):flow.verify_case_record(old)
+    r=copy.deepcopy(cert['records'][0])
+    policy='slide-transcript-refinement.'+version
+    review={'v1':flow.REVIEW_V1,'v2':flow.REVIEW_V2,'v3':flow.REVIEW_V3,'v4':flow.REVIEW_V4,'v5':flow.REVIEW_V5}[version]
+    r['generation']['request'].update(policy=policy,prompt=(flow.POLICIES/f'slide_transcript_refinement_{version}.txt').read_text())
+    r['generation']['request_sha256']=object_sha(r['generation']['request'])
+    r['review']['request']['prompt']=review
+    r['review']['request_sha256']=object_sha(r['review']['request'])
+    assert flow.verify_case_record(r)[0]
+    reuse=tmp_path/'saved';save_json(reuse/'cases'/(r['case']['id']+'.json'),r)
+    assert bool(flow.reuse_generation(reuse,r['case']))==(policy==flow.POLICY)
+    r['review']['request']['prompt']=flow.REVIEW_V4 if version!='v4' else flow.REVIEW_V1
+    r['review']['request_sha256']=object_sha(r['review']['request'])
+    with pytest.raises(ValueError,match='postimage'):flow.verify_case_record(r)
 
 
 def test_generation_policy_label_cannot_relabel_old_prompt(setup,tmp_path):
     *_,cert,pid=prepared(setup,tmp_path)
-    r=cert['records'][0];r['generation']['request']['policy']=flow.CANDIDATE_POLICY
+    r=cert['records'][0];r['generation']['request']['policy']='slide-transcript-refinement.v1' if flow.POLICY!='slide-transcript-refinement.v1' else flow.CANDIDATE_POLICY
     r['generation']['request_sha256']=object_sha(r['generation']['request'])
     with pytest.raises(ValueError,match='label mismatch'):flow.verify_case_record(r)
 

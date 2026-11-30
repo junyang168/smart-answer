@@ -94,6 +94,9 @@ REVIEW_V4 = """獨立核對原始目標、前後文、原 PNG、覆核 Markdown�
 
 逐個精確 ID 給 approve／reject／needs_human（依 schema 可用值）及具體理由。檢查所有修正同時作用的完整後像；不發明替代詞、不新增問題 ID、不替生成補漏。保留教授觀點、語序、口語與重複，不作神學或文體修訂。忽略標點／全半形及同詞重音，回傳給定 postimage SHA 與 unchanged_preserved。此覆核後無額外模型請求。"""
 
+REVIEW_V5 = REVIEW_V4 + """
+對抽象術語／關係標籤的疑點，再核對一個必要條件：另一讀法必須引入不同的施受主體、對象、規範來源，或互不相容的事件／時間，而非同一事件的近義說法、可以並存的角色描述或側重。若保留原文就能維持同一關係和推理、兩種說法可同時成立，該疑點應 reject，不能僅憑「可能是辨錯」轉人工。這不適用於另兩類真正的時間範圍衝突或異常技術搭配。"""
+
 VERDICT = obj({'id':{'type':'string'},'decision':{'type':'string','enum':['approve','reject','needs_human']},'reason':{'type':'string'}})
 
 REVIEW_SCHEMA = obj({'postimage_sha256':{'type':'string'},'unchanged_preserved':{'type':'boolean'},
