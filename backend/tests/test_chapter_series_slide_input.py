@@ -96,7 +96,7 @@ def test_an_announced_list_becomes_one_slide_case():
     assert (case["kind"], case["from_text"], case["to_text"]) == ("one_slide", "三件事。", "都是選的。")
     assert [(c["kind"], c["source_text"]) for c in starts] == [
         ("branch_start", "第一件。"), ("branch_start", "第二件。"),
-        ("branch_start", "第三件。"), ("branch_start", "都是選的。")]
+        ("branch_start", "第三件。")]  # the supports child (「都是選的」) may be listened to
     source = [{"id": positions[i], "text": s["text"]} for i, s in enumerate(sentences, 1)]
     split = [{"first": "S0001", "title": "甲", "points": []}, {"first": "S0003", "title": "乙", "points": []}]
     assert any(p.startswith("論證層所列分項") for p in check_cases(split, [case], source))

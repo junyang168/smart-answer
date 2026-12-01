@@ -116,8 +116,13 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
                 **({"listed": True} if len(set(leaves) & examples) >= 2 else {}),
                 "why": f"{parent} 底下的 {len(leaves)} 項各自沒有下層論證，留在同一張，隨原聲逐條顯示。",
             })
+        # The screen must change where each of several parallel examples starts (U02's
+        # healings, U03's reactions). A question's two routes to its answer, or a story
+        # that builds up to a point (U06's chocolate), may be listened to first.
+        if len(examples) < 2:
+            continue
         for kid, (begin, _) in sorted(kids.items(), key=lambda item: item[1][0]):
-            if begin in starts:
+            if begin in starts or kid not in examples:
                 continue
             starts.add(begin)
             cases.append({
