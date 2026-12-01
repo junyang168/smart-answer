@@ -65,7 +65,10 @@ export default async function SlidePreviews({ searchParams }: {
   const chapters = [...new Map(previews.map(preview => [preview.chapter, preview.chapter_label])).entries()]
     .sort(([left], [right]) => left.localeCompare(right, undefined, { numeric: true }));
   const chapter = chapters.some(([id]) => id === params.chapter) ? params.chapter : chapters[0]?.[0];
-  const units = previews.filter(preview => preview.chapter === chapter);
+  // Unit order (U02, U03, … U10), not file order; the newest version of a unit goes first.
+  const units = previews.filter(preview => preview.chapter === chapter).sort((left, right) =>
+    left.sub_unit.localeCompare(right.sub_unit, undefined, { numeric: true })
+    || right.version.localeCompare(left.version));
   return (
     <section className="mx-auto max-w-4xl space-y-5 px-3 sm:px-5">
       <h1 className="text-2xl font-semibold">單元投影片審閱</h1>
