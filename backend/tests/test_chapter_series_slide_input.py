@@ -220,3 +220,23 @@ def test_a_question_is_presented_by_its_answers_support_and_the_view_they_refute
     slide = {"first": "S0001", "last": "S0004", "title": "t",
              "points": [{"sentence": "S0003", "text": "有人誤解", "source": "N18"}]}
     assert argument_alignment({"scope": "subunit", "claims": claims}, [slide]) == []
+
+
+def test_links_cut_at_a_recording_edge_are_restored_for_the_alignment_check():
+    """U15: Q ← C5 ← C10 → N18, but C10's text is in another lecture, so this lecture has no C10."""
+    from backend.pipeline.chapter_slide_claims import argument_alignment
+
+    step = {"evidence_step_id": "e1", "step_type": "answers", "source_node_id": "C5", "statement": "s",
+            "anchors": [{"fragment_id": "x", "quote": "q。", "sentences": ["S0002"]}]}
+    claims = [{"claim_id": "Q1", "kind": "question", "statement": "為什麼？", "stated": "S0002", "parent": None,
+               "evidence_steps": [step]},
+              {"claim_id": "C5", "kind": "claim", "statement": "答", "stated": "S0009", "parent": None,
+               "evidence_steps": []},
+              {"claim_id": "N18", "kind": "position", "statement": "誤解", "stated": "S0003", "parent": None,
+               "evidence_steps": []}]
+    slide = {"first": "S0001", "last": "S0004", "title": "t",
+             "points": [{"sentence": "S0003", "text": "有人誤解", "source": "N18"}]}
+    cut = {"scope": "subunit", "claims": claims}
+    assert argument_alignment(cut, [slide]) != []
+    whole = {**cut, "argument_links": [["C10", "C5"], ["C10", "N18"]]}
+    assert argument_alignment(whole, [slide]) == []

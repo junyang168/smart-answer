@@ -441,6 +441,9 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
             if source and rid:
                 for node in (source, claim["claim_id"]):
                     near.setdefault(node, set()).update({source, claim["claim_id"], rid})
+    for left, right in context.get("argument_links", []):
+        near.setdefault(left, set()).update({left, right})
+        near.setdefault(right, set()).update({left, right})
     # A story that supports a point (U13: Pilgrim's Progress supports what he realised) may be
     # listened to without a point of its own. One that illustrates an announced item (U02's
     # healings) must still be shown.
