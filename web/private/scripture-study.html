@@ -32,24 +32,11 @@
 #beat-reader blockquote{margin:4px 0 8px;font-size:15px}#beat-reader a{background:var(--rust);color:var(--paper);display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border-radius:8px;font-weight:600;text-decoration:none}
 #beat-reader footer{border-top:1px solid var(--rule);margin-top:18px;padding-top:10px;font-size:13px}
 </style>
-<header><small>查經工具　／　馬太福音</small><h1>八福</h1>馬太福音 5:1–12 · 和合本</header>
-<p><sup>1</sup>耶穌看見這許多的人，就上了山，既已坐下，門徒到他跟前來，<sup>2</sup>他就開口教訓他們，說：</p>
-<p><sup>3</sup>虛心的人有福了！因為天國是他們的。</p>
-<details><summary>為什麼八福要放在一起讀？</summary><small>太 5:3–10</small><blockquote>教授從第一福和第八福共有的「天國是他們的」，講到中間各福與天國的關係。</blockquote><a target="_blank" rel="noopener" href="https://dallas-hlc.org/resources/wang-repository/books/mat/5/listen?source=紐約靈命進深會&amp;section=mat-5-1-12-sub-1.2-run-2"><span aria-hidden="true">▶</span>播放講解</a></details>
-<p><sup>4</sup>哀慟的人有福了！因為他們必得安慰。</p>
-<p><sup>5</sup>溫柔的人有福了！因為他們必承受地土。</p>
-<details><summary>「溫柔的人」指誰？</summary><small>太 5:5</small><blockquote>教授從詩篇 37 篇讀起，把「謙卑人」和「等候耶和華的」放在一起，解釋這裡的「溫柔」。</blockquote><a target="_blank" rel="noopener" href="https://dallas-hlc.org/resources/wang-repository/books/mat/5/listen?source=紐約靈命進深會&amp;section=mat-5-1-12-sub-1.3-run-3"><span aria-hidden="true">▶</span>播放講解</a></details>
-<p><sup>6</sup>飢渴慕義的人有福了！因為他們必得飽足。</p>
-<p><sup>7</sup>憐恤人的人有福了！因為他們必蒙憐恤。</p>
-<p><sup>8</sup>清心的人有福了！因為他們必得見神。</p>
-<p><sup>9</sup>使人和睦的人有福了！因為他們必稱為神的兒子。</p>
-<p><sup>10</sup>為義受逼迫的人有福了！因為天國是他們的。</p>
-<p><sup>11</sup>「人若因我辱罵你們，逼迫你們，捏造各樣壞話毀謗你們，你們就有福了！<sup>12</sup>應當歡喜快樂，因為你們在天上的賞賜是大的。在你們以前的先知，人也是這樣逼迫他們。」</p>
-<details><summary>耶穌為什麼說「因我」？</summary><small>太 5:11–12</small><blockquote>教授問，以前的先知是為誰受逼迫？他從先知的經歷，講到耶穌怎樣表明自己的身分。</blockquote><a target="_blank" rel="noopener" href="https://dallas-hlc.org/resources/wang-repository/books/mat/5/listen?source=紐約靈命進深會&amp;section=mat-5-1-12-sub-1.2-run-4"><span aria-hidden="true">▶</span>播放講解</a></details>
-<footer>原聲講解取自王守仁教授於 2011 年紐約靈命進深會的馬太福音釋經第一講。</footer>
+<div id="sp-reading"></div>
 </article>
 </section>
 </div>
+<script id="study-passages" type="application/json">[]</script>
 <script>
 (()=>{
 const root=document.getElementById('scripture-picker'), el=id=>root.querySelector('#sp-'+id);
@@ -66,7 +53,7 @@ const preparation=['約翰福音','羅馬書','哥林多前書','哥林多後書
 let current=39, pageNumber=0;
 const unit=i=>i===18?'篇':'章';
 function numbers(i){
- if(i===39)return [5,6,7];
+ if(i===39)return [...new Set([...Object.keys(chapters).map(Number),...passages.map(p=>p.chapter)])].sort((a,b)=>a-b);
  if(mode.value==='current')return [];
  if(i===42)return [1,3,15];
  if(i===18)return mode.value==='dense'?Array.from({length:150},(_,n)=>n+1):[23,51,119];
@@ -115,24 +102,76 @@ function search(){
   const n=Number(match[2]);if(numbers(i).includes(n))btn(results,books[i]+' 第 '+n+' '+unit(i),()=>choose(i,n));else add(results,'p','本章目前沒有可研讀資料。')
  }
 }
+const passages = JSON.parse(document.getElementById('study-passages').textContent);
+function renderReading(passage) {
+ const body = el('reading');
+ body.replaceChildren();
+ const header = add(body, 'header', '');
+ add(header, 'small', '查經工具 ／ 馬太福音');
+ add(header, 'h1', passage.title);
+ add(header, 'span', '馬太福音 '+passage.chapter+':'+passage.first_verse+'–'+passage.last_verse+' · 和合本');
+ const parentLabels = new Set(passage.entries.map(row => row.listening_unit.unit_label).filter(Boolean));
+ for (const label of parentLabels) {
+  add(header, 'div', '聆聽單元 · '+(label.split(' · ').slice(2).join(' · ') || label));
+ }
+
+ function entry(parent, row) {
+  const card = add(parent, 'details', '');
+  add(card, 'summary', (row.extension_of ? '延伸 · ' : '')+row.title);
+  const [first,last] = row.verses;
+  add(card, 'small', '太 '+passage.chapter+':'+first+(first===last?'':'–'+last)+' ／ '+row.source);
+  add(card, 'blockquote', row.intro);
+  const link = add(card, 'a', '▶ 播放講解 · 約 '+Math.max(1,Math.round((row.end-row.at)/60))+' 分');
+  const url = new URL('/resources/wang-repository/books/mat/'+passage.chapter+'/listen', document.baseURI);
+  url.search = new URLSearchParams({source:'紐約靈命進深會', section:row.section, recording:row.recording,
+   at:String(row.at), end:String(row.end), indexVersion:passage.index_version}).toString();
+  link.href = url.href;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  for (const child of passage.entries.filter(item=>item.extension_of===row.id)) {
+   const aside = add(card, 'aside', '');
+   add(aside, 'small', child.unit_label);
+   entry(aside, child);
+  }
+ }
+
+ for (const [verse,text] of Object.entries(passage.text)) {
+  const line = add(body, 'p', '');
+  add(line, 'sup', verse);
+  line.append(document.createTextNode(text));
+  let section = '';
+  for (const row of passage.entries.filter(item=>!item.extension_of && item.verses[0]===Number(verse))) {
+   if (row.section!==section) add(body, 'h2', row.unit_label);
+   section = row.section;
+   entry(body, row);
+  }
+ }
+}
 function route(){
  const [view,id,num]=location.hash.slice(1).split('/'),i=Number(id),n=Number(num);
  const scenario=location.hash.slice(1).split('/')[3];if(['dense','sparse'].includes(scenario))mode.value=scenario;
- const valid=numbers(i).includes(n),reader=valid&&i===39&&n===5&&view==='beatitudes',chapter=valid&&view==='chapter';
+ const valid=numbers(i).includes(n),reader=valid&&i===39&&passages.find(p=>p.chapter===n&&p.slug===view),chapter=valid&&view==='chapter';
  el('home').hidden=reader||chapter;el('page').hidden=!chapter;el('reader').hidden=!reader;
  if(!reader&&!chapter){search();return}
  current=i;pageNumber=n;
- if(reader)return;
+ if(reader){renderReading(reader);return}
  el('title').textContent=books[i]+' 第 '+n+' '+unit(i);const list=el('sections');list.replaceChildren();
  if(i!==39){add(list,'p','模擬章節，供選章測試。');return}
- for(const item of chapters[n]){
-  if(n===5&&item.startsWith('5:1–12')){btn(list,item+'　›',()=>{location.hash='beatitudes/39/5'}).className='study-row'}
+ const chapterRows = [...(chapters[n] || [])];
+ for (const passage of passages.filter(p=>p.chapter===n)) {
+  const ref = n+':'+passage.first_verse+'–'+passage.last_verse;
+  if (!chapterRows.some(item=>item.split('　')[0]===ref)) chapterRows.push(ref+'　'+passage.title);
+ }
+ chapterRows.sort((a,b)=>parseInt(a.split(':')[1])-parseInt(b.split(':')[1]));
+ for(const item of chapterRows){
+  const passage=passages.find(p=>p.chapter===n&&item.split('　')[0]===n+':'+p.first_verse+'–'+p.last_verse);
+  if(passage){btn(list,item+'　›',()=>{location.hash=passage.slug+'/'+i+'/'+n}).className='study-row'}
   else add(list,'p',item,'passage')
  }
  const a=add(list,'a','查看本章聆聽資料 ↗','passage');a.target='_blank';a.rel='noopener';a.href='https://dallas-hlc.org/resources/wang-repository/books/mat/'+n+'?source='+encodeURIComponent('紐約靈命進深會');
 }
 el('page').querySelector('.back').onclick=()=>{location.hash='books'};
-el('from-reader').onclick=()=>{location.hash='chapter/39/5'};
+el('from-reader').onclick=()=>{location.hash='chapter/39/'+pageNumber};
 q.oninput=search;q.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&results.querySelectorAll('button').length===1){e.preventDefault();results.querySelector('button').click()}};
 mode.onchange=()=>{current=39;pageNumber=0;q.value='';route()};
 matchMedia('(min-width:760px)').addEventListener('change',()=>{if(!q.value)library()});
