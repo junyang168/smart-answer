@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { ReferenceMarkdown } from "../../ReferenceMarkdown";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { API, SIZES, chapterHref, getJson, loadSize, pageHref, saveSize, type Chapter } from "../../types";
 
 /**
@@ -80,7 +79,7 @@ export default function ChapterReading() {
                   )}
                   {page.gaps > 0 && <span className="text-amber-600">{page.gaps} 處看不清</span>}
                 </Link>
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{page.text}</ReactMarkdown>
+                <ReferenceMarkdown>{page.text}</ReferenceMarkdown>
               </section>
             ))}
           </article>
