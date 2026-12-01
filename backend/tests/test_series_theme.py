@@ -81,6 +81,7 @@ def test_run_adds_a_member_drops_a_wrong_one_and_lists_units_without_theme(tmp_p
         "themes": _themes(),
         "members": {"decisions": [{"unit": "U03", "theme": "T1", "member": True, "part": "香膏與約", "claims": ["U03/C1"],
                                    "reason": ""}]},
+        "split": {"items": [{"theme": "T1", "verdict": "question", "detail": "共同的問題"}]},
         "check": {"items": [{"theme": "T1", "unit": "U01", "verdict": "holds", "detail": "a"},
                             {"theme": "T1", "unit": "U02", "verdict": "weak", "detail": "b"},
                             {"theme": "T1", "unit": "U03", "verdict": "wrong", "detail": "只是同一個詞"}]},
@@ -142,3 +143,23 @@ def test_check_merge_rejects_reuse_and_foreign_ref():
     with pytest.raises(ValueError):
         check_merge({"groups": [{"question": {**q, "ref": "U09/Q001"}, "themes": ["T1", "T2"], "reason": "r"}]},
                     themes, {}, questions)
+
+
+def test_consecutive_units():
+    from backend.pipeline.series_theme import consecutive
+    order = ["U05", "U06", "U07", "U08", "U09"]
+    assert consecutive(["U07", "U06"], order)
+    assert consecutive(["U07", "U08", "U09"], order)
+    assert not consecutive(["U05", "U07"], order)
+
+
+def test_run_drops_a_theme_that_is_one_story_across_a_unit_cut(tmp_path, monkeypatch):
+    series = _series(tmp_path / "s")
+    replies = {"themes": _themes(),
+               "split": {"items": [{"theme": "T1", "verdict": "one_story", "detail": "同一個故事"}]}}
+    monkeypatch.setattr(st, "_step", lambda root, name, ports, content, schema, prompt, check, unchanged:
+                        (check(replies[name]), replies[name])[1])
+    st.run(series, tmp_path / "out", SimpleNamespace(identity={"gpt": "x"}))
+    result = json.loads((tmp_path / "out" / "themes.json").read_text())
+    assert result["themes"] == [] and result["dropped_one_story"][0]["units"] == ["U01", "U02"]
+    assert result["units_without_theme"] == ["U01", "U02", "U03"]

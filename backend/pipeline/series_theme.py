@@ -5,6 +5,7 @@ Narrow steps, each saved before the next reads it, in the order a person works:
 1. program: one card per unit (passage, the questions he asked in it, its top-level conclusions);
 2. GPT: which questions two or more units answer parts of, and what part each unit answers;
 2b. GPT: are some of those questions parts of one larger question; if so they become one theme with parts;
+2c. GPT: for a theme whose members are consecutive units, is it a shared question or one story the unit cut split;
 3a. Jev: ranks each remaining unit's conclusions against each theme question (decides nothing);
 3b. GPT: for the units not yet members, is any conclusion answering a theme's question;
 4. GPT: does each member's evidence really answer the question, or only share a word or a verse.
@@ -80,6 +81,16 @@ MERGE_PROMPT = (
     "规则：1. 先看各单元里他提出的问题与结论，他的总问题往往在那里（例：先问一个总问题，再逐一回答其中的几点）。"
     "2. 只因为讲到同一段经文、同一个人物或同一个话题，不合并；子问题的答案要合起来才回答大问题。"
     "3. 一个主题最多进一组。4. 没有可合并的，groups留空，不要凑。"
+) + COMMON
+
+SPLIT = creation.schema("series_theme_split", {
+    "items": creation.array(creation.object_schema({
+        "theme": TEXT, "verdict": {"type": "string", "enum": ["question", "one_story"]}, "detail": TEXT}))})
+SPLIT_PROMPT = (
+    "你是系列讲课的论证整理者。下面每个主题的成员都是前后相连的单元，每个成员带它的经文范围、它回答的那一部分和结论原句。"
+    "单元是按讲课顺序切的，一段经文或一个故事有时被切在两个单元里。这一步只回答：每个主题是这几个单元在回答他的同一个问题，"
+    "还是同一段经文、同一个故事讲到一半被单元分界切开。question=几个单元各回答这个问题的一部分；"
+    "one_story=后一个单元只是把前一个单元的故事或经文讲完，没有一个两边都在回答的问题。items对每个主题恰好一条，detail说明依据。"
 ) + COMMON
 
 CHECK = creation.schema("series_theme_check", {
@@ -219,6 +230,19 @@ def merge(themes, groups, ground):
     return dict(sorted(out.items(), key=lambda kv: int(kv[0][1:]) if kv[0][1:].isdigit() else 0))
 
 
+def consecutive(units, order):
+    pos = sorted(order.index(u) for u in units)
+    return pos == list(range(pos[0], pos[0] + len(pos)))
+
+
+def check_verdicts_by_theme(r, asked):
+    got = [x["theme"] for x in r["items"]]
+    if len(got) != len(set(got)) or set(got) != set(asked):
+        raise ValueError(f"need exactly one verdict per theme; missing {sorted(set(asked) - set(got))}")
+    if any(not x["detail"].strip() for x in r["items"]):
+        raise ValueError("every verdict needs its detail")
+
+
 def check_members(r, asked, claims):
     got = [(x["unit"], x["theme"]) for x in r["decisions"]]
     if len(got) != len(set(got)) or set(got) != set(asked):
@@ -281,6 +305,22 @@ def run(series_dir, root, ports):
             merged = _step(root, "merge", ports, content, MERGE, MERGE_PROMPT,
                            lambda r: check_merge(r, themes, claims, questions), unchanged)
             themes = merge(themes, merged["groups"], ground)
+        # Step 2c: a theme whose members are consecutive units may be one story cut by the unit boundary.
+        order = [c["unit"] for c in cards]
+        passage = {c["unit"]: c["passage"] for c in cards}
+        adjacent = [tid for tid, t in themes.items() if consecutive([m["unit"] for m in t["members"]], order)]
+        split = {"items": []}
+        if adjacent:
+            content = {"themes": [{"id": tid, "question": themes[tid]["question"]["statement"], "members": [
+                {"unit": m["unit"], "passage": passage[m["unit"]], "part": m["part"],
+                 "claims": _evidence(m["claims"], claims, sentences)} for m in themes[tid]["members"]]}
+                for tid in adjacent]}
+            split = _step(root, "split", ports, content, SPLIT, SPLIT_PROMPT,
+                          lambda r: check_verdicts_by_theme(r, adjacent), unchanged)
+        dropped = {x["theme"]: x["detail"] for x in split["items"] if x["verdict"] == "one_story"}
+        one_story = [{"id": tid, "question": themes[tid]["question"]["statement"],
+                      "units": [m["unit"] for m in themes[tid]["members"]], "detail": dropped[tid]} for tid in dropped]
+        themes = {tid: t for tid, t in themes.items() if tid not in dropped}
         scores = {}
         if themes:
             # Step 3: units that are not yet members of a theme, each with its two best (conclusion, theme) pairs.
@@ -328,7 +368,7 @@ def run(series_dir, root, ports):
                        | {x for t in themes.values() for m in t["members"] for x in m["at"]})
         result = dict(version=VERSION, status="candidate", series=series_dir.name, unit_sha256=shas,
                       model=ports.identity, themes=list(themes.values()), none_reason=found["none_reason"],
-                      units_without_theme=[c["unit"] for c in cards if c["unit"] not in in_theme],
+                      dropped_one_story=one_story, units_without_theme=[c["unit"] for c in cards if c["unit"] not in in_theme],
                       jev_scores=scores, sentences={x: sentences[x] for x in cited}, production_writes=0)
         artifacts.save(root / "themes.json", result)
         return dict(status="candidate", path=str(root / "themes.json"),
