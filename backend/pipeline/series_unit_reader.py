@@ -395,6 +395,7 @@ def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
             }
         )
 
+    labels = {s["source_id"]: _short_lecture_label(s["source_id"], s["lecture"]) for s in seg.get("sources", [])}
     non_arg_rows = [
         {"pk": item["pk"], "reason": item["reason"]}
         for item in seg.get("non_argument_paragraphs", [])
@@ -409,20 +410,23 @@ def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
         ],
         "units": unit_rows,
         "non_argument_shells": non_arg_rows,
-        "series_argument": _series_argument(
-            folder, {s["source_id"]: _short_lecture_label(s["source_id"], s["lecture"]) for s in seg.get("sources", [])}),
+        "series_argument": _series_argument(folder, labels),
+        "theme_arguments": [x for x in (_series_argument(folder, labels, theme=d.name)
+                                        for d in sorted((folder / "themes").glob("*/")) if d.is_dir()) if x],
     }
 
 
-def _series_argument(folder: Path, src_by_sid: dict[str, str]) -> Optional[dict[str, Any]]:
+def _series_argument(folder: Path, src_by_sid: dict[str, str], theme: Optional[str] = None) -> Optional[dict[str, Any]]:
     """The series argument candidate (#889): question, cross-unit Claims, edges to unit Claims.
+    With ``theme``, the argument of that theme (#913), read from ``themes/<theme>/``.
 
     ``stale`` lists units whose ``unit-argument.json`` changed since it was generated."""
-    path = folder / "series-argument.json"
+    where = folder / "themes" / theme if theme else folder
+    path = where / "series-argument.json"
     if not path.exists():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
-    verify_path = folder / "series-verify.json"
+    verify_path = where / "series-verify.json"
     verdicts: dict[tuple[str, str], dict[str, Any]] = {}
     verified_sha = None
     if verify_path.exists():
@@ -468,11 +472,12 @@ def _series_argument(folder: Path, src_by_sid: dict[str, str]) -> Optional[dict[
         "edges": edges,
         "stale_units": stale,
         "verified": verified_sha == current_sha,
-        "store": _series_argument_store(folder.name, current_sha),
+        "store": _series_argument_store(folder.name, current_sha, theme),
+        "theme": data.get("theme"),
     }
 
 
-def _series_argument_store(series_id: str, current_sha: str) -> dict[str, Any]:
+def _series_argument_store(series_id: str, current_sha: str, theme: Optional[str] = None) -> dict[str, Any]:
     """Which series ChangeSet holds this series, and whether it is this file's version.
 
     The page reads the file (it carries his sentences and the placements); the store row
@@ -482,7 +487,7 @@ def _series_argument_store(series_id: str, current_sha: str) -> dict[str, Any]:
         from backend.pipeline.series_argument_load import Store
 
         with argument_review.connect() as conn:
-            cs = Store(conn).series_holder(series_id)
+            cs = Store(conn).series_holder(series_id, theme)
             sha = conn.execute("SELECT source_sha256 FROM wang_knowledge.change_sets WHERE change_set_id=%s",
                                (cs,)).fetchone() if cs else None
     except Exception:

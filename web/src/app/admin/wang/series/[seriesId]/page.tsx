@@ -42,6 +42,8 @@ type SeriesArgument = {
   stale_units: string[];
   verified: boolean;
   store?: { change_set_id: string | null; matches_file: boolean; error?: boolean };
+  theme?: { id: string; source: "unit_question" | "his_words" | "editorial"; ref: string; units: string[];
+            parts: { id: string; question: string; units: string[] }[] } | null;
 };
 
 type SeriesDetail = {
@@ -51,6 +53,7 @@ type SeriesDetail = {
   units: UnitRow[];
   non_argument_shells: { pk: string; reason: string }[];
   series_argument: SeriesArgument | null;
+  theme_arguments?: SeriesArgument[];
 };
 
 function clock(ms: number | null) {
@@ -147,9 +150,10 @@ function SeriesArgumentPanel({ arg, seriesId, unitNo }: { arg: SeriesArgument; s
   const checked = arg.edges.filter((e) => e.check).length;
   const flagged = arg.edges.filter((e) => e.check && e.check.verdict !== "holds").length;
   return (
-    <section id="series-argument" className="mt-6 scroll-mt-4 rounded-xl border border-indigo-200 bg-white p-4">
+    <section id={arg.theme ? `theme-${arg.theme.id}` : "series-argument"}
+      className="mt-6 scroll-mt-4 rounded-xl border border-indigo-200 bg-white p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-bold text-slate-900">整個系列的論證</h2>
+        <h2 className="text-lg font-bold text-slate-900">{arg.theme ? "主題論證" : "整個系列的論證"}</h2>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {arg.store?.change_set_id && arg.store.matches_file ? (
             <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700" title={arg.store.change_set_id}>已入庫（候選）</span>
@@ -172,7 +176,14 @@ function SeriesArgumentPanel({ arg, seriesId, unitNo }: { arg: SeriesArgument; s
           )}
         </div>
       </div>
-      <p className="mt-1 text-xs text-slate-500">跨單元的 Claim 與各單元 Claim 的連接。點單元標籤可打開那一條 Claim。</p>
+      {arg.theme ? (
+        <p className="mt-1 text-xs text-slate-500">
+          幾個單元共同回答的一個問題：{arg.theme.units.map((u) => `單元 ${unitNo[u] ?? u}`).join("、")}。
+          問題{arg.theme.source === "editorial" ? "是編輯歸納的，不是他的原話" : "出自他在單元裡的話"}。點單元標籤可打開那一條 Claim。
+        </p>
+      ) : (
+        <p className="mt-1 text-xs text-slate-500">跨單元的 Claim 與各單元 Claim 的連接。點單元標籤可打開那一條 Claim。</p>
+      )}
       <div className="mt-3 rounded-lg bg-indigo-50 p-3">
         <div className="flex flex-wrap items-start gap-2">
           <span className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-xs font-semibold text-indigo-800">問題</span>
@@ -222,6 +233,14 @@ export default function SeriesDetailPage() {
           unitNo={Object.fromEntries(series.units.map((u, i) => [u.unit_id, i + 1]))}
         />
       )}
+      {(series.theme_arguments ?? []).map((arg) => (
+        <SeriesArgumentPanel
+          key={arg.theme?.id}
+          arg={arg}
+          seriesId={series.id}
+          unitNo={Object.fromEntries(series.units.map((u, i) => [u.unit_id, i + 1]))}
+        />
+      ))}
 
       <ul className="mt-6 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
         {series.units.map((u, idx) => {

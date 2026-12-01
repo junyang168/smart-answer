@@ -8,6 +8,9 @@ Narrow steps, each saved before the next reads it, in the order a person works:
 3a. Jev: ranks every top-level unit Claim against every answer and refutation (decides nothing);
 3b. GPT, one unit at a time: each Claim picks one of its top candidates, or stays in its unit.
 The program checks every endpoint and sentence before anything is saved.
+
+A theme argument (#913, series_theme_design.md section 5) runs the same steps on the member units of one theme
+found by series_theme; its question and parts come from the theme, so step 1 is not called.
 """
 
 from __future__ import annotations
@@ -130,11 +133,13 @@ def opening(series_dir: Path, seg, budget=OPENING_BYTES):
     return rows, sentences
 
 
-def load_series(series_dir: Path):
-    """Every unit's Claims and the sentences they were made in, keyed U03#41."""
+def load_series(series_dir: Path, only=None):
+    """Every unit's Claims and the sentences they were made in, keyed U03#41; ``only`` limits it to those units."""
     seg = json.loads((series_dir / "segmentation.json").read_text(encoding="utf-8"))
     units, sentences, claims, shas, positions = [], {}, {}, {}, {}
     for row in seg["units"]:
+        if only is not None and row["unit_id"] not in only:
+            continue
         uid = row["unit_id"]
         path = series_dir / "units" / uid / "unit-argument.json"
         if not path.exists():
@@ -366,12 +371,23 @@ def demote(nodes, edges, claims):
     return {k: n for k, n in nodes.items() if k not in gone}, out, sorted(demoted)
 
 
-def run(series_dir, root, ports):
+def theme_question(theme, theme_sentences):
+    """The question of a theme argument, written by the program from the theme: no model call."""
+    q = theme["question"]
+    parts = [p["question"]["statement"] for p in theme.get("parts") or []] or [q["statement"]]
+    return ({"existing_claim": "", "statement": q["statement"], "at": list(q["at"]),
+             "parts": [{"id": f"P{i}", "statement": x} for i, x in enumerate(parts, 1)]},
+            {x: theme_sentences[x] for x in q["at"]})
+
+
+def run(series_dir, root, ports, theme=None):
+    """``theme``: one theme of themes.json plus its ``sentences``; None for the whole series."""
     series_dir, root = Path(series_dir), Path(root)
     root.mkdir(parents=True, exist_ok=True)
     with (root / "series-argument.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        seg, units, sentences, claims, shas, positions = load_series(series_dir)
+        only = {m["unit"] for m in theme["theme"]["members"]} if theme else None
+        seg, units, sentences, claims, shas, positions = load_series(series_dir, only)
 
         def unchanged():
             for uid, sha in shas.items():
@@ -379,13 +395,18 @@ def run(series_dir, root, ports):
                     raise ValueError(f"unit {uid} changed during the series argument run")
 
         base = {"series": seg.get("series", series_dir.name), "units": units}
-        # Step 1 reads the opening itself; Claims only as statements, so it fits one request.
-        open_rows, open_sentences = opening(series_dir, seg)
-        sentences = {**open_sentences, **sentences}
-        brief = [{"unit": u["unit"], "title": u["title"],
-                  "claims": [{"id": c["id"], "statement": c["statement"]} for c in u["claims"]]} for u in units]
-        question = _step(root, "question", ports, {"series": base["series"], "units": brief, "opening": open_rows},
-                         QUESTION, QUESTION_PROMPT, lambda r: check_question(r, sentences, claims), unchanged)
+        if theme:
+            question, q_sentences = theme_question(theme["theme"], theme["sentences"])
+            sentences = {**q_sentences, **sentences}
+            check_question(question, sentences, claims)
+        else:
+            # Step 1 reads the opening itself; Claims only as statements, so it fits one request.
+            open_rows, open_sentences = opening(series_dir, seg)
+            sentences = {**open_sentences, **sentences}
+            brief = [{"unit": u["unit"], "title": u["title"],
+                      "claims": [{"id": c["id"], "statement": c["statement"]} for c in u["claims"]]} for u in units]
+            question = _step(root, "question", ports, {"series": base["series"], "units": brief, "opening": open_rows},
+                             QUESTION, QUESTION_PROMPT, lambda r: check_question(r, sentences, claims), unchanged)
         # Step 2a: the answer to each part; 2b: the views he refutes to reach them.
         answers = _step(root, "answers", ports, {**base, "question": question}, ANSWERS, ANSWERS_PROMPT,
                         lambda r: check_answers(r, question, sentences, claims), unchanged)
@@ -452,6 +473,25 @@ def run(series_dir, root, ports):
                       unit_claims={k: {"statement": claims[k]["statement"], "unit": claims[k]["unit"]}
                                    for k in sorted({e["from_id"] for e in edges} & set(claims))},
                       sentences={x: sentences[x] for x in cited}, production_writes=0)
+        if theme:
+            t = theme["theme"]
+            result["theme"] = dict(id=t["id"], source=t["question"]["source"], ref=t["question"]["ref"],
+                                   units=[m["unit"] for m in t["members"]],
+                                   parts=[{"id": p["id"], "question": p["question"]["statement"], "units": p["units"]}
+                                          for p in t.get("parts") or []],
+                                   themes_sha256=theme["themes_sha256"])
         artifacts.save(root / "series-argument.json", result)
         return dict(status="candidate", path=str(root / "series-argument.json"),
                     series_claims=len(nodes), edges=len(edges), warnings=warnings)
+
+
+def run_theme(series_dir, theme_id, root, ports):
+    """The argument of one theme in ``<series dir>/themes/themes.json`` (#913)."""
+    series_dir = Path(series_dir)
+    path = series_dir / "themes" / "themes.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    theme = next((t for t in data["themes"] if t["id"] == theme_id), None)
+    if theme is None:
+        raise ValueError(f"{theme_id} is not a theme in {path}")
+    return run(series_dir, root, ports,
+               theme={"theme": theme, "sentences": data["sentences"], "themes_sha256": _sha(path)})
