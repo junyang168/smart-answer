@@ -5,6 +5,7 @@
 - required_point：包含來源句的投影片必須有相應內容要點，時間另行核對；
 - not_before：符合 pattern 的要點不可在 at 之前出現；
 - one_slide：from 到 to 要在同一張投影片上；
+- item_start：論證層所列分項開始的那一句（at）要有一條要點；
 - note：講到 at 時，這一張要把 span 標在所列的各節上；
 - no_title：沒有一張的標題符合 pattern。
 查不過的會和其他程序核對一起退回模型。負責人指出新問題時，先在這裡加一條，再修。
@@ -105,6 +106,11 @@ def check_cases(slides: list[dict[str, Any]], cases: list[dict[str, Any]], sourc
         elif kind == "one_slide":
             if _on_screen(slides, case["from"]) is not _on_screen(slides, case["to"]):
                 problems.append(f"{said}：{why}（{case['from']} 與 {case['to']} 不在同一張）")
+        elif kind == "item_start":
+            slide = _on_screen(slides, case["at"])
+            if not any(point["sentence"] == case["at"] for point in (slide or {}).get("points", [])):
+                later = [p["sentence"] for p in (slide or {}).get("points", []) if p["sentence"] > case["at"]]
+                problems.append(f"{said}：{why}（{case['at']} 沒有要點" + (f"，下一條在 {later[0]}）" if later else "）"))
         elif kind == "point":
             slide = _on_screen(slides, case["at"])
             shown = [p for p in (slide or {}).get("points", []) if p["sentence"] <= case["at"]]

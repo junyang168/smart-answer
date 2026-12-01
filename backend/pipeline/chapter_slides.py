@@ -93,7 +93,7 @@ _SYSTEM_TEMPLATE = """你在為王教授馬太福音講座的錄音配投影片�
 呈現口吻：
 〈原聲投影片口吻〉
 
-要點（points，2 到 4 條，每條不超過 28 字；golden 約束要求留在同一張的段落，那一張最多 6 條，其中每項各寫一條）：
+要點（points，2 到 4 條，每條不超過 28 字；golden 約束要求留在同一張的段落，那一張最多 6 條；owner 為 argument 的分項段落不限條數，他講幾個要點就寫幾條，每條在他講到時出現）：
 - 每條寫 sentence，按他講的次序排，sentence 遞增。
 〈要點時間規則〉
 - 每條一個意思；同一張裡兩條不可說同一件事（例如「全與天國有關」和「都與天國有關係」只留一條）。
@@ -238,6 +238,9 @@ def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
         scripture = properties["scriptures"]["items"]
         scripture["properties"].pop("sentence")
         scripture["required"].remove("sentence")
+    if claim_context.get("argument_cases"):
+        # A listed slide may hold one point per thing he says (#921); the program sets its limit.
+        schema["properties"]["slides"]["items"]["properties"]["points"].pop("maxItems", None)
     if "diagram_spans" in claim_context:
         if claim_context["diagram_spans"]:
             schema["properties"]["slides"]["items"]["properties"]["points"].pop("maxItems", None)
@@ -571,6 +574,7 @@ def check(
     *,
     cuv_root: Path | None = None,
     one_slide: list[tuple[str, str]] = (),
+    list_spans: list[tuple[str, str]] = (),
     check_term_timing: bool = True,
     diagram_spans: tuple = (),
     verified_scriptures: tuple = (),
@@ -647,7 +651,10 @@ def check(
             problems.append(f"{own_ids[0]}: 沒有標題")
         held = any(own_ids[0] <= a and b in own_ids for a, b in one_slide)
         diagram_span = any(span["first"] in own_ids for span in diagram_spans)
-        limit = len(own_ids) if diagram_span else MOST_CASE_POINTS if held else MOST_POINTS
+        # A list he announces and takes item by item (#921) shows each point when he says it,
+        # as a diagram span does: six merged the centurion's start into his comparison 47 s later.
+        listed = any(own_ids[0] <= a and b in own_ids for a, b in list_spans)
+        limit = len(own_ids) if diagram_span or listed else MOST_CASE_POINTS if held else MOST_POINTS
         if not FEWEST_POINTS <= len(points) <= limit:
             problems.append(f"{title}: 要點 {len(points)} 條")
         verse_field = str(slide.get("verses") or "")
@@ -765,15 +772,19 @@ def checked(
         else:
             raw = place_case_diagrams(raw, claim_context, sentences(kept))
         raw = retime(raw, claim_context)
-    spans = []
+    spans, list_spans = [], []
     if claim_context is not None:
         from backend.pipeline.chapter_slide_cases import cases_for, resolve_cases
         try:
-            spans = [(c["from"], c["to"]) for c in resolve_cases(cases_for(claim_context.get("lecture", ""), context=claim_context), sentences(kept),
-                     partial=claim_context.get("scope") == "subunit") if c["kind"] == "one_slide"]
+            held = [c for c in resolve_cases(cases_for(claim_context.get("lecture", ""), context=claim_context), sentences(kept),
+                    partial=claim_context.get("scope") == "subunit") if c["kind"] == "one_slide"]
+            spans = [(c["from"], c["to"]) for c in held]
+            list_spans = [(c["from"], c["to"]) for c in held if c.get("owner") == "argument"]
         except ValueError:
             spans = []  # check_cases reports the broken case below
     options = {"one_slide": spans} if spans else {}
+    if list_spans:
+        options["list_spans"] = list_spans
     if (claim_context or {}).get("verified_scriptures"):
         options["verified_scriptures"] = claim_context["verified_scriptures"]
     if scripture_placements is not None:

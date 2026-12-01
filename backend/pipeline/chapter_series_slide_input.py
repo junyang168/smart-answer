@@ -72,20 +72,31 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
     sentences, nodes = argument["sentences"], argument["nodes"]
     items = {}
     for edge in argument["edges"]:
-        if edge["relation"] == "illustrates" and nodes.get(edge["from_id"], {}).get("kind") == "example":
+        item = nodes.get(edge["from_id"], {})
+        if edge["relation"] == "illustrates" and item.get("kind") == "example":
             local = [i for i in edge["at"] if i in positions]
-            if local:
-                items.setdefault(edge["to_id"], []).append(local)
+            starts = [i for i in item.get("at", []) if i in positions]
+            if local and starts:
+                items.setdefault(edge["to_id"], []).append((edge["from_id"], local, min(starts)))
     cases = []
     for target, runs in items.items():
         if len(runs) < 2:
             continue
-        first, last = min(min(r) for r in runs), max(max(r) for r in runs)
+        first = min(min(local) for _, local, _ in runs)
+        last = max(max(local) for _, local, _ in runs)
         cases.append({
             "kind": "one_slide", "owner": "argument", "node": target,
             "from_text": sentences[first - 1]["text"], "to_text": sentences[last - 1]["text"],
             "why": f"他宣告的 {len(runs)} 項分項（{target}）留在同一張，隨原聲逐條顯示。",
         })
+        # Each item shows when he starts it (U02: the centurion's point waited 47 s for
+        # his comparison because the writer merged the two).
+        for node, _, start in sorted(runs, key=lambda run: run[2]):
+            cases.append({
+                "kind": "item_start", "owner": "argument", "node": node,
+                "source_text": sentences[start - 1]["text"],
+                "why": f"分項 {node} 從這一句開始講，這一句要有一條要點交代它是甚麼；後面的說明另寫一條。",
+            })
     return cases
 
 

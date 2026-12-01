@@ -83,16 +83,19 @@ def test_an_announced_list_becomes_one_slide_case():
     from backend.pipeline.chapter_slide_cases import check_cases
 
     sentences = [{"text": t} for t in ("三件事。", "第一件。", "第二件。", "第三件。", "都是選的。")]
-    nodes = {"C1": {"kind": "claim"}, "N1": {"kind": "example"}, "N2": {"kind": "example"},
-             "N3": {"kind": "example"}, "N4": {"kind": "evidence"}}
+    nodes = {"C1": {"kind": "claim", "at": [5]}, "N1": {"kind": "example", "at": [2]},
+             "N2": {"kind": "example", "at": [3]}, "N3": {"kind": "example", "at": [4]},
+             "N4": {"kind": "evidence", "at": [5]}}
     edges = [{"from_id": "N1", "to_id": "C1", "relation": "illustrates", "at": [1, 2]},
              {"from_id": "N2", "to_id": "C1", "relation": "illustrates", "at": [3]},
              {"from_id": "N3", "to_id": "C1", "relation": "illustrates", "at": [4, 5]},
              {"from_id": "N4", "to_id": "C1", "relation": "supports", "at": [5]}]
     argument = {"sentences": sentences, "nodes": nodes, "edges": edges}
     positions = {i: f"S{i:04d}" for i in range(1, 6)}
-    [case] = list_cases(argument, positions)
+    case, *starts = list_cases(argument, positions)
     assert (case["kind"], case["from_text"], case["to_text"]) == ("one_slide", "三件事。", "都是選的。")
+    assert [(c["kind"], c["source_text"]) for c in starts] == [
+        ("item_start", "第一件。"), ("item_start", "第二件。"), ("item_start", "第三件。")]
     source = [{"id": positions[i], "text": s["text"]} for i, s in enumerate(sentences, 1)]
     split = [{"first": "S0001", "title": "甲", "points": []}, {"first": "S0003", "title": "乙", "points": []}]
     assert any(p.startswith("論證層所列分項") for p in check_cases(split, [case], source))
@@ -114,3 +117,15 @@ def test_a_point_on_an_illustration_link_presents_the_item():
              "points": [{"sentence": "S0002", "text": "第一例", "source": "edge-1"},
                         {"sentence": "S0003", "text": "三件事", "source": "C2"}]}
     assert argument_alignment(context, [slide]) == []
+
+
+def test_a_listed_item_needs_a_point_where_he_starts_it():
+    """U02: 「第二例：百夫長…下屬聽令」 at S0013 while he starts the centurion at S0008."""
+    from backend.pipeline.chapter_slide_cases import check_cases
+
+    case = {"kind": "item_start", "owner": "argument", "source_text": "第二段，百夫長。", "why": "分項 N2"}
+    source = [{"id": "S0008", "text": "第二段，百夫長。"}, {"id": "S0013", "text": "部下聽令。"}]
+    late = [{"first": "S0005", "title": "三例", "points": [{"sentence": "S0013", "text": "第二例：百夫長；下屬聽令"}]}]
+    assert check_cases(late, [case], source) == ["論證層所列分項：分項 N2（S0008 沒有要點，下一條在 S0013）"]
+    split = [{**late[0], "points": [{"sentence": "S0008", "text": "第二例：百夫長"}, late[0]["points"][0]]}]
+    assert check_cases(split, [case], source) == []
