@@ -1,0 +1,302 @@
+{
+  "series": "2011-nysc-matthew-2",
+  "unit": "U02",
+  "unit_revision": "unit-argument-2011-nysc-matthew-2-U02-f2f18760cca1",
+  "slug": "beatitudes",
+  "title": "八福",
+  "book": "MAT",
+  "chapter": 5,
+  "first_verse": 1,
+  "last_verse": 12,
+  "audio_passage": "mat-5-1-48",
+  "entries": [
+    {
+      "id": "beatitudes-2",
+      "title": "為什麼八福要放在一起讀？",
+      "intro": "第一福和第八福都以「因為天國是他們的」作結。這句話怎樣幫助我們讀懂中間的「哀慟的人有福了」？",
+      "verses": [
+        3,
+        10
+      ],
+      "positions": [
+        1,
+        58
+      ],
+      "nodes": [
+        "C001",
+        "C002",
+        "N1",
+        "N2"
+      ],
+      "section": "mat-5-1-12-sub-1.2-run-2",
+      "source": "2011 NYSC 專題：馬太福音釋經（二）1",
+      "recording": "SRC-nysc_2011_2_1-e855641bcead",
+      "unit_label": "八福如何顯明彌賽亞的身份與神性",
+      "at": 273.1,
+      "end": 537.1,
+      "sentence_ids": [
+        "S0003#025",
+        "S0003#082"
+      ],
+      "body_sha256": "4278e7a8956112c3ceed9776948edd5c906b235e9498ca500440698ab95d2924",
+      "audio_revision": "854f614c86715cf55efd892885f9dc2a84ac3b7a800b8700a64ea1b82ccbd28e",
+      "listening_unit": {
+        "unit_id": "1",
+        "unit_passage": "mat-5-1-12",
+        "unit_label": "Unit 1 · 太5:1–12 · 八福與彌賽亞的身份",
+        "sub_unit_id": "1.2",
+        "continued": false,
+        "passage": "mat-5-1-12-sub-1.2-run-2",
+        "label": "1.2 八福如何顯明彌賽亞的身份與神性"
+      },
+      "slide_refs": [
+        {
+          "at": 273.1,
+          "title": "八福的首尾結構與主題"
+        },
+        {
+          "at": 419.1,
+          "title": "各福都是天國的祝福"
+        }
+      ],
+      "outline_sha256": "b04882107832647749f3ed816780dad8a1c5651241edcbf327d780e2d9710778"
+    },
+    {
+      "id": "beatitudes-4",
+      "title": "天國是現在就有，為什麼中間各福卻說「必」？",
+      "intro": "「天國是他們的」說的是現在，「他們必得安慰」指向將來。這個時間上的分別，與神的國何時臨到有什麼關係？",
+      "verses": [
+        3,
+        10
+      ],
+      "positions": [
+        59,
+        109
+      ],
+      "nodes": [
+        "C004",
+        "C005",
+        "N4",
+        "N7"
+      ],
+      "section": "mat-5-1-12-sub-1.2-run-2",
+      "source": "2011 NYSC 專題：馬太福音釋經（二）1",
+      "recording": "SRC-nysc_2011_2_1-e855641bcead",
+      "unit_label": "八福如何顯明彌賽亞的身份與神性",
+      "at": 537.1,
+      "end": 848.1,
+      "sentence_ids": [
+        "S0004#083",
+        "S0004#133"
+      ],
+      "body_sha256": "4278e7a8956112c3ceed9776948edd5c906b235e9498ca500440698ab95d2924",
+      "audio_revision": "854f614c86715cf55efd892885f9dc2a84ac3b7a800b8700a64ea1b82ccbd28e",
+      "listening_unit": {
+        "unit_id": "1",
+        "unit_passage": "mat-5-1-12",
+        "unit_label": "Unit 1 · 太5:1–12 · 八福與彌賽亞的身份",
+        "sub_unit_id": "1.2",
+        "continued": false,
+        "passage": "mat-5-1-12-sub-1.2-run-2",
+        "label": "1.2 八福如何顯明彌賽亞的身份與神性"
+      },
+      "slide_refs": [
+        {
+          "at": 537.1,
+          "title": "八福應許的現在與將來"
+        },
+        {
+          "at": 669.1,
+          "title": "天國與神的國"
+        },
+        {
+          "at": 756.1,
+          "title": "神國已臨到與將來的完全"
+        }
+      ],
+      "outline_sha256": "27e8cf130e2179957d4a3603a96d71c7d1814a103de63b7e4d3f231c1c17d773"
+    },
+    {
+      "id": "beatitudes-1",
+      "title": "耶穌宣告這幾種人有福，怎樣表明祂是彌賽亞？",
+      "intro": "以賽亞書六十一章提到向謙卑的人傳好信息、安慰悲哀的人。這與耶穌在八福中宣告的應許有什麼關係？",
+      "verses": [
+        3,
+        5
+      ],
+      "positions": [
+        110,
+        151
+      ],
+      "nodes": [
+        "C007",
+        "C008",
+        "N8",
+        "N9"
+      ],
+      "section": "mat-5-1-12-sub-1.2-run-2",
+      "source": "2011 NYSC 專題：馬太福音釋經（二）1",
+      "recording": "SRC-nysc_2011_2_1-e855641bcead",
+      "unit_label": "八福如何顯明彌賽亞的身份與神性",
+      "at": 848.1,
+      "end": 1218.6,
+      "sentence_ids": [
+        "S0004#134",
+        "S0005#175"
+      ],
+      "body_sha256": "4278e7a8956112c3ceed9776948edd5c906b235e9498ca500440698ab95d2924",
+      "audio_revision": "854f614c86715cf55efd892885f9dc2a84ac3b7a800b8700a64ea1b82ccbd28e",
+      "listening_unit": {
+        "unit_id": "1",
+        "unit_passage": "mat-5-1-12",
+        "unit_label": "Unit 1 · 太5:1–12 · 八福與彌賽亞的身份",
+        "sub_unit_id": "1.2",
+        "continued": false,
+        "passage": "mat-5-1-12-sub-1.2-run-2",
+        "label": "1.2 八福如何顯明彌賽亞的身份與神性"
+      },
+      "slide_refs": [
+        {
+          "at": 848.1,
+          "title": "八福呼應以賽亞書"
+        },
+        {
+          "at": 995.1,
+          "title": "祝福顯明彌賽亞身份"
+        }
+      ],
+      "outline_sha256": "9cb99dae706b4e83149ed8a52c865de648529a0c2c4c666bc66771cb4e726ff5"
+    },
+    {
+      "id": "beatitudes-6",
+      "title": "「溫柔的人」指誰？",
+      "intro": "詩篇三十七篇兩次說「必承受地土」，一次說的是謙卑人，一次說的是等候耶和華的人。把這兩句與太 5:5 放在一起讀，「溫柔」多了哪一層意思？",
+      "verses": [
+        5,
+        5
+      ],
+      "positions": [
+        153,
+        216
+      ],
+      "nodes": [
+        "C010",
+        "C011",
+        "C012",
+        "N10",
+        "N11",
+        "N12",
+        "N13"
+      ],
+      "section": "mat-5-1-12-sub-1.3-run-3",
+      "source": "2011 NYSC 專題：馬太福音釋經（二）1",
+      "recording": "SRC-nysc_2011_2_1-e855641bcead",
+      "unit_label": "溫柔、依靠神與虛心受教",
+      "at": 1219.09,
+      "end": 1613.52,
+      "sentence_ids": [
+        "S0006#177",
+        "S0006#240"
+      ],
+      "body_sha256": "4278e7a8956112c3ceed9776948edd5c906b235e9498ca500440698ab95d2924",
+      "audio_revision": "854f614c86715cf55efd892885f9dc2a84ac3b7a800b8700a64ea1b82ccbd28e",
+      "listening_unit": {
+        "unit_id": "1",
+        "unit_passage": "mat-5-1-12",
+        "unit_label": "Unit 1 · 太5:1–12 · 八福與彌賽亞的身份",
+        "sub_unit_id": "1.3",
+        "continued": false,
+        "passage": "mat-5-1-12-sub-1.3-run-3",
+        "label": "1.3 溫柔、依靠神與虛心受教"
+      },
+      "slide_refs": [
+        {
+          "at": 1218.6,
+          "title": "溫柔的意思"
+        },
+        {
+          "at": 1275.1,
+          "title": "謙卑的誤解"
+        },
+        {
+          "at": 1358.1,
+          "title": "什麼是謙卑"
+        },
+        {
+          "at": 1425.93,
+          "title": "等候耶和華的意思"
+        },
+        {
+          "at": 1473.96,
+          "title": "謙卑人的應許"
+        },
+        {
+          "at": 1504.83,
+          "title": "從上下文理解溫柔"
+        }
+      ],
+      "outline_sha256": "3a29a4981ffff2f3c06c0e8892a8fdf227648a2d32dde45e5db4954a24ddf9fe"
+    },
+    {
+      "id": "beatitudes-9",
+      "title": "耶穌為什麼說「因我」？",
+      "intro": "門徒是「因我」受逼迫。耶穌接著提到從前的先知：他們又是因誰受逼迫？",
+      "verses": [
+        11,
+        12
+      ],
+      "positions": [
+        217,
+        234
+      ],
+      "nodes": [
+        "C017",
+        "N15"
+      ],
+      "section": "mat-5-1-12-sub-1.2-run-4",
+      "source": "2011 NYSC 專題：馬太福音釋經（二）1",
+      "recording": "SRC-nysc_2011_2_1-e855641bcead",
+      "unit_label": "八福如何顯明彌賽亞的身份與神性（續）",
+      "at": 1621.29,
+      "end": 1816.69,
+      "sentence_ids": [
+        "S0007#241",
+        "S0007#258"
+      ],
+      "body_sha256": "4278e7a8956112c3ceed9776948edd5c906b235e9498ca500440698ab95d2924",
+      "audio_revision": "854f614c86715cf55efd892885f9dc2a84ac3b7a800b8700a64ea1b82ccbd28e",
+      "listening_unit": {
+        "unit_id": "1",
+        "unit_passage": "mat-5-1-12",
+        "unit_label": "Unit 1 · 太5:1–12 · 八福與彌賽亞的身份",
+        "sub_unit_id": "1.2",
+        "continued": true,
+        "passage": "mat-5-1-12-sub-1.2-run-4",
+        "label": "1.2 八福如何顯明彌賽亞的身份與神性（續）"
+      },
+      "slide_refs": [
+        {
+          "at": 1621.29,
+          "title": "逼迫的對照顯明耶穌是神"
+        }
+      ],
+      "outline_sha256": "f5e8bb3721d8103457340ef1bdfde57120eabe0c1bb0965704aa7c1cf119efcf"
+    }
+  ],
+  "index_version": "2b330ac93973158858ed5eddd924b208b308e5200b53b5ed063502faaa33e8d4",
+  "text": {
+    "1": "耶穌看見這許多的人，就上了山，既已坐下，門徒到他跟前來，",
+    "2": "他就開口教訓他們，說：",
+    "3": "虛心的人有福了！因為天國是他們的。",
+    "4": "哀慟的人有福了！因為他們必得安慰。",
+    "5": "溫柔的人有福了！因為他們必承受地土。",
+    "6": "飢渴慕義的人有福了！因為他們必得飽足。",
+    "7": "憐恤人的人有福了！因為他們必蒙憐恤。",
+    "8": "清心的人有福了！因為他們必得見神。",
+    "9": "使人和睦的人有福了！因為他們必稱為神的兒子。",
+    "10": "為義受逼迫的人有福了！因為天國是他們的。",
+    "11": "「人若因我辱罵你們，逼迫你們，捏造各樣壞話毀謗你們，你們就有福了！",
+    "12": "應當歡喜快樂，因為你們在天上的賞賜是大的。在你們以前的先知，人也是這樣逼迫他們。」"
+  },
+  "candidate_origin": "reviewed_pilot_selection"
+}
