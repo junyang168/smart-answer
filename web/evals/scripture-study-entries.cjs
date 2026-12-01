@@ -2,46 +2,35 @@
  * The private reader template is supplied as a fixture; site access remains unchanged.
  */
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.WANG_EVAL_URL || 'http://localhost:3822';
 const dir = path.join(__dirname, '../private');
 
 (async () => {
- const { renderStudyDemo, loadStudyPassages } = await import('../private/scripture-study/render.mjs');
+ const { renderScriptureStudy, loadStudyPassages } = await import('../private/scripture-study/render.mjs');
  const passages = await loadStudyPassages(dir);
- assert.deepEqual(passages.flatMap(p=>Object.keys(p.text).map(Number)), Array.from({length:48},(_,i)=>i+1));
- let fixture = await renderStudyDemo(dir);
- if (process.argv[2]) {
-  const extra = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-  passages.push(extra);
-  const marker = '<script id="study-passages" type="application/json">';
-  const begin = fixture.indexOf(marker) + marker.length;
-  fixture = fixture.slice(0, begin) + JSON.stringify(passages).replace(/</g, '\\u003c') +
-   fixture.slice(fixture.indexOf('</script>', begin));
- }
+ const chapter = Number(process.argv[2] || 5);
+ const chapterPassages = passages.filter(p=>p.chapter===chapter);
+ const verseCount = {5:48, 6:34, 7:29}[chapter];
+ assert.deepEqual(chapterPassages.flatMap(p=>Object.keys(p.text).map(Number)),
+  Array.from({length:verseCount},(_,i)=>i+1));
+ const fixture = await renderScriptureStudy(dir);
  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE, args:['--autoplay-policy=no-user-gesture-required']});
  try {
   const page = await browser.newPage({viewport:{width:Number(process.env.WANG_EVAL_WIDTH || 390),height:844}});
   assert.equal((await page.request.get(base+'/demos/scripture-study.html')).status(),404);
+  assert.equal((await page.request.get(base+'/resources/scripture-study')).status(),404);
   await page.route('**/__study-fixture__', route => route.fulfill({contentType:'text/html',body:fixture}));
   await page.goto(base+'/__study-fixture__#books');
-  await page.getByRole('button',{name:'第 5 章', exact:true}).click();
-  const response = await page.request.get(base+'/api/public/original-audio/mat-5-1-48?source='+encodeURIComponent('紐約靈命進深會'));
-  assert.ok(response.ok());
-  const audioIndex = await response.json();
-  const playlist = audioIndex.sections.flatMap(section=>section.sermons.filter(s=>s.media_url)
-   .flatMap(sermon=>sermon.stretches.filter(c=>!c.left_out).map(clip=>({section,sermon,clip}))));
-  const last = playlist.at(-1);
-  const linkedSections = new Set(passages.flatMap(p=>p.entries.map(e=>e.section)));
-  assert.deepEqual(linkedSections, new Set(audioIndex.sections.map(s=>s.passage)));
-  for (const passage of passages) {
-   await page.getByRole('button',{name:new RegExp('^5:'+passage.first_verse+'–')}).click();
+  await page.getByRole('button',{name:`第 ${chapter} 章`, exact:true}).click();
+  const indexes = new Map();
+  for (const passage of chapterPassages) {
+   await page.getByRole('button',{name:new RegExp('^'+chapter+':'+passage.first_verse+'(?:–|\\s)')}).click();
    await page.locator('#sp-reading h1').filter({hasText:passage.title}).waitFor();
    assert.equal(await page.locator('#sp-reading details').count(),passage.entries.length);
    assert.equal(await page.locator('#sp-reading aside details').count(),passage.entries.filter(e=>e.extension_of).length);
-   assert.equal(await page.locator('#sp-reading p sup').count(),passage.last_verse-passage.first_verse+1);
+   assert.equal(await page.locator('#sp-reading .verse sup').count(),passage.last_verse-passage.first_verse+1);
    for (const ref of passage.related || []) {
     await page.locator('#sp-reading a.passage').filter({hasText:ref.title}).click();
     assert.ok(await page.locator('#entry-'+ref.id).evaluate(d=>d.open));
@@ -49,14 +38,24 @@ const dir = path.join(__dirname, '../private');
     await page.locator('#sp-reading h1').filter({hasText:passage.title}).waitFor();
    }
    for (const entry of passage.entries) {
+    if (!indexes.has(entry.audio_passage)) {
+     const response = await page.request.get(base+'/api/public/original-audio/'+entry.audio_passage+
+      '?source='+encodeURIComponent('紐約靈命進深會'));
+     assert.ok(response.ok());
+     indexes.set(entry.audio_passage,await response.json());
+    }
+    const index = indexes.get(entry.audio_passage);
+    const playlist = index.sections.flatMap(section=>section.sermons.filter(s=>s.media_url)
+     .flatMap(sermon=>sermon.stretches.filter(c=>!c.left_out).map(clip=>({section,sermon,clip}))));
+    const last = playlist.at(-1);
     const card = page.locator('#entry-'+entry.id);
     console.log('checking', entry.id);
     const summary = card.locator(':scope > summary');
     if (!(await card.evaluate(e=>e.open))) await summary.click();
-    const link = card.locator(':scope > a');
+    const link = card.locator(':scope > .entry-body > a.listen');
     const [listen] = await Promise.all([page.waitForEvent('popup'),link.click()]);
     try {
-     const section = audioIndex.sections.find(s=>s.passage===entry.section);
+     const section = index.sections.find(s=>s.passage===entry.section);
      const sermon = section.sermons.find(s=>s.source_id===entry.recording);
      const spans = entry.segments || [[entry.at, entry.end]];
      const mediaSpans = spans.map(([start, end]) => {
@@ -97,10 +96,15 @@ const dir = path.join(__dirname, '../private');
      console.log('playback OK',passage.slug,entry.id,spans.length,'segment(s)');
     } finally {await listen.close()}
    }
-   await page.getByRole('button',{name:'← 馬太福音 第 5 章'}).click();
+   await page.getByRole('button',{name:`← 馬太福音 第 ${chapter} 章`}).click();
   }
-  const bad = new URL('/resources/wang-repository/books/mat/5/listen',base);
-  const e=passages[0].entries[0];
+  for (const [audioPassage, index] of indexes) {
+   const linked = passages.flatMap(p=>p.entries)
+    .filter(entry=>entry.audio_passage===audioPassage).map(entry=>entry.section);
+   assert.deepEqual(new Set(linked),new Set(index.sections.map(section=>section.passage)));
+  }
+  const e=chapterPassages.flatMap(p=>p.entries)[0];
+  const bad = new URL('/resources/wang-repository/books/mat/'+e.audio_chapter+'/listen',base);
   bad.search=new URLSearchParams({source:'紐約靈命進深會',section:e.section,recording:e.recording,at:e.at,end:e.end,indexVersion:'outdated'});
   await page.goto(bad.href);
   await page.getByText('這個查經入口的原聲定位已失效，請返回經文頁。').waitFor();
