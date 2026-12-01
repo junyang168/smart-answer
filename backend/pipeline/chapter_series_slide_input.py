@@ -103,12 +103,17 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
         if len(kids) < 2:
             continue
         leaves = {kid: span for kid, span in kids.items() if kid not in children}
+        # Only parallel examples (U02's three healings) are a list he walks through item by
+        # item and are shown without a point limit; a claim's reasons and background are not
+        # (U05: question, two reasons and an example let ten points through).
+        examples = {edge["from_id"] for edge in edges if edge["relation"] == "illustrates"}
         if len(leaves) >= 2:
             first = min(min(span) for _, span in leaves.values())
             last = max(max(span) for _, span in leaves.values())
             cases.append({
                 "kind": "one_slide", "owner": "argument", "node": parent,
                 "from_text": sentences[first - 1]["text"], "to_text": sentences[last - 1]["text"],
+                **({"listed": True} if len(set(leaves) & examples) >= 2 else {}),
                 "why": f"{parent} 底下的 {len(leaves)} 項各自沒有下層論證，留在同一張，隨原聲逐條顯示。",
             })
         for kid, (begin, _) in sorted(kids.items(), key=lambda item: item[1][0]):

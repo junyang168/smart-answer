@@ -95,7 +95,7 @@ _SYSTEM_TEMPLATE = """你在為王教授馬太福音講座的錄音配投影片�
 呈現口吻：
 〈原聲投影片口吻〉
 
-要點（points，2 到 4 條，每條不超過 28 字；golden 約束要求留在同一張的段落，那一張最多 6 條；owner 為 argument 的分項段落不限條數，他講幾個要點就寫幾條，每條在他講到時出現）：
+要點（points，2 到 4 條，每條不超過 28 字；golden 約束要求留在同一張的段落，那一張最多 6 條；論證層所列並列例子的段落，那幾個例子不限條數，他講幾個就寫幾條，每條在他講到時出現）：
 - 每條寫 sentence，按他講的次序排，sentence 遞增。
 〈要點時間規則〉
 - 每條一個意思；同一張裡兩條不可說同一件事（例如「全與天國有關」和「都與天國有關係」只留一條）。
@@ -660,8 +660,12 @@ def check(
         # A list he announces and takes item by item (#921) shows each point when he says it,
         # as a diagram span does: six merged the centurion's start into his comparison 47 s later.
         listed = any(own_ids[0] <= a and b in own_ids for a, b in list_spans)
-        limit = len(own_ids) if diagram_span or listed else max(MOST_CASE_POINTS, most_points) if held else most_points
-        if not FEWEST_POINTS <= len(points) <= limit:
+        limit = len(own_ids) if diagram_span else max(MOST_CASE_POINTS, most_points) if held else most_points
+        # Only the items of an announced list (#921) go uncounted; the rest of the slide keeps
+        # the usual limit (U05: two reasons for hating tax collectors let ten points through).
+        counted = [point for point in points
+                   if not any(a <= point["sentence"] <= b for a, b in list_spans)] if listed else points
+        if len(points) < FEWEST_POINTS or len(counted) > limit:
             problems.append(f"{title}: 要點 {len(points)} 條")
         verse_field = str(slide.get("verses") or "")
         verses = [] if allow_no_chapter_verses and not verse_field.strip() else parse_slide_verses(verse_field, chapter)
@@ -785,7 +789,7 @@ def checked(
             held = [c for c in resolve_cases(cases_for(claim_context.get("lecture", ""), context=claim_context), sentences(kept),
                     partial=claim_context.get("scope") == "subunit") if c["kind"] == "one_slide"]
             spans = [(c["from"], c["to"]) for c in held]
-            list_spans = [(c["from"], c["to"]) for c in held if c.get("owner") == "argument"]
+            list_spans = [(c["from"], c["to"]) for c in held if c.get("owner") == "argument" and c.get("listed")]
         except ValueError:
             spans = []  # check_cases reports the broken case below
     options = {"one_slide": spans} if spans else {}
