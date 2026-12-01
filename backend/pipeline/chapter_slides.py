@@ -93,7 +93,7 @@ _SYSTEM_TEMPLATE = """你在為王教授馬太福音講座的錄音配投影片�
 呈現口吻：
 〈原聲投影片口吻〉
 
-要點（points，2 到 4 條，每條不超過 28 字）：
+要點（points，2 到 4 條，每條不超過 28 字；golden 約束要求留在同一張的段落，那一張最多 6 條，其中每項各寫一條）：
 - 每條寫 sentence，按他講的次序排，sentence 遞增。
 〈要點時間規則〉
 - 每條一個意思；同一張裡兩條不可說同一件事（例如「全與天國有關」和「都與天國有關係」只留一條）。
@@ -1045,6 +1045,7 @@ def save(
     normalized = raw
     placements = None
     preparation_problems = []
+    unplaced: list[str] = []
     content_only = (claim_context or {}).get("scope") == "subunit" and any(
         "evidence_sentence" in point for slide in raw for point in slide.get("points", []))
     if content_only:
@@ -1055,7 +1056,7 @@ def save(
         artifacts = data_base_dir.parent / "scripture-timing"
         placements, preparation_problems = locate_readings(
             raw, sentences(kept), claim_context.get("verified_scriptures", []),
-            lambda state, questions: jev(artifacts, JevPort(), state, questions))
+            lambda state, questions: jev(artifacts, JevPort(), state, questions), unplaced=unplaced)
         normalized = []
         for slide in raw:
             row = {**slide, "scriptures": []}
@@ -1078,7 +1079,7 @@ def save(
             chapter, lecture, subunit=(claim_context or {}).get("scope") == "subunit") + "\n" + prompt).encode("utf-8")).hexdigest(),
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "slides": slides,
-        "unshown_references": unshown,
+        "unshown_references": unshown + unplaced,
         "raw_slides": raw,
         **({"point_anchor_basis": "evidence"} if content_only else {}),
     }
