@@ -1,0 +1,217 @@
+"""Compile one saved series argument unit into ordered slide-generation inputs."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from itertools import groupby
+from pathlib import Path
+
+from backend.pipeline.source_projection import project_script
+
+
+def _compile_recording(rows, projection, source_id, passage, unit_id, title, source_sha, verses):
+    pieces = []
+    positions = {}
+    previous = (0, 0)
+    for paragraph, entries in groupby(rows, key=lambda item: item[1]["paragraph"]):
+        match = re.fullmatch(r"S(\d{4,})", paragraph)
+        index = int(match[1]) if match else 0
+        if not 1 <= index <= len(projection.spoken_rows) or index <= previous[0]:
+            raise ValueError(f"Unknown or unordered paragraph: {source_id}/{paragraph}")
+        raw = projection.spoken_rows[index - 1]
+        start, end = raw.get("start_time"), raw.get("end_time")
+        if not all(isinstance(t, (int, float)) and math.isfinite(t) for t in (start, end)) or not 0 <= start < end:
+            raise ValueError(f"Missing source timing: {source_id}/{paragraph}")
+        text = raw["text"]
+        sentences = []
+        last_offset = 0
+        for position, sentence in entries:
+            left, right = sentence["start"], sentence["end"]
+            if not last_offset <= left < right <= len(text) or text[left:right] != sentence["text"]:
+                raise ValueError(f"Source sentence changed: {source_id}/{sentence['sentence_id']}")
+            positions[position] = f"S{len(positions) + 1:04d}"
+            sentences.append({
+                "start": start + (end - start) * left / len(text),
+                "end": start + (end - start) * right / len(text),
+                "text": sentence["text"],
+            })
+            last_offset = right
+        if sentences[0]["start"] < previous[1]:
+            raise ValueError(f"Overlapping source times: {source_id}/{paragraph}")
+        previous = index, sentences[-1]["end"]
+        pieces.append({
+            "id": f"U{len(pieces) + 1:03d}",
+            "source_paragraph_key": paragraph,
+            "start": sentences[0]["start"],
+            "end": sentences[-1]["end"],
+            "text": "".join(s["text"] for s in sentences),
+            "sentences": sentences,
+        })
+    selection = {
+        "schema_version": "chapter_exposition_decisions_v1",
+        "passage": passage, "lecture": source_id, "source_id": source_id,
+        "transcript_file": f"{source_id}.json", "transcript_sha256": source_sha,
+        "subunit": {"id": unit_id, "title": title, "unit": verses[0]},
+        "pieces": pieces, "claims_by_piece": {},
+        "decisions": [{"id": p["id"], "keep": True, "verses": verses, "kind": "釋經"}
+                      for p in pieces],
+    }
+    return selection, positions
+
+
+def list_cases(argument: dict, positions: dict) -> list[dict]:
+    """Slide structure from the argument tree, not from rules for particular shapes.
+
+    A node's children are the nodes linked to it (its reasons, examples, background,
+    answers). Owner 2026-12-01: 「一個論點連同它直接的理由、例子、背景放一張；底下還有
+    內容的各自另起一張」. So:
+    - two or more children with nothing under them stay on one slide (U02: three healings);
+    - children with their own sub-argument are left to the writer to put on their own
+      slides (U03: three reactions, each with its story and explanation);
+    - wherever two or more branches leave a node, each branch's first sentence changes the
+      screen (U02: the centurion at S0008; U03: the storm at 13:43, Gadara at 14:54).
+    Only sentences in this recording count."""
+    sentences, nodes = argument["sentences"], argument["nodes"]
+    children: dict[str, list] = {}
+    for edge in argument["edges"]:
+        if edge["from_id"] != edge["to_id"] and edge["from_id"] in nodes and edge["to_id"] in nodes:
+            children.setdefault(edge["to_id"], []).append(edge)
+
+    def local(values):
+        return [i for i in values if i in positions]
+
+    def start(node, seen=None):
+        seen = seen if seen is not None else set()
+        if node in seen:
+            return None
+        seen.add(node)
+        found = local(nodes[node].get("at", []))
+        for edge in children.get(node, []):
+            if (sub := start(edge["from_id"], seen)) is not None:
+                found.append(sub)
+        return min(found) if found else None
+
+    cases, starts = [], set()
+    for parent, edges in children.items():
+        kids = {}
+        for edge in edges:
+            if (begin := start(edge["from_id"])) is not None:
+                kids.setdefault(edge["from_id"], (begin, local(edge["at"]) or [begin]))
+        if len(kids) < 2:
+            continue
+        leaves = {kid: span for kid, span in kids.items() if kid not in children}
+        # Only parallel examples (U02's three healings) are a list he walks through item by
+        # item and are shown without a point limit; a claim's reasons and background are not
+        # (U05: question, two reasons and an example let ten points through).
+        examples = {edge["from_id"] for edge in edges if edge["relation"] == "illustrates"}
+        if len(leaves) >= 2:
+            first = min(min(span) for _, span in leaves.values())
+            last = max(max(span) for _, span in leaves.values())
+            cases.append({
+                "kind": "one_slide", "owner": "argument", "node": parent,
+                "from_text": sentences[first - 1]["text"], "to_text": sentences[last - 1]["text"],
+                **({"listed": True} if len(set(leaves) & examples) >= 2 else {}),
+                "why": f"{parent} 底下的 {len(leaves)} 項各自沒有下層論證，留在同一張，隨原聲逐條顯示。",
+            })
+        # The screen must change where each of several parallel examples starts (U02's
+        # healings, U03's reactions). A question's two routes to its answer, or a story
+        # that builds up to a point (U06's chocolate), may be listened to first.
+        if len(examples) < 2:
+            continue
+        for kid, (begin, _) in sorted(kids.items(), key=lambda item: item[1][0]):
+            if begin in starts or kid not in examples:
+                continue
+            starts.add(begin)
+            cases.append({
+                "kind": "branch_start", "owner": "argument", "node": kid,
+                "source_text": sentences[begin - 1]["text"],
+                "why": f"{parent} 的一支論證（{kid}）從這一句開始，畫面要在這時換張或出現新的要點。",
+            })
+    return cases
+
+
+def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str | None = None) -> tuple[dict, dict]:
+    """Return existing selection and outline inputs for one unit recording."""
+    from backend.api.scripture import reference_slugs
+    from backend.pipeline.chapter_slide_claims import OUTLINE_SCHEMA, claim_source_ranges
+
+    if not re.fullmatch(r"U\d+", unit_id):
+        raise ValueError(f"Invalid unit ID: {unit_id}")
+    segmentation = json.loads((series_dir / "segmentation.json").read_bytes())
+    unit = next((item for item in segmentation["units"] if item["unit_id"] == unit_id), None)
+    if unit is None:
+        raise ValueError(f"Unknown unit: {unit_id}")
+    verses = reference_slugs(unit["passage"].split("；", 1)[0].replace("–", "-"))
+    if not verses:
+        raise ValueError(f"Unrecognized unit passage: {unit['passage']}")
+    saved = (series_dir / "units" / unit_id / "unit-argument.json").read_bytes()
+    argument = json.loads(saved)
+    sources = {row["source_id"]: row for row in segmentation["sources"]}
+    expected = {row["source_id"]: row for row in argument["sources"]}
+    if source_id is None:
+        if len(expected) != 1:
+            raise ValueError(f"Select a recording for unit: {unit_id}")
+        source_id = next(iter(expected))
+    if source_id not in sources or source_id not in expected:
+        raise ValueError(f"Unknown unit recording: {source_id}")
+    descriptor = sources[source_id]
+    raw = Path(descriptor["file"]).read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    if sha != descriptor["sha256"] or sha != expected[source_id]["file_sha256"]:
+        raise ValueError(f"Bound source changed: {source_id}")
+    payload = json.loads(raw)
+    if "script" in payload:
+        projection = project_script(payload["script"])
+    else:
+        from backend.pipeline.argument_source import project_argument_source
+
+        projection = project_argument_source(payload)
+    if projection.body_sha256 != expected[source_id]["body_sha256"]:
+        raise ValueError(f"Bound source body changed: {source_id}")
+    sentences = argument["sentences"]
+    spoken = [(i, row) for i, row in enumerate(sentences, 1)
+              if row["source_id"] == source_id and row["modality"] == "spoken"]
+    if not spoken:
+        raise ValueError(f"No spoken material: {source_id}")
+    selection, positions = _compile_recording(
+        spoken, projection, source_id, passage, unit_id, unit["title"], sha, verses,
+    )
+
+    def anchors(at):
+        if any(not 1 <= i <= len(sentences) for i in at):
+            raise ValueError(f"Invalid argument sentence position: {unit_id}")
+        return [{"fragment_id": sentences[i - 1]["sentence_id"], "quote": sentences[i - 1]["text"],
+                 "sentences": [positions[i]]} for i in at if i in positions]
+
+    claims = {}
+    single_recording = len(expected) == 1
+    for node_id, node in argument["nodes"].items():
+        own = anchors(node["at"])
+        claims[node_id] = {"claim_id": node_id, "group_id": unit_id, "kind": node["kind"],
+                           "statement": node["statement"], "parent": None,
+                           "stated": own[0]["sentences"][0] if own else "",
+                           "own_passages": own, "evidence_steps": []}
+    for i, edge in enumerate(argument["edges"], 1):
+        origin, target = claims[edge["from_id"]], claims[edge["to_id"]]
+        located = anchors(edge["at"])
+        if single_recording or located:
+            target["evidence_steps"].append({
+                "evidence_step_id": f"edge-{i}", "step_type": edge["relation"],
+                "source_node_id": origin["claim_id"], "statement": origin["statement"],
+                "reason": edge["reason"], "anchors": located,
+            })
+    context = {
+        "argument_cases": list_cases(argument, positions),
+        "schema_version": OUTLINE_SCHEMA, "scope": "subunit", "passage": passage, "lecture": source_id,
+        "decisions_sha256": hashlib.sha256(json.dumps(selection, ensure_ascii=False, indent=1).encode()).hexdigest(),
+        "transcript_sha256": sha, "unit_argument_sha256": hashlib.sha256(saved).hexdigest(),
+        "groups": [{"group_id": unit_id, "title": unit["title"]}],
+        "claims": [claim for claim in claims.values()
+                   if single_recording or claim["own_passages"] or claim["evidence_steps"]],
+        "excluded": [],
+    }
+    context["claim_source_ranges"] = claim_source_ranges(context, selection)
+    return selection, context

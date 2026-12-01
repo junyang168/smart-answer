@@ -40,6 +40,8 @@ SCHEMA_VERSION = "chapter_slides_v3"
 DEFAULT_MODEL = chapter_exposition.DEFAULT_MODEL
 
 MOST_POINTS = 4
+#: 一個論證單元的投影片：同一主題可多一兩條（負責人 2026-12-01）。
+SUBUNIT_MOST_POINTS = 6
 #: 負責人要求一段講論留在同一張（one_slide 案例）時，這一張最多幾條：他的裁定優先於四條上限。
 MOST_CASE_POINTS = 6
 FEWEST_POINTS = 2
@@ -93,7 +95,7 @@ _SYSTEM_TEMPLATE = """你在為王教授馬太福音講座的錄音配投影片�
 呈現口吻：
 〈原聲投影片口吻〉
 
-要點（points，2 到 4 條，每條不超過 28 字）：
+要點（points，2 到 4 條，每條不超過 28 字；golden 約束要求留在同一張的段落，那一張最多 6 條；論證層所列並列例子的段落，那幾個例子不限條數，他講幾個就寫幾條，每條在他講到時出現）：
 - 每條寫 sentence，按他講的次序排，sentence 遞增。
 〈要點時間規則〉
 - 每條一個意思；同一張裡兩條不可說同一件事（例如「全與天國有關」和「都與天國有關係」只留一條）。
@@ -201,7 +203,11 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
     if subunit:
         prompt = (prompt.replace("- 每條寫 sentence，按他講的次序排，sentence 遞增。", "按論述順序排列要點。")
                   .replace("sentence 寫開始讀它的那一句；ref 寫", "每條只填 ref，由程式定位朗讀。ref 寫")
-                  .replace("完整與同步必須同時成立：不得為了把答案延後顯示而刪掉", "保留完整論證，不刪掉"))
+                  .replace("完整與同步必須同時成立：不得為了把答案延後顯示而刪掉", "保留完整論證，不刪掉")
+                  # Owner 2026-12-01: 「多一兩個 bullet 沒問題，只要是同一主題」.
+                  .replace("要點（points，2 到 4 條", f"要點（points，2 到 {SUBUNIT_MOST_POINTS} 條")
+                  .replace("二到四條要點", f"二到{SUBUNIT_MOST_POINTS}條要點"))
+        prompt += "\n經文概述若只和某一節共享主題或慣用短語，保留在要點。只有原話足以辨認讀的是那一節時，才填入 scriptures。"
         prompt += "\n\n" + SUBUNIT_LOCAL_DISTINCTION_RULE + "\n\n" + SUBUNIT_LOCAL_ANSWER_RULE
         prompt += "\n\n" + chapter_slide_arguments.EXPLICIT_PREMISE_RULE
         prompt += "同一句原文有完整對照時，可以合寫成一條要點，無須另加一條。"
@@ -237,6 +243,9 @@ def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
         scripture = properties["scriptures"]["items"]
         scripture["properties"].pop("sentence")
         scripture["required"].remove("sentence")
+    if claim_context.get("argument_cases"):
+        # A listed slide may hold one point per thing he says (#921); the program sets its limit.
+        schema["properties"]["slides"]["items"]["properties"]["points"].pop("maxItems", None)
     if "diagram_spans" in claim_context:
         if claim_context["diagram_spans"]:
             schema["properties"]["slides"]["items"]["properties"]["points"].pop("maxItems", None)
@@ -364,7 +373,7 @@ def user_prompt(lecture: str, decisions_record: dict[str, Any], claim_context: d
     if claim_context is not None and claim_context.get("schema_version") == "chapter-slide-outline-context.v1":
         from backend.pipeline.chapter_slide_cases import cases_for, resolve_cases
         source_lines = sentences(kept)
-        owner_cases = resolve_cases(cases_for(lecture), source_lines,
+        owner_cases = resolve_cases(cases_for(lecture, context=claim_context), source_lines,
                                     partial=subunit)
         source_by_id = {line['id']: line['text'] for line in source_lines}
         if subunit:
@@ -570,6 +579,8 @@ def check(
     *,
     cuv_root: Path | None = None,
     one_slide: list[tuple[str, str]] = (),
+    list_spans: list[tuple[str, str]] = (),
+    most_points: int = MOST_POINTS,
     check_term_timing: bool = True,
     diagram_spans: tuple = (),
     verified_scriptures: tuple = (),
@@ -646,8 +657,15 @@ def check(
             problems.append(f"{own_ids[0]}: 沒有標題")
         held = any(own_ids[0] <= a and b in own_ids for a, b in one_slide)
         diagram_span = any(span["first"] in own_ids for span in diagram_spans)
-        limit = len(own_ids) if diagram_span else MOST_CASE_POINTS if held else MOST_POINTS
-        if not FEWEST_POINTS <= len(points) <= limit:
+        # A list he announces and takes item by item (#921) shows each point when he says it,
+        # as a diagram span does: six merged the centurion's start into his comparison 47 s later.
+        listed = any(own_ids[0] <= a and b in own_ids for a, b in list_spans)
+        limit = len(own_ids) if diagram_span else max(MOST_CASE_POINTS, most_points) if held else most_points
+        # Only the items of an announced list (#921) go uncounted; the rest of the slide keeps
+        # the usual limit (U05: two reasons for hating tax collectors let ten points through).
+        counted = [point for point in points
+                   if not any(a <= point["sentence"] <= b for a, b in list_spans)] if listed else points
+        if len(points) < FEWEST_POINTS or len(counted) > limit:
             problems.append(f"{title}: 要點 {len(points)} 條")
         verse_field = str(slide.get("verses") or "")
         verses = [] if allow_no_chapter_verses and not verse_field.strip() else parse_slide_verses(verse_field, chapter)
@@ -764,21 +782,26 @@ def checked(
         else:
             raw = place_case_diagrams(raw, claim_context, sentences(kept))
         raw = retime(raw, claim_context)
-    spans = []
+    spans, list_spans = [], []
     if claim_context is not None:
         from backend.pipeline.chapter_slide_cases import cases_for, resolve_cases
         try:
-            spans = [(c["from"], c["to"]) for c in resolve_cases(cases_for(claim_context.get("lecture", "")), sentences(kept),
-                     partial=claim_context.get("scope") == "subunit") if c["kind"] == "one_slide"]
+            held = [c for c in resolve_cases(cases_for(claim_context.get("lecture", ""), context=claim_context), sentences(kept),
+                    partial=claim_context.get("scope") == "subunit") if c["kind"] == "one_slide"]
+            spans = [(c["from"], c["to"]) for c in held]
+            list_spans = [(c["from"], c["to"]) for c in held if c.get("owner") == "argument" and c.get("listed")]
         except ValueError:
             spans = []  # check_cases reports the broken case below
     options = {"one_slide": spans} if spans else {}
+    if list_spans:
+        options["list_spans"] = list_spans
     if (claim_context or {}).get("verified_scriptures"):
         options["verified_scriptures"] = claim_context["verified_scriptures"]
     if scripture_placements is not None:
         options["verified_scriptures"] = scripture_placements
     if (claim_context or {}).get("scope") == "subunit":
         options["check_term_timing"] = False
+        options["most_points"] = SUBUNIT_MOST_POINTS
         options["allow_no_chapter_verses"] = True
         if (claim_context or {}).get("diagram_spans"):
             options["diagram_spans"] = claim_context["diagram_spans"]
@@ -803,7 +826,7 @@ def checked(
                 context=claim_context)["problems"]
             # 負責人指出過的問題（chapter_slide_cases.json），每次都查，不再回來。
             from backend.pipeline.chapter_slide_cases import cases_for, check_cases
-            cases = cases_for(claim_context.get("lecture", ""))
+            cases = cases_for(claim_context.get("lecture", ""), context=claim_context)
             if scripture_placements is not None:
                 cases = [case for case in cases if case["kind"] not in ("point", "not_before")]
             problems += check_cases(slides, cases, sentences(kept), partial=claim_context.get("scope") == "subunit")
@@ -1044,6 +1067,7 @@ def save(
     normalized = raw
     placements = None
     preparation_problems = []
+    unplaced: list[str] = []
     content_only = (claim_context or {}).get("scope") == "subunit" and any(
         "evidence_sentence" in point for slide in raw for point in slide.get("points", []))
     if content_only:
@@ -1054,7 +1078,7 @@ def save(
         artifacts = data_base_dir.parent / "scripture-timing"
         placements, preparation_problems = locate_readings(
             raw, sentences(kept), claim_context.get("verified_scriptures", []),
-            lambda state, questions: jev(artifacts, JevPort(), state, questions))
+            lambda state, questions: jev(artifacts, JevPort(), state, questions), unplaced=unplaced)
         normalized = []
         for slide in raw:
             row = {**slide, "scriptures": []}
@@ -1077,7 +1101,7 @@ def save(
             chapter, lecture, subunit=(claim_context or {}).get("scope") == "subunit") + "\n" + prompt).encode("utf-8")).hexdigest(),
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "slides": slides,
-        "unshown_references": unshown,
+        "unshown_references": unshown + unplaced,
         "raw_slides": raw,
         **({"point_anchor_basis": "evidence"} if content_only else {}),
     }

@@ -15,7 +15,7 @@ def _related(left, right):
     return scripture_covers(a, b) or scripture_covers(b, a)
 
 
-def _readings_for_slide(slide, source, wanted, confirmed, bible, ask):
+def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=None):
     known = wanted | {slug for _, slug in confirmed}
     placements = set(confirmed)
     found = {slug for _, slug in confirmed}
@@ -66,7 +66,13 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask):
     for slug in sorted(pending):
         candidates = [sid for sid in source if answers.get(f"{slug}:{sid}") == "start"]
         if not candidates:
-            problems.append(f"{slide['title']}：無法定位 {slug} 的實際朗讀")
+            # A cited passage he never reads (U02: 「教訓人又醫治百姓諸般的病症」 borrows 4:23's
+            # words to sum up 8–9) is not shown. With `unplaced`, report it instead of
+            # rejecting the slides; the eval still checks every reading he does make is shown.
+            if unplaced is None:
+                problems.append(f"{slide['title']}：無法定位 {slug} 的實際朗讀")
+            else:
+                unplaced.append(f"{slide['title']}：{slug} 沒有定位到朗讀，未顯示")
             continue
         # One candidate is enough to place the first reading. Playback's
         # existing re-read detection handles repeats of that verse.
@@ -75,7 +81,7 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask):
     return placements, problems
 
 
-def locate_readings(raw, lines, verified, ask, *, bible=None):
+def locate_readings(raw, lines, verified, ask, *, bible=None, unplaced=None):
     """Keep recorded readings and find distinct occurrences inside each slide."""
     bible = bible or Bible()
     positions = {line["id"]: i for i, line in enumerate(lines)}
@@ -95,7 +101,7 @@ def locate_readings(raw, lines, verified, ask, *, bible=None):
                 problems.append(f"{slide['title']}：經文出處讀不出來（{item.get('ref')}）")
             wanted.update(refs)
         confirmed = {(sid, slug) for sid, slug in placements if sid in source}
-        readings, unresolved = _readings_for_slide(slide, source, wanted, confirmed, bible, ask)
+        readings, unresolved = _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced)
         placements.update(readings)
         problems.extend(unresolved)
     return [{"sentence": sid, "slug": slug} for sid, slug in sorted(placements)], problems

@@ -330,6 +330,11 @@ def test_partial_scripture_reading_uses_jev_and_fails_closed_without_a_position(
         lambda _, questions: dict.fromkeys(questions, "uncertain"), bible=ev.Bible(tmp_path))
     assert placed == []
     assert problems == ["引述與譯法：無法定位 mat-5-28 的實際朗讀"]
+    unplaced = []
+    placed, problems = locate_readings(raw, source, [],
+        lambda _, questions: dict.fromkeys(questions, "other"), bible=ev.Bible(tmp_path), unplaced=unplaced)
+    assert (placed, problems) == ([], [])
+    assert unplaced == ["引述與譯法：mat-5-28 沒有定位到朗讀，未顯示"]
 
 
 def test_parallel_scriptures_follow_their_own_spoken_reference(tmp_path):
@@ -365,7 +370,7 @@ def test_owner_display_anchor_is_independent_of_the_writers_evidence_sentence(mo
     slides = [{"first": "S0063", "last": "S0064", "title": "虛心受教",
                "points": [{"sentence": "S0063", "text": "溫柔包括虛心領教"}]}]
     record = {"lecture": "Lecture", "slides": slides, "point_anchor_basis": "evidence"}
-    monkeypatch.setattr(chapter_slide_cases, "cases_for", lambda _: [{
+    monkeypatch.setattr(chapter_slide_cases, "cases_for", lambda _, **__: [{
         "kind": "point", "source_text": source[1]["text"], "pattern": "虛心領教", "why": "已確認的播放位置"}])
     locks = timing.owner_locks(record, source)
     points = timing.evaluate_points(record | {"source": source},

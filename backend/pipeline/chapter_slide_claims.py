@@ -427,6 +427,19 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
     for rid, entry in index.items():
         for cid in entry["claims"]:
             steps_of.setdefault(cid, set()).add(rid)
+    # A series unit argument (#921) gives the same thing two IDs: a node (N1) and the link
+    # that carries it (edge-1, N1 illustrates C002). A point usually presents a node together
+    # with the node it directly supports, answers or illustrates, and names only one of them
+    # (U03: 「人子連枕頭之處也沒有，跟隨前要算清代價」 named C002 while he told the scribe, N1).
+    # So for these outlines a point on the node, a directly linked node, or a link between
+    # them presents it.
+    near: dict[str, set] = {}
+    for claim in context.get("claims", []):
+        for step in claim["evidence_steps"]:
+            source, rid = step.get("source_node_id"), step.get("evidence_step_id")
+            if source and rid:
+                for node in (source, claim["claim_id"]):
+                    near.setdefault(node, set()).update({source, claim["claim_id"], rid})
     reported = set()
     stated = {c['claim_id']: c['stated'] for c in context.get('claims', [])
               if isinstance(c.get('stated'), str) and c['stated'].startswith('S')}
@@ -436,6 +449,14 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
         if slide is None or at in reported:
             continue
         related = {rid} | entry["claims"] | {r for cid in entry["claims"] for r in steps_of.get(cid, ())}
+        if near:
+            nodes = entry["claims"] | ({rid} if rid in near else set())
+            nodes |= {step["source_node_id"] for claim in context["claims"] for step in claim["evidence_steps"]
+                      if step.get("evidence_step_id") == rid and step.get("source_node_id")}
+            linked = set().union(*(near.get(node, set()) for node in nodes)) if nodes else set()
+            # A question and its answer present each other: a point on the answer's own link
+            # (U05: edge-7, N7 supports C001) also presents the question N7 answers (N6).
+            related |= linked | {r for node in linked for r in set(steps_of.get(node, ())) | near.get(node, set())}
         if readings.get(rid):
             shown = [parse_reference(item["slug"]) for item in slide.get("scriptures", [])]
             if all(any(chapter_slides.scripture_covers(ref, wanted) for ref in shown)

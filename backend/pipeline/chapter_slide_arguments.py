@@ -104,6 +104,11 @@ def review_requirements(context: dict, source: list[dict], slides: list[dict]) -
                     set(anchor["sentences"]) & content_ids
                     for anchor in step.get("anchors", []) if anchor.get("fragment_id"))
     indices = {slide["first"]: i for i, slide in enumerate(slides)}
+    # Series unit outlines (#637): branches of the argument tree start where
+    # argument_cases say; each branch is checked there on its own slide.
+    branch_texts = {case["source_text"] for case in context.get("argument_cases", [])
+                    if case.get("kind") == "branch_start"}
+    branch_starts = sorted(line["id"] for line in source if line.get("text") in branch_texts)
     for route in validate(context.get(PLAN_KEY, []), source):
         locations = {}
         for sid in route["source_sentences"]:
@@ -112,6 +117,15 @@ def review_requirements(context: dict, source: list[dict], slides: list[dict]) -
                 raise ValueError(f"{route['id']} has no unique slide for {sid}")
             locations[sid] = containing[0]
         conclusion = locations[route["conclusion_sentence"]]
+        sources = sorted(route["source_sentences"])
+        crossed = [sid for sid in branch_starts if sources[0] < sid <= sources[-1]]
+        if len(crossed) >= 2 and any(abs(indices[at] - indices[conclusion]) > 1 for at in locations.values()):
+            # A summary over several branches (U03 S0065: 「馬太記載三個對耶穌反應的插曲」
+            # over the three reactions, each on its own slide). The branches are checked
+            # where they start; this inference is read where he draws it together.
+            locations = {sid: at for sid, at in locations.items()
+                         if abs(indices[at] - indices[conclusion]) <= 1}
+            route = {**route, "summarizes_branches": True}
         planned = set(locations)
         repeated_points = []
         for slide in slides:
@@ -245,6 +259,8 @@ def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dic
             raise ValueError("Duplicate or unknown generated argument binding")
         route = expected[route_id]
         allowed = set(route["source_slides"].values())
+        if route.get("summarizes_branches") and isinstance(anchors, list):
+            anchors = [sid for sid in anchors if points.get(sid) in allowed]
         confirmed = set(route.get("confirmed_repeat_points", []))
         if confirmed and isinstance(anchors, list) and all(isinstance(sid, str) for sid in anchors):
             previous = points[next(iter(confirmed))]
