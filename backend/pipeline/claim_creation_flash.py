@@ -1068,6 +1068,7 @@ def main():
     inputs.add_argument('--unit-argument',help='Generate all Claims and reasoning connections from a completed unit plan directory')
     inputs.add_argument('--unit-manifest',help='Plan a source-bound reading unit across lectures')
     inputs.add_argument('--series-argument',help='Find cross-unit Claims from a series folder whose units are all generated')
+    inputs.add_argument('--series-themes',help='Find the themes (questions several units answer) of a series folder whose units are all generated')
     parser.add_argument('--groups',help='Optional source paragraph grouping JSON, not Claim-ID lists')
     parser.add_argument('--compact-audit',action='store_true',help='Experimental grouped coverage output; compile the existing full sentence ledger')
     parser.add_argument('--grouped-package',action='store_true',help='One complete shared material/argument task per source group; implies compact audit')
@@ -1078,15 +1079,19 @@ def main():
     parser.add_argument('--visual-attestations',help="JSON {locator: raw SVG SHA}: diagrams the owner attested as his (#812); any other diagram stops the run")
     parser.add_argument('--only-paragraphs',help='Comma-separated paragraph keys (S0013,S0014): a test runs only the groups that own them; no candidate')
     args=parser.parse_args();load_dotenv('.env');root=Path(args.root).resolve()
-    if (args.unit_manifest or args.unit_argument or args.series_argument) and any((args.source_id, args.unit_context, args.groups, args.compact_audit, args.grouped_package,
+    if (args.unit_manifest or args.unit_argument or args.series_argument or args.series_themes) and any((args.source_id, args.unit_context, args.groups, args.compact_audit, args.grouped_package,
                                    args.steps_first, args.single_pass, args.through_flash,
                                    args.only_paragraphs, args.visual_attestations)):
         parser.error('unit input takes its source identities and ranges from the manifest')
     if args.source_file and not args.source_id:
         parser.error('--source-file requires --source-id')
-    client=CodexSubscriptionClient(model='gpt-6.1-sol',reasoning_effort='medium',max_output_tokens=16000 if args.grouped_package or args.single_pass or args.unit_argument or args.series_argument else 6000,executable=args.codex_executable)
+    client=CodexSubscriptionClient(model='gpt-6.1-sol',reasoning_effort='medium',max_output_tokens=16000 if args.grouped_package or args.single_pass or args.unit_argument or args.series_argument or args.series_themes else 6000,executable=args.codex_executable)
     client.capture_usage_events=True  # codex --json reports token usage; saved in provider.json per call
     ports=Models(client,root,capacity=ClaimModelCapacity(json.loads(Path(args.capacity_file).read_text())))
+    if args.series_themes:
+        from backend.pipeline import series_theme
+        print(json.dumps(series_theme.run(args.series_themes, root/'themes', ports),ensure_ascii=False))
+        return
     if args.series_argument:
         from backend.pipeline import series_argument
         print(json.dumps(series_argument.run(args.series_argument, root/'series', ports),ensure_ascii=False))

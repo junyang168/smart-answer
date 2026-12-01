@@ -1,0 +1,104 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from backend.pipeline import series_theme as st
+
+
+def _unit(tmp_path, uid, title, passage, nodes, edges=(), states=()):
+    folder = tmp_path / "units" / uid
+    folder.mkdir(parents=True)
+    rows = [{"source_id": "L1", "paragraph": f"S{i:04d}", "paragraph_id": str(i), "start_ms": i * 1000, "text": f"{uid}句{i}。"}
+            for i in range(1, 7)]
+    (folder / "unit-argument.json").write_text(json.dumps(
+        {"sentences": rows, "nodes": nodes, "edges": list(edges), "question_states": list(states)}))
+    return {"unit_id": uid, "title": title, "passage": passage}
+
+
+def _series(tmp_path):
+    units = [
+        _unit(tmp_path, "U01", "甲", "太1", {
+            "Q1": {"kind": "question", "statement": "這個約是什麼？", "at": [1]},
+            "C1": {"kind": "claim", "statement": "約是宗主國與附庸國的約。", "at": [2]},
+            "C2": {"kind": "claim", "statement": "理由。", "at": [3]}},
+            edges=[{"from_id": "C2", "to_id": "C1", "relation": "supports"}],
+            states=[{"question_id": "Q1", "state": "answered", "remaining": ""}]),
+        _unit(tmp_path, "U02", "乙", "太2", {"C1": {"kind": "claim", "statement": "新約要赦罪。", "at": [2]}}),
+        _unit(tmp_path, "U03", "丙", "太3", {"C1": {"kind": "claim", "statement": "香膏不是浪費。", "at": [4]}}),
+    ]
+    (tmp_path / "segmentation.json").write_text(json.dumps({"series": "測試", "units": units}))
+    return tmp_path
+
+
+def test_cards_hold_the_questions_and_only_the_top_level_conclusions(tmp_path):
+    seg, cards, sentences, claims, shas, questions = st.load_cards(_series(tmp_path))
+    u1 = cards[0]
+    assert [q["id"] for q in u1["questions"]] == ["U01/Q1"] and u1["questions"][0]["state"] == "answered"
+    assert [c["id"] for c in u1["conclusions"]] == ["U01/C1"]  # C2 supports C1, so it is not a conclusion
+    assert claims["U01/C1"]["at"] == ["U01#2"] and sentences["U01#2"]["unit"] == "U01"
+    assert questions == {"U01/Q1": "U01"}
+
+
+def _themes(**kw):
+    t = {"id": "T1", "question": {"statement": "這個約是什麼？", "source": "unit_question", "unit_question": "U01/Q1", "at": []},
+         "members": [{"unit": "U01", "part": "是宗主國的約", "claims": ["U01/C1"], "at": ["U01#2"]},
+                     {"unit": "U02", "part": "要赦罪", "claims": ["U02/C1"], "at": ["U02#2"]}]}
+    t.update(kw)
+    return {"themes": [t], "none_reason": ""}
+
+
+def test_check_themes_accepts_a_question_he_asked_and_two_units(tmp_path):
+    seg, cards, sentences, claims, shas, questions = st.load_cards(_series(tmp_path))
+    st.check_themes(_themes(), cards, sentences, claims, questions)
+    st.check_themes({"themes": [], "none_reason": "各講各的經文"}, cards, sentences, claims, questions)
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda t: t["members"].pop(), "two or more"),
+    (lambda t: t["question"].update(unit_question="U03/Q9"), "not a question of one"),
+    (lambda t: t["members"][1].update(claims=["U01/C1"]), "not that unit's"),
+    (lambda t: t["members"][1].update(at=["U01#2"]), "another unit"),
+    (lambda t: t["members"][0].update(unit="U09"), "two or more"),
+])
+def test_check_themes_rejects_what_it_should(tmp_path, change, message):
+    seg, cards, sentences, claims, shas, questions = st.load_cards(_series(tmp_path))
+    r = _themes()
+    change(r["themes"][0])
+    with pytest.raises(ValueError, match=message):
+        st.check_themes(r, cards, sentences, claims, questions)
+
+
+def test_no_theme_needs_a_reason(tmp_path):
+    seg, cards, sentences, claims, shas, questions = st.load_cards(_series(tmp_path))
+    with pytest.raises(ValueError, match="needs a reason"):
+        st.check_themes({"themes": [], "none_reason": ""}, cards, sentences, claims, questions)
+
+
+def test_run_adds_a_member_drops_a_wrong_one_and_lists_units_without_theme(tmp_path, monkeypatch):
+    series = _series(tmp_path / "s")
+    replies = {
+        "themes": _themes(),
+        "members": {"decisions": [{"unit": "U03", "theme": "T1", "member": True, "part": "香膏與約", "claims": ["U03/C1"],
+                                   "at": ["U03#4"], "reason": ""}]},
+        "check": {"items": [{"theme": "T1", "unit": "U01", "verdict": "holds", "detail": "a"},
+                            {"theme": "T1", "unit": "U02", "verdict": "weak", "detail": "b"},
+                            {"theme": "T1", "unit": "U03", "verdict": "wrong", "detail": "只是同一個詞"}]},
+    }
+    asked = {}
+
+    def fake_step(root, name, ports, content, schema, prompt, check, unchanged):
+        check(replies[name])
+        asked[name] = content
+        return replies[name]
+
+    monkeypatch.setattr(st, "_step", fake_step)
+    monkeypatch.setattr(st, "rank", lambda root, ports, wanted, claims, sentences, nodes, noul=None:
+                        {c: {"T1": 0.9} for c in wanted})
+    out = st.run(series, tmp_path / "out", SimpleNamespace(identity={"gpt": "x"}))
+    result = json.loads((tmp_path / "out" / "themes.json").read_text())
+    (theme,) = result["themes"]
+    assert [m["unit"] for m in theme["members"]] == ["U01", "U02"]  # U03 was added, then judged wrong and dropped
+    assert {m["unit"]: m["verdict"] for m in theme["members"]} == {"U01": "holds", "U02": "weak"}
+    assert result["units_without_theme"] == ["U03"] and out["themes"][0]["units"] == ["U01", "U02"]
+    assert [u["unit"] for u in asked["members"]["units"]] == ["U03"]  # only the unit that is not yet a member is asked

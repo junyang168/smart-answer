@@ -269,17 +269,20 @@ def to_place(claims, nodes, question):
     return sorted(k for k, c in claims.items() if c.get("top") and k not in reused)
 
 
-def rank(root, ports, wanted, claims, sentences, nodes):
-    """Jev: P(claim supports target) for every target; each Claim keeps its TOP candidates."""
+def rank(root, ports, wanted, claims, sentences, nodes, noul=None):
+    """Jev: P(claim supports target) for every target; each Claim keeps its TOP candidates.
+
+    ``noul`` is the question put to Jev; the default asks whether the Claim supports a series answer or refutation."""
     from backend.pipeline import claim_flash_common as f
+    noul = noul or SUPPORT_NOUL
     keys = list(nodes)
     scores = {}
     for cid in wanted:
         state = {"claim": claims[cid]["statement"],
                  "his_words": "".join(sentences[x]["text"] for x in claims[cid]["at"]),
                  "targets": {f"T{i}": nodes[k]["statement"] for i, k in enumerate(keys)}}
-        questions = {f"T{i}": {"type": "noul", **{**SUPPORT_NOUL, "instructions":
-                     SUPPORT_NOUL["instructions"] + f"這裡的 target 是 `targets.T{i}`。"}} for i in range(len(keys))}
+        questions = {f"T{i}": {"type": "noul", **{**noul, "instructions":
+                     noul["instructions"] + f"這裡的 target 是 `targets.T{i}`。"}} for i in range(len(keys))}
         reply = f.jev(Path(root) / "rank", ports, state, questions)
         scores[cid] = {keys[i]: round(reply[f"T{i}"], 3) for i in range(len(keys))}
     return scores

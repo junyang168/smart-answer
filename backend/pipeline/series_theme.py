@@ -1,0 +1,260 @@
+"""Find the themes of one series: questions that several units each answer a part of (#913).
+
+Design: docs/wang-knowledge-platform/10-extraction/series_theme_design.md.
+Narrow steps, each saved before the next reads it, in the order a person works:
+1. program: one card per unit (passage, the questions he asked in it, its top-level conclusions);
+2. GPT: which questions two or more units answer parts of, and what part each unit answers;
+3a. Jev: ranks each remaining unit's conclusions against each theme question (decides nothing);
+3b. GPT: for the units not yet members, is any conclusion answering a theme's question;
+4. GPT: does each member's evidence really answer the question, or only share a word or a verse.
+The program checks every unit, Claim and sentence before anything is saved.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+from pathlib import Path
+
+from backend.pipeline import claim_creation_flash as creation
+from backend.pipeline import evidence_refresh as artifacts
+from backend.pipeline.claim_unit_argument import SPEAKER_RULE
+from backend.pipeline.series_argument import TOP, _ids_ok, _sha, _step, rank
+
+VERSION = "series_themes_candidate_v1"
+TEXT = {"type": "string"}
+IDS = creation.array(TEXT)
+SOURCES = ["unit_question", "his_words", "editorial"]
+VERDICTS = ["holds", "weak", "wrong"]
+
+COMMON = (
+    "输入是一个系列各单元已经生成的结果：经文范围、他在单元里提出的问题（带状态与原句）、单元的顶层结论。"
+    "结论编号形如U07/C019，句子编号形如U07#78，问题编号形如U07/N1。各单元内部的论证已经完整，不要重做，不用任何外部资料。"
+) + SPEAKER_RULE
+
+THEMES = creation.schema("series_themes", {
+    "themes": creation.array(creation.object_schema({
+        "id": TEXT,
+        "question": creation.object_schema({
+            "statement": TEXT, "source": {"type": "string", "enum": SOURCES}, "unit_question": TEXT, "at": IDS}),
+        "members": creation.array(creation.object_schema({
+            "unit": TEXT, "part": TEXT, "claims": IDS, "at": IDS}))})),
+    "none_reason": TEXT})
+THEMES_PROMPT = (
+    "你是系列讲课的论证整理者。这一步只回答：这个系列里，有哪些问题是两个以上单元各回答了一部分。"
+    "每个主题给：id（T1、T2……）；question：statement是这个问题，source说明它从哪来——unit_question是某个单元里他提出的问题，"
+    "unit_question填它的编号；his_words是他明说「要弄清楚才能了解……」「以后再讲」之类的话，at列那几句；"
+    "editorial是都不是、你归纳出来的，at可空。优先用他提出的问题，不要把话题改写成问题。"
+    "members每个单元一条：unit；part说明它回答了这个问题的哪一部分；claims列它那一部分的结论编号，只能是那个单元自己的；"
+    "at列证明它在回答这个问题的句子，只能是那个单元自己的句子。"
+    "规则：1. 主题是一个问题，不是一个话题或一个词。2. 至少两个单元；只有一个单元回答的是那个单元自己的问题，不是主题。"
+    "3. 相邻单元只因为讲同一段经文的前半与后半、没有共同的问题，不是主题。"
+    "4. 读经方法与背景（例：历史背景能化解表面矛盾、原文要学对）不是主题，因为它们不回答某个问题。"
+    "5. 一个单元可以属于几个主题，也可以不属于任何主题。6. 前一个单元留待的问题，后面单元作了答，要连起来看。"
+    "7. 只因为讲到同一节经文或用了同一个词，不算回答同一个问题。"
+    "8. 没有主题时themes留空，none_reason说明为什么，不要凑。"
+) + COMMON
+
+MEMBERS = creation.schema("series_theme_members", {
+    "decisions": creation.array(creation.object_schema({
+        "unit": TEXT, "theme": TEXT, "member": {"type": "boolean"},
+        "part": TEXT, "claims": IDS, "at": IDS, "reason": TEXT}))})
+MEMBERS_PROMPT = (
+    "你是系列讲课的论证整理者。主题和它们的问题已经定好，见themes。每个单元带它最可能回答某个主题的两条结论，见candidates。"
+    "这一步只回答：这个单元有没有结论在回答这个主题的问题。decisions对每个（unit，theme）候选恰好一条：member为真时，"
+    "part说明它回答了这个问题的哪一部分，claims列该单元回答的结论编号，at列证明的句子（都只能是该单元自己的）；"
+    "为假时part、claims、at可空，reason说明它为什么不是。只因为讲到同一节经文、用了同一个词、经文相邻，不算回答同一个问题。"
+    "读经方法、生活应用、旁支不算。"
+) + COMMON
+
+CHECK = creation.schema("series_theme_check", {
+    "items": creation.array(creation.object_schema({
+        "theme": TEXT, "unit": TEXT, "verdict": {"type": "string", "enum": VERDICTS}, "detail": TEXT}))})
+CHECK_PROMPT = (
+    "你是系列讲课的论证整理者。每个主题有一个问题和若干成员单元，每个成员带它回答的那一部分和它的结论原句。"
+    "这一步只回答：每个成员的依据是否真的回答了这个问题。holds=是它的一部分答案；weak=只是相关、没有直接回答；"
+    "wrong=只是讲到同一节经文、同一个词或话题相近，并不回答这个问题。items对每个（theme，unit）恰好一条，detail说明依据。"
+) + COMMON
+
+# Jev ranks; it decides nothing (owner 2026-11-17).
+THEME_NOUL = {
+    "instructions": "`claim` 是教授在一個單元裡的判斷，`his_words` 是他作出這個判斷的原話；`target` 是整個系列的一個主題問題。"
+                    "一步步讀：claim 回答了 target 這個問題的一部分嗎？只因講到同一節經文、用了同一個詞，不算。",
+    "criteria": {"true": "claim 是 target 這個問題的一部分答案或理由",
+                 "false": "claim 與這個問題無關，或只是話題相近、同一段經文，或是讀經方法、生活應用、旁支"}}
+
+
+def load_cards(series_dir: Path):
+    """One card per unit, plus the sentences, top-level conclusions and file shas the later steps check against."""
+    seg = json.loads((series_dir / "segmentation.json").read_text(encoding="utf-8"))
+    cards, sentences, claims, shas, questions = [], {}, {}, {}, {}
+    for row in seg["units"]:
+        uid = row["unit_id"]
+        path = series_dir / "units" / uid / "unit-argument.json"
+        if not path.exists():
+            raise ValueError(f"unit {uid} has no unit-argument.json; finish every unit first")
+        shas[uid] = _sha(path)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        rows, nodes = data["sentences"], data["nodes"]
+
+        def ids(at, uid=uid, rows=rows):
+            out = []
+            for i in at:
+                r = rows[i - 1]
+                sid = f"{uid}#{i}"
+                sentences[sid] = dict(unit=uid, source_id=r["source_id"], paragraph=r["paragraph"],
+                                      paragraph_id=r.get("paragraph_id"), start_ms=r.get("start_ms"), text=r["text"])
+                out.append(sid)
+            return out
+
+        states = {q["question_id"]: q for q in data.get("question_states", [])}
+        claim_ids = {k for k, n in nodes.items() if n["kind"] == "claim"}
+        below = {e["from_id"] for e in data["edges"] if e["to_id"] in claim_ids
+                 and e["relation"] in ("supports", "qualifies", "illustrates")}
+        asked, concluded = [], []
+        for k, n in nodes.items():
+            if n["kind"] == "question":
+                state = states.get(k, {})
+                at = ids(n["at"])
+                questions[f"{uid}/{k}"] = uid
+                asked.append({"id": f"{uid}/{k}", "statement": n["statement"], "state": state.get("state", "open"),
+                              "remaining": state.get("remaining", ""), "sentences": [[s, sentences[s]["text"]] for s in at]})
+            elif k in claim_ids and k not in below:
+                ref = f"{uid}/{k}"
+                claims[ref] = dict(unit=uid, statement=n["statement"], at=ids(n["at"]))
+                concluded.append({"id": ref, "statement": n["statement"]})
+        cards.append({"unit": uid, "title": row.get("title", uid), "passage": row.get("passage", ""),
+                      "questions": asked, "conclusions": concluded})
+    return seg, cards, sentences, claims, shas, questions
+
+
+def _unit_ids(values, unit, sentences, what):
+    _ids_ok(values, sentences, what)
+    if any(sentences[v]["unit"] != unit for v in values):
+        raise ValueError(f"{what} cites a sentence from another unit")
+
+
+def check_themes(r, cards, sentences, claims, questions):
+    units = {c["unit"] for c in cards}
+    ids = [t["id"] for t in r["themes"]]
+    if len(set(ids)) != len(ids) or any(not i.strip() for i in ids):
+        raise ValueError("theme ids must be distinct")
+    if not r["themes"] and not r["none_reason"].strip():
+        raise ValueError("no theme needs a reason")
+    for t in r["themes"]:
+        q = t["question"]
+        if not q["statement"].strip():
+            raise ValueError(f"{t['id']} needs a question")
+        members = [m["unit"] for m in t["members"]]
+        if len(set(members)) != len(members) or len(members) < 2 or any(u not in units for u in members):
+            raise ValueError(f"{t['id']} needs two or more distinct units of this series, one entry each")
+        if q["source"] == "unit_question" and questions.get(q["unit_question"]) not in members:
+            raise ValueError(f"{t['id']} cites {q['unit_question']!r}, which is not a question of one of its member units")
+        if q["source"] == "his_words":
+            _ids_ok(q["at"], sentences, f"{t['id']} question")
+        for m in t["members"]:
+            if not m["part"].strip() or not m["claims"]:
+                raise ValueError(f"{t['id']}/{m['unit']} needs the part it answers and its conclusions")
+            if any(claims.get(c, {}).get("unit") != m["unit"] for c in m["claims"]):
+                raise ValueError(f"{t['id']}/{m['unit']} cites a conclusion that is not that unit's")
+            _unit_ids(m["at"], m["unit"], sentences, f"{t['id']}/{m['unit']}")
+
+
+def check_members(r, asked, claims, sentences):
+    got = [(x["unit"], x["theme"]) for x in r["decisions"]]
+    if len(got) != len(set(got)) or set(got) != set(asked):
+        raise ValueError(f"need exactly one decision per candidate; missing {sorted(set(asked) - set(got))}, "
+                         f"not asked {sorted(set(got) - set(asked))}")
+    for x in r["decisions"]:
+        if not x["reason"].strip() and not x["member"]:
+            raise ValueError(f"{x['unit']}/{x['theme']} needs a reason")
+        if x["member"]:
+            if not x["part"].strip() or not x["claims"] \
+                    or any(claims.get(c, {}).get("unit") != x["unit"] for c in x["claims"]):
+                raise ValueError(f"{x['unit']}/{x['theme']} is a member: needs its part and that unit's conclusions")
+            _unit_ids(x["at"], x["unit"], sentences, f"{x['unit']}/{x['theme']}")
+
+
+def check_verdicts(r, asked):
+    got = [(x["theme"], x["unit"]) for x in r["items"]]
+    if len(got) != len(set(got)) or set(got) != set(asked):
+        raise ValueError(f"need exactly one verdict per member; missing {sorted(set(asked) - set(got))}")
+    if any(not x["detail"].strip() for x in r["items"]):
+        raise ValueError("every verdict needs its detail")
+
+
+def _evidence(claim_ids, claims, sentences):
+    return [{"id": c, "statement": claims[c]["statement"],
+             "sentences": [[s, sentences[s]["text"]] for s in claims[c]["at"]]} for c in claim_ids]
+
+
+def run(series_dir, root, ports):
+    series_dir, root = Path(series_dir), Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / "series-themes.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        seg, cards, sentences, claims, shas, questions = load_cards(series_dir)
+
+        def unchanged():
+            for uid, sha in shas.items():
+                if _sha(series_dir / "units" / uid / "unit-argument.json") != sha:
+                    raise ValueError(f"unit {uid} changed during the theme run")
+
+        series = seg.get("series", series_dir.name)
+        found = _step(root, "themes", ports, {"series": series, "units": cards}, THEMES, THEMES_PROMPT,
+                      lambda r: check_themes(r, cards, sentences, claims, questions), unchanged)
+        themes = {t["id"]: {**t, "members": [dict(m, how="found") for m in t["members"]]} for t in found["themes"]}
+        scores = {}
+        if themes:
+            # Step 3: units that are not yet members of a theme, each with its two best (conclusion, theme) pairs.
+            nodes = {tid: {"statement": t["question"]["statement"]} for tid, t in themes.items()}
+            member_of = {tid: {m["unit"] for m in t["members"]} for tid, t in themes.items()}
+            wanted = sorted(c for c, v in claims.items() if any(v["unit"] not in member_of[t] for t in themes))
+            scores = rank(root, ports, wanted, claims, sentences, nodes, noul=THEME_NOUL)
+            artifacts.save(root / "rank" / "scores.json", scores)
+            asked, content_units = [], []
+            for card in cards:
+                u = card["unit"]
+                pairs = sorted(((s, c, t) for c in wanted if claims[c]["unit"] == u
+                                for t, s in scores[c].items() if u not in member_of[t]), reverse=True)[:TOP]
+                if not pairs:
+                    continue
+                asked += [(u, t) for t in sorted({t for _, _, t in pairs})]
+                content_units.append({"unit": u, "title": card["title"], "candidates": [
+                    {"theme": t, "claim": c, "statement": claims[c]["statement"],
+                     "sentences": [[x, sentences[x]["text"]] for x in claims[c]["at"]]} for _, c, t in pairs]})
+            if asked:
+                content = {"themes": [{"id": t, "question": themes[t]["question"]["statement"]} for t in themes],
+                           "units": content_units}
+                reply = _step(root, "members", ports, content, MEMBERS, MEMBERS_PROMPT,
+                              lambda r: check_members(r, asked, claims, sentences), unchanged)
+                for x in reply["decisions"]:
+                    if x["member"]:
+                        themes[x["theme"]]["members"].append(
+                            dict(unit=x["unit"], part=x["part"], claims=x["claims"], at=x["at"], how="added"))
+            # Step 4: does each member's evidence answer the question?
+            pairs = [(tid, m["unit"]) for tid, t in themes.items() for m in t["members"]]
+            content = {"themes": [{"id": tid, "question": t["question"]["statement"], "members": [
+                {"unit": m["unit"], "part": m["part"], "claims": _evidence(m["claims"], claims, sentences)}
+                for m in t["members"]]} for tid, t in themes.items()]}
+            verdicts = _step(root, "check", ports, content, CHECK, CHECK_PROMPT,
+                             lambda r: check_verdicts(r, pairs), unchanged)
+            by = {(x["theme"], x["unit"]): x for x in verdicts["items"]}
+            for tid, t in list(themes.items()):
+                for m in t["members"]:
+                    m["verdict"], m["detail"] = by[(tid, m["unit"])]["verdict"], by[(tid, m["unit"])]["detail"]
+                t["members"] = [m for m in t["members"] if m["verdict"] != "wrong"]
+                if len(t["members"]) < 2:
+                    del themes[tid]
+        in_theme = {m["unit"] for t in themes.values() for m in t["members"]}
+        cited = sorted({x for t in themes.values() for x in t["question"]["at"]}
+                       | {x for t in themes.values() for m in t["members"] for x in m["at"]})
+        result = dict(version=VERSION, status="candidate", series=series_dir.name, unit_sha256=shas,
+                      model=ports.identity, themes=list(themes.values()), none_reason=found["none_reason"],
+                      units_without_theme=[c["unit"] for c in cards if c["unit"] not in in_theme],
+                      jev_scores=scores, sentences={x: sentences[x] for x in cited}, production_writes=0)
+        artifacts.save(root / "themes.json", result)
+        return dict(status="candidate", path=str(root / "themes.json"),
+                    themes=[{"id": t["id"], "question": t["question"]["statement"],
+                             "units": [m["unit"] for m in t["members"]]} for t in themes.values()],
+                    units_without_theme=result["units_without_theme"])
