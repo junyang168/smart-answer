@@ -215,6 +215,9 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
                    "（例如「定罪死讀」應寫成「指控者據條文定罪門徒，是死讀經」）。"
                    "只有不寫長一點就讀不懂的那幾條，才寫到上限。不要為了寫成完整長句而把每一條都拉長，"
                    "也不要因此增加要點的條數或投影片的張數。")
+        # Owner 2026-12-01: 「生活应用简略提提就行了」 (醫病大會、巧克力與一百美元).
+        prompt += ("\n教授舉的生活類比、個人經歷、順口帶過的統計數字，只用一條簡短要點交代它在論證裡證明什麼，"
+                   "不必保存數字、地點、人物等細節，也不要為它寫好幾條。")
         prompt += "\n\n" + SUBUNIT_LOCAL_DISTINCTION_RULE + "\n\n" + SUBUNIT_LOCAL_ANSWER_RULE
         prompt += "\n\n" + chapter_slide_arguments.EXPLICIT_PREMISE_RULE
         prompt += "同一句原文有完整對照時，可以合寫成一條要點，無須另加一條。"
