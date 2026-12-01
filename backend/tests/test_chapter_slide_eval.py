@@ -379,3 +379,14 @@ def test_owner_display_anchor_is_independent_of_the_writers_evidence_sentence(mo
     plan = timing.make_plan(record, source, points, "jev")
     assert slides[0]["points"][0]["sentence"] == "S0063"
     assert timing.apply_adjustments(slides, source, plan["adjustments"])[0]["points"][0]["sentence"] == "S0064"
+
+
+def test_a_language_name_alone_is_background_not_an_original_note():
+    """U11: 「只懂希臘文的人不會這樣講」 argues from the Aramaic setting; it explains no word."""
+    from backend.pipeline.chapter_slide_eval import _EXPLAINS_ORIGINAL as explains
+
+    for text in ("只有講亞蘭文的人才會這麼講，不懂亞蘭文、只懂希臘文的人，不會講這句話。",
+                 "講希臘文的人要講什麼？"):
+        assert not explains.search(text)
+    for text in ("這個字在希臘文的意思是赦免。", "希臘文的動詞是現在式。", "這是不定過去式"):
+        assert explains.search(text)

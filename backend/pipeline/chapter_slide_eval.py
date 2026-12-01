@@ -31,6 +31,14 @@ READING_SHARE = 0.7
 SHOWN_SHARE = 0.5
 _ORIGINAL_SCRIPT = re.compile(r"[Ͱ-Ͽἀ-῿֐-׿]")
 _GRAMMAR_WORDS = re.compile(r"原文|希臘文|希伯來文|時態|現在式|將來式|未來式|過去式|不定過去")
+# A language name alone is background, not a note to show (owner 2026-12-01, U11: 「只懂希臘文的人
+# 不會這樣講」 argues from the Aramaic setting). He is explaining the original only when the
+# sentence also talks about a word, its meaning or its grammar, or names a tense.
+_LANGUAGE = r"(?:原文|希臘文|希伯來文|亞蘭文)"
+_ABOUT_WORDS = r"(?:字|詞|意思|意義|文法|語法|動詞|名詞|語態)"
+_EXPLAINS_ORIGINAL = re.compile(
+    rf"時態|現在式|將來式|未來式|過去式|不定過去|{_LANGUAGE}[^。？！]{{0,8}}{_ABOUT_WORDS}"
+    rf"|{_ABOUT_WORDS}[^。？！]{{0,8}}{_LANGUAGE}")
 
 
 def _bigrams(text: str) -> set[str]:
@@ -124,7 +132,7 @@ def evaluate(
                 missing.add(best[0])
         for slug in sorted(missing):
             problems.append(f"{slide['title']}（{line['id']}）: 他在念 {slug}，畫面沒有顯示這節經文")
-        if _ORIGINAL_SCRIPT.search(line["text"]) or _GRAMMAR_WORDS.search(line["text"]):
+        if _ORIGINAL_SCRIPT.search(line["text"]) or _EXPLAINS_ORIGINAL.search(line["text"]):
             notes = [n for n in slide.get("inline_notes", []) if n.get("original") or n.get("explanation")]
             mentioned = any(_ORIGINAL_SCRIPT.search(p["text"]) or _GRAMMAR_WORDS.search(p["text"])
                             or "原" in p["text"] for p in slide["points"])
