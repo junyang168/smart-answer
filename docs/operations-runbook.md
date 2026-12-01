@@ -727,3 +727,18 @@ mail. Verify provider-side delivery first. Administrator incident monitoring
 reports unresolved delivery failures; ordinary missing inputs are business
 pending states. Normal deploys must not interrupt an in-flight old reminder
 process before its legacy sent marker is recorded.
+
+### Series unit slide previews (#637)
+
+A series unit (U01–U16 of a series `segmentation.json`) has no listening plan, so
+`chapter_subunit_publish --preview` cannot stage it. After `chapter_subunit_slides` passes
+semantic Eval for a unit, stage it with:
+
+```bash
+backend/.venv/bin/python -m backend.pipeline.chapter_series_slide_preview PASSAGE UNIT RUN_DIR
+```
+
+`RUN_DIR` is the `--out` directory of the run. It writes one file to the same preview area
+(`realpath(DATA_BASE_DIR)/../../wang-slide-previews`), so the unit appears on
+`/admin/wang/slide-previews` for an editor account. It publishes nothing and changes no
+listening pointer, plan or bundle. Playback alignment problems are returned, not hidden.
