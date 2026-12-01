@@ -92,6 +92,7 @@ export default function ChapterListener({
   initialTime,
   studyEnd,
   studyVersion,
+  studySegments,
   unitPreview = false,
 }: {
   passage: string;
@@ -103,6 +104,7 @@ export default function ChapterListener({
   initialTime?: number;
   studyEnd?: number;
   studyVersion?: string;
+  studySegments?: string;
   unitPreview?: boolean;
 }) {
   const [sections, setSections] = useState<Section[] | null>(null);
@@ -120,7 +122,7 @@ export default function ChapterListener({
   const scrub = useRef<{ pointer: number; start: number; length: number } | null>(null);
   const pending = useRef<SeekRequest | null>(null);
   const seekTimer = useRef<number | undefined>(undefined);
-  const studyBoundary = useRef<{ index: number; end: number } | null>(null);
+  const studyBoundary = useRef<{ stretch: Stretch; end: number } | null>(null);
   const [studyFinished, setStudyFinished] = useState(false);
   const bookmarkVersion = useRef("");
   const lastBookmarkSecond = useRef(-1);
@@ -160,14 +162,30 @@ export default function ChapterListener({
         if (studyVersion !== undefined) {
           const resumed = ready.resumed;
           const item = resumed && ready.list[resumed.index];
+          // Follow the existing chapter playlist. Each requested span must match a
+          // consecutive visible clip of this recording and section in the frozen index.
+          const spans: number[][] = [];
+          let lastClip = item;
+          if (resumed && item && studyEnd !== undefined) {
+            for (const part of ready.list.slice(resumed.index)) {
+              if (part.section !== item.section || part.sermon !== item.sermon || part.start >= studyEnd) break;
+              const start = Math.max(part.start, resumed.time);
+              const end = Math.min(part.end, studyEnd);
+              if (start >= end || (spans.length && spans[spans.length - 1][1] > start)) break;
+              spans.push([start, end]);
+              lastClip = part;
+              if (end === studyEnd) break;
+            }
+          }
           if (studyVersion !== data.resume_version || !item ||
               ready.loaded[item.section].passage !== initialSection || item.sermon.source_id !== initialRecording ||
               resumed.time !== initialTime || studyEnd === undefined || !Number.isFinite(studyEnd) ||
-              studyEnd <= resumed.time || studyEnd > item.end) {
+              !lastClip || spans[0]?.[0] !== initialTime || spans.at(-1)?.[1] !== studyEnd ||
+              (studySegments === undefined ? spans.length !== 1 : studySegments !== JSON.stringify(spans))) {
             setError("這個查經入口的原聲定位已失效，請返回經文頁。");
             return;
           }
-          studyBoundary.current = {index: resumed.index, end: studyEnd};
+          studyBoundary.current = {stretch: lastClip.stretch, end: studyEnd};
         }
         // Historic source links outside the rebuilt scope retain their exact old recording.
         if (!unitPreview && data.unit_navigation && explicitPoint && !ready.resumed) {
@@ -341,7 +359,7 @@ export default function ChapterListener({
 
   function markStudyEnd(time: number) {
     const boundary = studyBoundary.current;
-    if (boundary && boundary.index === position.clip && time >= boundary.end) {
+    if (boundary && boundary.stretch === clip?.stretch && time >= boundary.end) {
       studyBoundary.current = null;
       setStudyFinished(true);
     }
@@ -503,6 +521,7 @@ export default function ChapterListener({
     url.searchParams.delete("recording");
     url.searchParams.delete("at");
     url.searchParams.delete("end");
+    url.searchParams.delete("segments");
     url.searchParams.delete("indexVersion");
     window.history.replaceState(window.history.state, "", url);
   }, [sectionPassage]);

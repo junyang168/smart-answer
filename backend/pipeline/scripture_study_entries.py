@@ -157,7 +157,18 @@ def boundary(sentences, position, transcript):
     return transcript[matches[0]]
 
 
-def compile_passage(selection, graph, audio, verses):
+def playback_segments(recording, start, end):
+    """Intersect the entry with this recording's normal listening playlist, in playlist order."""
+    segments = [[max(start, clip['start']), min(end, clip['end'])]
+                for clip in recording['stretches']
+                if not clip.get('left_out') and max(start, clip['start']) < min(end, clip['end'])]
+    if (not segments or segments[0][0] != start or segments[-1][1] != end
+            or any(prev[1] > following[0] for prev, following in zip(segments, segments[1:]))):
+        raise ValueError('entry boundaries do not match the listening playlist')
+    return segments
+
+
+def compile_passage(selection, graph, audio, verses, *, candidate=False):
     if graph['change_set_id'] != selection['unit_revision'] or audio['passage'] != selection['audio_passage']:
         raise ValueError('argument unit or listening chapter changed')
     if selection.get('index_version', audio['resume_version']) != audio['resume_version']:
@@ -169,7 +180,8 @@ def compile_passage(selection, graph, audio, verses):
 
     result = []
     prior_ids = set()
-    for row in selection['entries']:
+
+    def compile_entry(row):
         first, last = row['positions']
         if not 1 <= first <= last <= len(sentences):
             raise ValueError('invalid source sentence range')
@@ -185,7 +197,6 @@ def compile_passage(selection, graph, audio, verses):
             raise ValueError('verse outside passage')
         if row['id'] in prior_ids or (row.get('extension_of') and row['extension_of'] not in prior_ids):
             raise ValueError('duplicate entry or missing parent')
-        prior_ids.add(row['id'])
         section = sections.get(row['section'])
         if not section:
             raise ValueError('unknown listening section')
@@ -195,25 +206,54 @@ def compile_passage(selection, graph, audio, verses):
         recording = recordings[0]
         start = boundary(sentences, first, recording['transcript'])['at']
         end = boundary(sentences, last, recording['transcript'])['end']
-        if not any(not clip.get('left_out') and clip['start'] <= start < end <= clip['end']
-                   for clip in recording['stretches']):
-            raise ValueError('entry is outside a continuous playable stretch')
-        # A page can begin before the spoken opening, including at a cut boundary.
-        pages = [page for page in timed_deck(recording) if page["at"] < end
-                 and page["at"] + page["seconds"] > start]
+        segments = playback_segments(recording, start, end)
+        if row.get('segments', segments) != segments:
+            raise ValueError('listening segments changed')
+        if len(segments) > 1:
+            # A citation in an omitted passage cannot support what the listener hears.
+            def audible(position):
+                if not first <= position <= last:
+                    return False
+                try:
+                    line = boundary(sentences, position, recording['transcript'])
+                except ValueError:
+                    return False
+                return any(lo <= line['at'] < line['end'] <= hi for lo, hi in segments)
+
+            if any(not any(audible(p) for p in graph['nodes'][n]['at']) for n in row['nodes']):
+                raise ValueError('cited node has no verified sentence in the audible segments')
+        pages = [page for page in timed_deck(recording)
+                 if any(page['at'] < hi and page['at'] + page['seconds'] > lo for lo, hi in segments)]
         structure = {k: section[k] for k in ("unit_id", "unit_passage", "unit_label", "sub_unit_id",
                                             "continued", "passage", "label") if k in section}
         outline_sha = digest([structure, pages])
         if row.get('outline_sha256', outline_sha) != outline_sha:
             raise ValueError('slide or listening outline changed')
-        result.append({**row, 'source': source, 'listening_unit': structure,
-                       'slide_refs': [{'at': slide['at'], 'title': slide['title']} for slide in pages],
-                       'outline_sha256': outline_sha, 'recording': recording['source_id'],
-                       'unit_label': re.sub(r"^\d+\.\d+\s+", "", section['label']),
-                       'body_sha256': body_versions.get(source), 'audio_revision': recording.get('audio_revision'),
-                       'at': start, 'end': end, 'sentence_ids': [sentences[i-1]['sentence_id'] for i in (first,last)]})
-    return {**selection, 'index_version': audio['resume_version'], 'entries': result,
-            'text': {str(v): verses[str(v)] for v in range(selection['first_verse'], selection['last_verse']+1)}}
+        return {
+            **row, 'source': source, 'listening_unit': structure,
+            **({'segments': segments} if len(segments) > 1 else {}),
+            'slide_refs': [{'at': slide['at'], 'title': slide['title']} for slide in pages],
+            'outline_sha256': outline_sha, 'recording': recording['source_id'],
+            'unit_label': re.sub(r"^\d+\.\d+\s+", "", section['label']),
+            'body_sha256': body_versions.get(source), 'audio_revision': recording.get('audio_revision'),
+            'at': start, 'end': end, 'sentence_ids': [sentences[i-1]['sentence_id'] for i in (first,last)],
+        }
+
+    rejected = []
+    for row in selection['entries']:
+        try:
+            result.append(compile_entry(row))
+        except ValueError as error:
+            if not candidate:
+                raise
+            rejected.append({'entry': row, 'reason': str(error)})
+            continue
+        prior_ids.add(row['id'])
+    compiled = {**selection, 'index_version': audio['resume_version'], 'entries': result,
+                'text': {str(v): verses[str(v)] for v in range(selection['first_verse'], selection['last_verse']+1)}}
+    if candidate:
+        compiled['rejected_entries'] = rejected
+    return compiled
 
 
 def main():
@@ -238,7 +278,7 @@ def main():
                                            'unit', 'unit_revision', 'audio_passage', 'slug', 'title')}
         client = RecordedClient(chapter_client('gpt-6.1-sol'), args.generate, once=True)
         selection = extract_entries(scope, graph, audio, verses, client)
-    compiled = compile_passage(selection, graph, audio, verses)
+    compiled = compile_passage(selection, graph, audio, verses, candidate=bool(args.generate))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile('w', encoding='utf-8', dir=args.output.parent, delete=False) as tmp:
         json.dump(compiled, tmp, ensure_ascii=False, indent=2)

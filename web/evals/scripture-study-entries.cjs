@@ -10,7 +10,15 @@ const dir = path.join(__dirname, '../private');
 const passages = ['U02', 'U03'].map(id => JSON.parse(fs.readFileSync(path.join(dir, 'scripture-study', id+'.json'))));
 (async () => {
  const { renderStudyDemo } = await import('../private/scripture-study/render.mjs');
- const fixture = await renderStudyDemo(dir);
+ let fixture = await renderStudyDemo(dir);
+ if (process.argv[2]) {
+  const extra = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+  passages.push(extra);
+  const marker = '<script id="study-passages" type="application/json">';
+  const begin = fixture.indexOf(marker) + marker.length;
+  fixture = fixture.slice(0, begin) + JSON.stringify(passages).replace(/</g, '\\u003c') +
+   fixture.slice(fixture.indexOf('</script>', begin));
+ }
  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE, args:['--autoplay-policy=no-user-gesture-required']});
  try {
   const page = await browser.newPage({viewport:{width:Number(process.env.WANG_EVAL_WIDTH || 390),height:844}});
@@ -35,18 +43,39 @@ const passages = ['U02', 'U03'].map(id => JSON.parse(fs.readFileSync(path.join(d
     try {
      const section = audioIndex.sections.find(s=>s.passage===entry.section);
      const sermon = section.sermons.find(s=>s.source_id===entry.recording);
-     const clip = sermon.stretches.find(s=>s.start<=entry.at && entry.end<=s.end);
-     const offset = (clip.media_start ?? clip.start)-clip.start;
-     const expected = entry.at+offset;
+     const spans = entry.segments || [[entry.at, entry.end]];
+     const mediaSpans = spans.map(([start, end]) => {
+      const clip = sermon.stretches.find(s => !s.left_out && s.start <= start && end <= s.end);
+      assert.ok(clip);
+      const offset = (clip.media_start ?? clip.start) - clip.start;
+      return [start + offset, end + offset];
+     });
+     const [expected] = mediaSpans[0];
      await listen.waitForFunction(t=>{const a=document.querySelector('audio');return a?.readyState>=2 && Math.abs(a.currentTime-t)<0.6},expected,{timeout:45000});
      await listen.locator('audio').evaluate(a=>a.play());
      await listen.waitForFunction(t=>document.querySelector('audio').currentTime>t+0.3,expected);
-     if (entry.id==='beatitudes-9') {
-      await listen.locator('audio').evaluate((a,t)=>{a.currentTime=t},entry.end+offset-0.6);
+     for (let i = 1; i < mediaSpans.length; i++) {
+      await listen.locator('audio').evaluate((a,t)=>{a.currentTime=t},mediaSpans[i-1][1]-0.5);
+      const next = mediaSpans[i][0];
+      await listen.waitForFunction(t=>{
+       const a = document.querySelector('audio');
+       return !a.paused && a.currentTime >= t && a.currentTime < t+1.5;
+      }, next);
+      assert.equal(await listen.getByText(/講解到此/).count(), 0);
+     }
+     if (entry.id==='beatitudes-9' || entry.segments) {
+      await listen.locator('audio').evaluate((a,t)=>{a.currentTime=t},mediaSpans.at(-1)[1]-0.6);
       await listen.getByRole('status').filter({hasText:'講解到此'}).waitFor();
       assert.equal(await listen.locator('audio').evaluate(a=>a.paused),false);
      }
-     console.log('playback OK',passage.unit,entry.id,entry.at);
+     if (entry.segments) {
+      const tampered = new URL(await link.getAttribute('href'));
+      const changed = [[spans[0][0], spans[0][1]-1], ...spans.slice(1)];
+      tampered.searchParams.set('segments', JSON.stringify(changed));
+      await listen.goto(tampered.href);
+      await listen.getByText('這個查經入口的原聲定位已失效，請返回經文頁。').waitFor();
+     }
+     console.log('playback OK',passage.unit,entry.id,spans.length,'segment(s)');
     } finally {await listen.close()}
    }
    await page.getByRole('button',{name:'← 馬太福音 第 5 章'}).click();

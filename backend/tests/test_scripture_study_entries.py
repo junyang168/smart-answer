@@ -39,6 +39,7 @@ def test_bad_bindings_do_not_produce_playback_links(defect):
     elif defect == 'wrong_node':
         graph['nodes']['C1']['at'] = [1]
     elif defect == 'gap':
+        graph['nodes']['C1']['at'] = [4]  # Its only evidence falls in the omitted audio.
         recording['stretches'] = [dict(start=0,end=3),dict(start=4,end=10)]
     elif defect == 'ambiguous':
         recording['transcript'] += deepcopy(recording['transcript'])
@@ -100,3 +101,28 @@ def test_deck_and_listening_hierarchy_reach_model_and_bound_output():
     slide['points'][0]['text'] = '已修改'
     with pytest.raises(ValueError, match='outline changed'):
         compile_passage(built, graph, audio, verses)
+
+def test_multiple_stretches_exclude_omitted_audio_slides_and_duration():
+    spec, graph, audio, verses = material()
+    rec = audio['sections'][0]['sermons'][0]
+    rec['stretches'] = [dict(start=0,end=3),dict(start=3,end=4,left_out=True),dict(start=4,end=10)]
+    rec['slides'] = [dict(at=2,seconds=1,title='開頭'), dict(at=3,seconds=1,title='旁題'),
+                     dict(at=4,seconds=1,title='接回')]
+    built = compile_passage(spec, graph, audio, verses)
+    row, = built['entries']
+    assert row['segments'] == [[2,3],[4,5]]
+    assert [s['title'] for s in row['slide_refs']] == ['開頭','接回']
+    assert compile_passage(built, graph, audio, verses) == built
+    rec['stretches'][0]['end'] = 2.5
+    with pytest.raises(ValueError, match='segments changed'):
+        compile_passage(built, graph, audio, verses)
+
+
+def test_trial_retains_failed_selection_without_orphaning_its_extensions():
+    spec, graph, audio, verses = material()
+    good, = spec['entries']
+    spec['entries'] = [dict(good, id='bad', nodes=['absent']),
+                       dict(good, id='child', extension_of='bad'), good]
+    result = compile_passage(spec, graph, audio, verses, candidate=True)
+    assert [e['id'] for e in result['entries']] == ['e']
+    assert [r['entry'] for r in result['rejected_entries']] == spec['entries'][:2]
