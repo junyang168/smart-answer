@@ -39,8 +39,7 @@ def _recording(data_root: Path, title: str, source: str) -> dict:
     return {"media": media, "retime": audio.retimer(sermon, data_root)}
 
 
-def playback_index(data_root: Path, passage: str, unit_id: str, unit_title: str,
-                   selection: dict, slides: dict) -> dict:
+def _row(data_root: Path, selection: dict, slides: dict) -> dict:
     recording = _recording(data_root, selection["lecture"], selection["source_id"])
     pieces = chapter_slides.kept_pieces(selection)
     lines = chapter_slides.sentences(pieces)
@@ -53,14 +52,21 @@ def playback_index(data_root: Path, passage: str, unit_id: str, unit_title: str,
             stretches.append({"start": line["start"], "end": line["end"]})
     shown = audio._chapter_slides({"run": {"pieces": stretches}}, timed).get("run", [])
     if not shown:
-        raise ValueError(f"No slides to preview for {unit_id}")
+        raise ValueError(f"No slides to preview for {selection['lecture']}")
     row = {**recording["media"], "stretches": stretches, "slides": shown, "judgements": [],
            "transcript": [{"at": l["start"], "end": l["end"], "text": l["text"]} for l in lines],
            "spoken": [], "readings": [], "original_language_events": []}
-    row = align_playback_intervals(audio._retimed(recording["retime"], row))
+    return align_playback_intervals(audio._retimed(recording["retime"], row))
+
+
+def playback_index(data_root: Path, passage: str, unit_id: str, unit_title: str,
+                   runs: list[tuple[dict, dict]]) -> dict:
+    """One section for the unit; a unit that spans several recordings of the series plays
+    them in order, one sermon per recording."""
     section = {"passage": f"{passage}-unit-{unit_id}", "unit_id": unit_id,
                "unit_label": f"{unit_id} · {unit_title}", "sub_unit_id": unit_id, "continued": False,
-               "label": f"{unit_id} {unit_title}", "sermons": [row]}
+               "label": f"{unit_id} {unit_title}",
+               "sermons": [_row(data_root, selection, slides) for selection, slides in runs]}
     from backend.api.scripture import format_chinese_reference
 
     index = {"schema_version": "wang_original_audio_index_v4", "passage": passage,
@@ -71,21 +77,28 @@ def playback_index(data_root: Path, passage: str, unit_id: str, unit_title: str,
     return {**index, "sections": [s for s in index["sections"] if s.get("sub_unit_id") == unit_id]}
 
 
-def stage(data_root: Path, passage: str, unit_id: str, run_dir: Path) -> dict:
-    """Write one preview file; return its page address and any playback problems."""
-    chapter = run_dir / "data"
-    slides_path = next(p for p in sorted((chapter / "chapter_slides" / passage).glob("*.json"))
-                       if p.name.count(".") == 1)
-    selection_path = chapter / "chapter_exposition" / passage / slides_path.name
-    receipt = run_dir / "round1.semantic-eval.json"
-    if problems := chapter_slide_eval.semantic_eval_problems(
-            slides_path, selection_path, receipt, allow_published_policy=True):
-        raise ValueError(f"Unit slides did not pass semantic Eval: {problems}")
-    selection, slides = json.loads(selection_path.read_text()), json.loads(slides_path.read_text())
-    unit_title = selection.get("subunit", {}).get("title", unit_id)
-    index = playback_index(data_root, passage, unit_id, unit_title, selection, slides)
-    files = {key: chapter_exposition.file_sha256(path) for key, path in
-             {"slides": slides_path, "selection": selection_path, "semantic-eval": receipt}.items()}
+def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path]) -> dict:
+    """Write one preview file; return its page address and any playback problems.
+
+    `run_dirs` are the `--out` directories of the unit's recordings, in playing order."""
+    runs, files, titles = [], {}, []
+    for number, run_dir in enumerate(run_dirs, 1):
+        chapter = run_dir / "data"
+        slides_path = next(p for p in sorted((chapter / "chapter_slides" / passage).glob("*.json"))
+                           if p.name.count(".") == 1)
+        selection_path = chapter / "chapter_exposition" / passage / slides_path.name
+        receipt = run_dir / "round1.semantic-eval.json"
+        if problems := chapter_slide_eval.semantic_eval_problems(
+                slides_path, selection_path, receipt, allow_published_policy=True):
+            raise ValueError(f"Unit slides did not pass semantic Eval: {problems}")
+        selection, slides = json.loads(selection_path.read_text()), json.loads(slides_path.read_text())
+        titles.append(selection.get("subunit", {}).get("title", unit_id))
+        runs.append((selection, slides))
+        suffix = "" if len(run_dirs) == 1 else f"-{number}"
+        files.update({f"{key}{suffix}": chapter_exposition.file_sha256(path) for key, path in
+                      {"slides": slides_path, "selection": selection_path, "semantic-eval": receipt}.items()})
+    unit_title = titles[0]
+    index = playback_index(data_root, passage, unit_id, unit_title, runs)
     from backend.api.scripture import format_chinese_reference
 
     snapshot = {"bundle": digest(files), "chapter": passage, "chapter_label": format_chinese_reference(passage),
@@ -101,7 +114,7 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dir: Path) -> dict:
     displayed = {"sections": index["sections"]}
     problems = (chapter_listening_eval.playback_alignment_problems(displayed)
                 + chapter_listening_eval.diagram_index_problems(displayed))
-    return {"status": "preview", "sub_unit": unit_id, "version": version,
+    return {"status": "preview", "sub_unit": unit_id, "version": version, "recordings": len(runs),
             "href": f"/admin/wang/slide-previews?chapter={passage}&version={version}",
             "playback_problems": problems}
 
@@ -112,7 +125,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("passage")
     parser.add_argument("unit")
-    parser.add_argument("run_dir", type=Path, help="the --out directory of chapter_subunit_slides")
+    parser.add_argument("run_dir", type=Path, nargs="+",
+                        help="the --out directory of chapter_subunit_slides, one per recording in playing order")
     parser.add_argument("--data-dir", type=Path, default=Path(DATA_BASE_PATH))
     args = parser.parse_args()
     print(json.dumps(stage(args.data_dir, args.passage, args.unit, args.run_dir), ensure_ascii=False, indent=2))
