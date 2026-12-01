@@ -440,10 +440,24 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
             if source and rid:
                 for node in (source, claim["claim_id"]):
                     near.setdefault(node, set()).update({source, claim["claim_id"], rid})
+    # A story that supports a point (U13: Pilgrim's Progress supports what he realised) may be
+    # listened to without a point of its own. One that illustrates an announced item (U02's
+    # healings) must still be shown.
+    illustrates = {step['source_node_id'] for claim in context.get('claims', [])
+                   for step in claim['evidence_steps']
+                   if step.get('source_node_id') and step.get('step_type') == 'illustrates'}
+    listened = {claim['claim_id'] for claim in context.get('claims', [])
+                if context.get('scope') == 'subunit' and claim.get('kind') == 'example'
+                and claim['claim_id'] not in illustrates}
+    listened |= {step['evidence_step_id'] for claim in context.get('claims', [])
+                 for step in claim['evidence_steps']
+                 if step.get('source_node_id') in listened and step.get('evidence_step_id')}
     reported = set()
     stated = {c['claim_id']: c['stated'] for c in context.get('claims', [])
               if isinstance(c.get('stated'), str) and c['stated'].startswith('S')}
     for rid, entry in sorted(index.items(), key=lambda kv: (kv[1]["first"], kv[0])):
+        if rid in listened:
+            continue
         at = stated.get(rid) or entry['first']
         slide = next((s for s in slides if s["first"] <= at <= s["last"]), None)
         if slide is None or at in reported:

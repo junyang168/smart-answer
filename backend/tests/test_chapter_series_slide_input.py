@@ -180,3 +180,21 @@ def test_a_unit_argument_may_spread_over_distant_slides():
                 assert "adjacent" in str(error)
             else:
                 raise AssertionError("a chapter-level inference must stay on adjacent slides")
+
+
+def test_a_story_that_supports_a_point_may_be_only_listened_to():
+    """U13: Pilgrim's Progress supports what he realised; U02's healings illustrate an item."""
+    from backend.pipeline.chapter_slide_claims import argument_alignment
+
+    def context(relation):
+        step = {"evidence_step_id": "edge-1", "step_type": relation, "source_node_id": "N1",
+                "statement": "故事", "anchors": [{"fragment_id": "x", "quote": "故事。", "sentences": ["S0002"]}]}
+        return {"scope": "subunit", "claims": [
+            {"claim_id": "C2", "kind": "claim", "statement": "觀點", "stated": "S0003", "parent": None,
+             "evidence_steps": [step]},
+            {"claim_id": "N1", "kind": "example", "statement": "故事", "stated": "S0002", "parent": None,
+             "evidence_steps": []}]}
+
+    slide = {"first": "S0001", "last": "S0002", "title": "t", "points": [{"sentence": "S0001", "text": "前言"}]}
+    assert argument_alignment(context("supports"), [slide]) == []
+    assert argument_alignment(context("illustrates"), [slide]) != []
