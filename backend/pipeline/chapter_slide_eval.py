@@ -277,7 +277,9 @@ def semantic_packet(slide_record: dict, selection: dict) -> dict:
     inferences = chapter_slide_arguments.apply_adjacent_repeats(
         inferences, slides, slide_record.get(chapter_slide_arguments.CONFIRMED_REPEATS_KEY))
     if chapter_slide_arguments.BINDINGS_KEY in slide_record:
-        inferences = chapter_slide_arguments.bind_points(inferences, slides, slide_record[chapter_slide_arguments.BINDINGS_KEY])
+        inferences = chapter_slide_arguments.bind_points(
+            inferences, slides, slide_record[chapter_slide_arguments.BINDINGS_KEY],
+            spread_ok=(context or {}).get("scope") == "subunit")
     if chapter_slide_point_timing.PLAN_KEY in slide_record:
         plan = chapter_slide_point_timing.verified_plan(slide_record, source)
         moves = {row["from"]: row["to"] for row in plan["adjustments"]}
@@ -522,7 +524,9 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
             inferences = chapter_slide_arguments.apply_adjacent_repeats(
                 inferences, record["slides"], record.get(chapter_slide_arguments.CONFIRMED_REPEATS_KEY))
             if chapter_slide_arguments.BINDINGS_KEY in record:
-                chapter_slide_arguments.bind_points(inferences, record["slides"], record[chapter_slide_arguments.BINDINGS_KEY])
+                chapter_slide_arguments.bind_points(
+                    inferences, record["slides"], record[chapter_slide_arguments.BINDINGS_KEY],
+                    spread_ok=(context or {}).get("scope") == "subunit")
             expected.update((route["conclusion_slide"], route["id"]) for route in inferences)
         except (OSError, ValueError, TypeError, KeyError):
             return ["Missing or invalid source-bound argument requirements"]

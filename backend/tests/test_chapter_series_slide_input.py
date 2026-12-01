@@ -167,12 +167,12 @@ def test_a_unit_argument_may_spread_over_distant_slides():
                "points": [{"sentence": f"S{i:04d}", "text": "p"}]} for i in (1, 3, 5, 7)]
     plan = [{"conclusion": "c", "conclusion_sentence": "S0008", "inference": "i", "reason": "r",
              "source_sentences": ["S0001", "S0008"]}]
-    for scope, ok in (("subunit", True), ("chapter", False)):
-        context = {"claims": [], "scope": scope, A.PLAN_KEY: plan}
+    for ok in (True, False):
+        context = {"claims": [], A.PLAN_KEY: plan}
         [route] = A.review_requirements(context, source, slides)
         bindings = [{"id": "argument-1", "point_sentences": ["S0001", "S0007"]}]
         if ok:
-            assert A.bind_points([route], slides, bindings)[0]["writer_points"] == ["S0001", "S0007"]
+            assert A.bind_points([route], slides, bindings, spread_ok=True)[0]["writer_points"] == ["S0001", "S0007"]
         else:
             try:
                 A.bind_points([route], slides, bindings)

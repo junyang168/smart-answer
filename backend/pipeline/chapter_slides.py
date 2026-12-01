@@ -1122,7 +1122,8 @@ def save(
                 source = sentences(kept)
                 requirements = chapter_slide_arguments.review_requirements(claim_context, source, slides)
                 try:
-                    bound = chapter_slide_arguments.bind_points(requirements, slides, record[key], recover_repeats=True)
+                    bound = chapter_slide_arguments.bind_points(requirements, slides, record[key], recover_repeats=True,
+                                                                  spread_ok=claim_context.get("scope") == "subunit")
                 except ValueError:
                     if claim_context.get("scope") != "subunit" or not isinstance(record[key], list):
                         raise
@@ -1136,7 +1137,8 @@ def save(
                     if not repeats:
                         raise
                     requirements = chapter_slide_arguments.apply_adjacent_repeats(requirements, slides, repeats)
-                    bound = chapter_slide_arguments.bind_points(requirements, slides, record[key], recover_repeats=True)
+                    bound = chapter_slide_arguments.bind_points(requirements, slides, record[key], recover_repeats=True,
+                                                                  spread_ok=claim_context.get("scope") == "subunit")
                     record[chapter_slide_arguments.CONFIRMED_REPEATS_KEY] = repeats
                 point_sentences = {route["id"]: route["writer_points"] for route in bound}
                 normalized = [{**row, "point_sentences": point_sentences[row["id"]]} for row in record[key]]

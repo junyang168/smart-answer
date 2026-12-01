@@ -141,10 +141,6 @@ def review_requirements(context: dict, source: list[dict], slides: list[dict]) -
                     locations[sid] = at
                     repeated_points.append(sid)
         rows.append({**route, "conclusion_slide": conclusion, "source_slides": locations,
-                     # A unit is one continuous argument; its premises may sit on slides far apart
-                     # (U11: five slides of Aramaic evidence before the conclusion). The points must
-                     # still exist on the slides they cite and reach the conclusion's slide.
-                     **({"spread_ok": True} if context.get("scope") == "subunit" else {}),
                      **({"repeated_evidence_points": repeated_points} if repeated_points else {})})
     return rows
 
@@ -247,8 +243,13 @@ def binding_schema(routes: list[dict]) -> dict:
     }}
 
 
-def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dict], *, recover_repeats=False) -> list[dict]:
-    """Check that every inference maps to existing points in its source slides."""
+def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dict], *, recover_repeats=False,
+                spread_ok=False) -> list[dict]:
+    """Check that every inference maps to existing points in its source slides.
+
+    A unit is one continuous argument; its premises may sit on slides far apart (U11: five slides
+    of Aramaic evidence before the conclusion), so `spread_ok` drops the adjacent-slides rule.
+    The points must still exist on the slides they cite and reach the conclusion's slide."""
     points = {point["sentence"]: slide["first"] for slide in slides for point in slide["points"]}
     order = {slide["first"]: i for i, slide in enumerate(slides)}
     expected = {route["id"]: route for route in requirements}
@@ -278,7 +279,7 @@ def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dic
                 or not any(points[sid] == route["conclusion_slide"] for sid in anchors)):
             raise ValueError(f"{route_id} must cite existing points in its source slides, including its conclusion slide")
         bound_order = [order[points[sid]] for sid in anchors]
-        if max(bound_order) - min(bound_order) > 1 and not route.get("spread_ok"):
+        if max(bound_order) - min(bound_order) > 1 and not spread_ok:
             local_repeats = {points[sid] for sid in anchors if sid in route.get("repeated_evidence_points", [])}
             if not recover_repeats or len(local_repeats) != 1:
                 raise ValueError(f"{route_id} must be readable on one slide or two adjacent slides")
