@@ -4,6 +4,7 @@ Design: docs/wang-knowledge-platform/10-extraction/series_theme_design.md.
 Narrow steps, each saved before the next reads it, in the order a person works:
 1. program: one card per unit (passage, the questions he asked in it, its top-level conclusions);
 2. GPT: which questions two or more units answer parts of, and what part each unit answers;
+2b. GPT: are some of those questions parts of one larger question; if so they become one theme with parts;
 3a. Jev: ranks each remaining unit's conclusions against each theme question (decides nothing);
 3b. GPT: for the units not yet members, is any conclusion answering a theme's question;
 4. GPT: does each member's evidence really answer the question, or only share a word or a verse.
@@ -64,6 +65,21 @@ MEMBERS_PROMPT = (
     "part说明它回答了这个问题的哪一部分，claims列该单元回答的结论编号（只能是该单元自己的）；"
     "为假时part、claims可空，reason说明它为什么不是。只因为讲到同一节经文、用了同一个词、经文相邻，不算回答同一个问题。"
     "读经方法、生活应用、旁支不算。"
+) + COMMON
+
+MERGE = creation.schema("series_theme_merge", {
+    "groups": creation.array(creation.object_schema({
+        "question": creation.object_schema({
+            "statement": TEXT, "source": {"type": "string", "enum": SOURCES}, "ref": TEXT}),
+        "themes": IDS, "reason": TEXT}))})
+MERGE_PROMPT = (
+    "你是系列讲课的论证整理者。上一步已经找出几个主题（themes），每个是几个单元共同回答的一个问题。"
+    "这一步只回答：其中有没有几个主题，其实是同一个更大问题的几个部分。groups每组一条：themes列这几个主题的id（至少两个）；"
+    "question是那个更大的问题，source与ref的规则同上一步：unit_question填他在某单元提出的问题编号，his_words填记下他明说这个问题的结论或问题编号，"
+    "都找不到才用editorial、ref留空；ref所在的单元必须是这一组某个主题的成员。reason说明这几个子问题怎样合起来回答那个大问题。"
+    "规则：1. 先看各单元里他提出的问题与结论，他的总问题往往在那里（例：先问一个总问题，再逐一回答其中的几点）。"
+    "2. 只因为讲到同一段经文、同一个人物或同一个话题，不合并；子问题的答案要合起来才回答大问题。"
+    "3. 一个主题最多进一组。4. 没有可合并的，groups留空，不要凑。"
 ) + COMMON
 
 CHECK = creation.schema("series_theme_check", {
@@ -141,24 +157,66 @@ def check_themes(r, cards, sentences, claims, questions):
     if not r["themes"] and not r["none_reason"].strip():
         raise ValueError("no theme needs a reason")
     for t in r["themes"]:
-        q = t["question"]
-        if not q["statement"].strip():
-            raise ValueError(f"{t['id']} needs a question")
         members = [m["unit"] for m in t["members"]]
         if len(set(members)) != len(members) or len(members) < 2 or any(u not in units for u in members):
             raise ValueError(f"{t['id']} needs two or more distinct units of this series, one entry each")
-        ref = q["ref"]
-        if q["source"] == "unit_question" and questions.get(ref, {}).get("unit") not in members:
-            raise ValueError(f"{t['id']} cites {ref!r}, which is not a question of one of its member units")
-        if q["source"] == "his_words":
-            holder = questions.get(ref, {}).get("unit") or claims.get(ref, {}).get("unit")
-            if holder not in members:
-                raise ValueError(f"{t['id']} cites {ref!r} for his words, which is not in one of its member units")
+        _check_question(t["question"], members, claims, questions, t["id"])
         for m in t["members"]:
             if not m["part"].strip() or not m["claims"]:
                 raise ValueError(f"{t['id']}/{m['unit']} needs the part it answers and its conclusions")
             if any(claims.get(c, {}).get("unit") != m["unit"] for c in m["claims"]):
                 raise ValueError(f"{t['id']}/{m['unit']} cites a conclusion that is not that unit's")
+
+
+def _check_question(q, members, claims, questions, what):
+    if not q["statement"].strip():
+        raise ValueError(f"{what} needs a question")
+    ref = q["ref"]
+    if q["source"] == "unit_question" and questions.get(ref, {}).get("unit") not in members:
+        raise ValueError(f"{what} cites {ref!r}, which is not a question of one of its member units")
+    if q["source"] == "his_words":
+        holder = questions.get(ref, {}).get("unit") or claims.get(ref, {}).get("unit")
+        if holder not in members:
+            raise ValueError(f"{what} cites {ref!r} for his words, which is not in one of its member units")
+
+
+def check_merge(r, themes, claims, questions):
+    seen = set()
+    for i, g in enumerate(r["groups"], 1):
+        ids = g["themes"]
+        if len(set(ids)) != len(ids) or len(ids) < 2 or any(t not in themes for t in ids):
+            raise ValueError(f"group {i} needs two or more distinct themes from the input")
+        if seen & set(ids):
+            raise ValueError(f"group {i} reuses a theme already in another group")
+        seen |= set(ids)
+        if not g["reason"].strip():
+            raise ValueError(f"group {i} needs its reason")
+        members = {m["unit"] for t in ids for m in themes[t]["members"]}
+        _check_question(g["question"], members, claims, questions, f"group {i}")
+
+
+def merge(themes, groups, ground):
+    """Each group becomes one theme: its question is the larger one, its parts are the sub-themes, a unit in several
+    parts is one member carrying all its conclusions. Themes in no group stay as they are."""
+    out, taken = {}, set()
+    for g in groups:
+        first = g["themes"][0]
+        members = {}
+        for tid in g["themes"]:
+            for m in themes[tid]["members"]:
+                x = members.setdefault(m["unit"], dict(unit=m["unit"], part="", claims=[], at=[], how=m["how"]))
+                x["part"] = "；".join(p for p in (x["part"], m["part"]) if p)
+                x["claims"] += [c for c in m["claims"] if c not in x["claims"]]
+                x["at"] = sorted(set(x["at"]) | set(m["at"]))
+        out[first] = {"id": first, "question": ground(g["question"]), "merge_reason": g["reason"],
+                      "parts": [{"id": t, "question": themes[t]["question"],
+                                 "units": [m["unit"] for m in themes[t]["members"]]} for t in g["themes"]],
+                      "members": list(members.values())}
+        taken |= set(g["themes"])
+    for tid, t in themes.items():
+        if tid not in taken:
+            out[tid] = t
+    return dict(sorted(out.items(), key=lambda kv: int(kv[0][1:]) if kv[0][1:].isdigit() else 0))
 
 
 def check_members(r, asked, claims):
@@ -214,6 +272,15 @@ def run(series_dir, root, ports):
         themes = {t["id"]: {**t, "question": ground(t["question"]),
                             "members": [dict(m, at=at_of(m["claims"]), how="found") for m in t["members"]]}
                   for t in found["themes"]}
+        merged = {"groups": []}
+        if len(themes) > 1:
+            content = {"series": series, "units": cards, "themes": [
+                {"id": tid, "question": t["question"]["statement"], "members": [
+                    {"unit": m["unit"], "part": m["part"], "claims": m["claims"]} for m in t["members"]]}
+                for tid, t in themes.items()]}
+            merged = _step(root, "merge", ports, content, MERGE, MERGE_PROMPT,
+                           lambda r: check_merge(r, themes, claims, questions), unchanged)
+            themes = merge(themes, merged["groups"], ground)
         scores = {}
         if themes:
             # Step 3: units that are not yet members of a theme, each with its two best (conclusion, theme) pairs.

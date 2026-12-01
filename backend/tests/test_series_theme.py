@@ -103,3 +103,42 @@ def test_run_adds_a_member_drops_a_wrong_one_and_lists_units_without_theme(tmp_p
     assert result["units_without_theme"] == ["U03"] and out["themes"][0]["units"] == ["U01", "U02"]
     assert theme["question"]["at"] == ["U01#1"] and theme["members"][0]["at"] == ["U01#2"]  # the program wrote them
     assert [u["unit"] for u in asked["members"]["units"]] == ["U03"]  # only the unit that is not yet a member is asked
+
+
+def test_merge_folds_sub_questions_into_one_theme():
+    from backend.pipeline.series_theme import merge
+    themes = {
+        "T1": {"id": "T1", "question": {"statement": "a", "source": "unit_question", "ref": "U02/Q004", "at": []},
+               "members": [dict(unit="U02", part="p1", claims=["U02/C001"], at=["U02#1"], how="found"),
+                           dict(unit="U03", part="p2", claims=["U03/C001"], at=["U03#1"], how="found")]},
+        "T2": {"id": "T2", "question": {"statement": "b", "source": "unit_question", "ref": "U04/Q002", "at": []},
+               "members": [dict(unit="U03", part="p3", claims=["U03/C002"], at=["U03#2"], how="found"),
+                           dict(unit="U04", part="p4", claims=["U04/C001"], at=["U04#1"], how="found")]},
+        "T3": {"id": "T3", "question": {"statement": "c", "source": "editorial", "ref": "", "at": []},
+               "members": []},
+    }
+    groups = [{"question": {"statement": "big", "source": "unit_question", "ref": "U02/Q004"},
+               "themes": ["T1", "T2"], "reason": "r"}]
+    out = merge(themes, groups, lambda q: {**q, "at": ["U02#9"]})
+    assert list(out) == ["T1", "T3"]
+    t = out["T1"]
+    assert t["question"]["statement"] == "big" and [p["id"] for p in t["parts"]] == ["T1", "T2"]
+    u03 = next(m for m in t["members"] if m["unit"] == "U03")
+    assert u03["claims"] == ["U03/C001", "U03/C002"] and u03["part"] == "p2；p3"
+    assert [m["unit"] for m in t["members"]] == ["U02", "U03", "U04"]
+
+
+def test_check_merge_rejects_reuse_and_foreign_ref():
+    import pytest
+    from backend.pipeline.series_theme import check_merge
+    themes = {t: {"members": [{"unit": u} for u in us]} for t, us in
+              {"T1": ["U02", "U03"], "T2": ["U03", "U04"], "T3": ["U08", "U09"]}.items()}
+    q = {"statement": "big", "source": "unit_question", "ref": "U02/Q004"}
+    questions = {"U02/Q004": {"unit": "U02"}, "U09/Q001": {"unit": "U09"}}
+    check_merge({"groups": [{"question": q, "themes": ["T1", "T2"], "reason": "r"}]}, themes, {}, questions)
+    with pytest.raises(ValueError):
+        check_merge({"groups": [{"question": q, "themes": ["T1", "T2"], "reason": "r"},
+                                {"question": q, "themes": ["T2", "T3"], "reason": "r"}]}, themes, {}, questions)
+    with pytest.raises(ValueError):
+        check_merge({"groups": [{"question": {**q, "ref": "U09/Q001"}, "themes": ["T1", "T2"], "reason": "r"}]},
+                    themes, {}, questions)
