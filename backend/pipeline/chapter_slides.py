@@ -205,14 +205,16 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
                   .replace("sentence 寫開始讀它的那一句；ref 寫", "每條只填 ref，由程式定位朗讀。ref 寫")
                   .replace("完整與同步必須同時成立：不得為了把答案延後顯示而刪掉", "保留完整論證，不刪掉")
                   # Owner 2026-12-01: 「多一兩個 bullet 沒問題，只要是同一主題」.
-                  .replace("每條不超過 28 字", f"每條不超過 {SUBUNIT_MOST_POINT_CHARS} 字")
+                  .replace("每條不超過 28 字", f"每條盡量在 30 字內，最長不超過 {SUBUNIT_MOST_POINT_CHARS} 字")
                   .replace("要點（points，2 到 4 條", f"要點（points，2 到 {SUBUNIT_MOST_POINTS} 條")
                   .replace("二到四條要點", f"二到{SUBUNIT_MOST_POINTS}條要點"))
         prompt += "\n經文概述若只和某一節共享主題或慣用短語，保留在要點。只有原話足以辨認讀的是那一節時，才填入 scriptures。"
         # Owner 2026-12-01: points were squeezed into fragments nobody can read (U12: 「定罪死讀」).
-        prompt += ("\n每條要點單獨看就要讀得懂：誰、做了什麼或下了什麼判斷、必要的原因，都要在。"
-                   "不要把一個推論壓成只剩關鍵詞的片段（例如「定罪死讀」應寫成「指控者據條文定罪門徒，是死讀經」）。"
-                   "一條寫不完整，就拆成兩條，或寫滿上限。")
+        prompt += ("\n要點要簡短，大多數在 30 字內。但壓縮不能到讀者看不懂：每條單獨看，誰、做了什麼或下了什麼判斷、"
+                   "必要的原因都要在，不要壓成只剩關鍵詞的片段"
+                   "（例如「定罪死讀」應寫成「指控者據條文定罪門徒，是死讀經」）。"
+                   "只有不寫長一點就讀不懂的那幾條，才寫到上限。不要為了寫成完整長句而把每一條都拉長，"
+                   "也不要因此增加要點的條數或投影片的張數。")
         prompt += "\n\n" + SUBUNIT_LOCAL_DISTINCTION_RULE + "\n\n" + SUBUNIT_LOCAL_ANSWER_RULE
         prompt += "\n\n" + chapter_slide_arguments.EXPLICIT_PREMISE_RULE
         prompt += "同一句原文有完整對照時，可以合寫成一條要點，無須另加一條。"
