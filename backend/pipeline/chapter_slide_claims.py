@@ -427,6 +427,13 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
     for rid, entry in index.items():
         for cid in entry["claims"]:
             steps_of.setdefault(cid, set()).add(rid)
+    # A series unit argument link (N1 illustrates C002) is an evidence step of C002 that
+    # carries N1 itself; a point on that link presents N1 too (#921: 「第一例：潔淨長痲瘋的人」
+    # sourced edge-1 was reported as nothing presenting N1).
+    for claim in context.get("claims", []):
+        for step in claim["evidence_steps"]:
+            if step.get("source_node_id") and step.get("evidence_step_id"):
+                steps_of.setdefault(step["source_node_id"], set()).add(step["evidence_step_id"])
     reported = set()
     stated = {c['claim_id']: c['stated'] for c in context.get('claims', [])
               if isinstance(c.get('stated'), str) and c['stated'].startswith('S')}

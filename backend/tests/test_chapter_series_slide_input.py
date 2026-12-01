@@ -99,3 +99,18 @@ def test_an_announced_list_becomes_one_slide_case():
     assert check_cases([split[0]], [case], source) == []
     # A single example is not a list.
     assert list_cases({**argument, "edges": edges[:1]}, positions) == []
+
+
+def test_a_point_on_an_illustration_link_presents_the_item():
+    """#921: 「第一例：潔淨長痲瘋的人」 sourced on the N1→C2 link presents N1."""
+    from backend.pipeline.chapter_slide_claims import argument_alignment
+
+    step = {"evidence_step_id": "edge-1", "step_type": "illustrates", "source_node_id": "N1",
+            "statement": "第一例", "anchors": [{"fragment_id": "x", "quote": "第一件。", "sentences": ["S0002"]}]}
+    context = {"claims": [
+        {"claim_id": "C2", "statement": "三件事", "stated": "S0003", "parent": None, "evidence_steps": [step]},
+        {"claim_id": "N1", "statement": "第一例", "stated": "S0002", "parent": None, "evidence_steps": []}]}
+    slide = {"first": "S0001", "last": "S0003", "title": "三件事",
+             "points": [{"sentence": "S0002", "text": "第一例", "source": "edge-1"},
+                        {"sentence": "S0003", "text": "三件事", "source": "C2"}]}
+    assert argument_alignment(context, [slide]) == []
