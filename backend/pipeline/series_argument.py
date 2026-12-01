@@ -84,7 +84,8 @@ THEME_PARTS = creation.schema("series_theme_parts", {
 THEME_PARTS_PROMPT = (
     "你是系列讲课的论证整理者。几个单元共同回答的问题已经定好，见question，它是教授自己的问话，sentences是他说这句话的原句。"
     "这一步只回答：这句问话由哪几部分组成。按他问话里的分句来分，每个分句问的东西一部分，编号P1、P2，statement写成一个问题；"
-    "只有一个分句就列一条。不要加他没有问的部分，不要把某个单元的话题或另一个问题当成一部分，不要回答问题。"
+    "他问的若是某句经文是什么意思，而那句经文由几个短语组成（例如用逗号分开），每个短语问的东西是一部分，不要整句当成一部分。"
+    "确实只有一个分句、一个短语，才列一条。不要加他没有问的部分，不要把某个单元的话题或另一个问题当成一部分，不要回答问题。"
 ) + COMMON
 
 # Step 3a. Jev ranks; it decides nothing (owner 2026-11-17). Cookbook shape: one positive Noul per
