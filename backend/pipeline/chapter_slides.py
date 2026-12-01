@@ -40,6 +40,8 @@ SCHEMA_VERSION = "chapter_slides_v3"
 DEFAULT_MODEL = chapter_exposition.DEFAULT_MODEL
 
 MOST_POINTS = 4
+#: 一個論證單元的投影片：同一主題可多一兩條（負責人 2026-12-01）。
+SUBUNIT_MOST_POINTS = 6
 #: 負責人要求一段講論留在同一張（one_slide 案例）時，這一張最多幾條：他的裁定優先於四條上限。
 MOST_CASE_POINTS = 6
 FEWEST_POINTS = 2
@@ -201,7 +203,10 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
     if subunit:
         prompt = (prompt.replace("- 每條寫 sentence，按他講的次序排，sentence 遞增。", "按論述順序排列要點。")
                   .replace("sentence 寫開始讀它的那一句；ref 寫", "每條只填 ref，由程式定位朗讀。ref 寫")
-                  .replace("完整與同步必須同時成立：不得為了把答案延後顯示而刪掉", "保留完整論證，不刪掉"))
+                  .replace("完整與同步必須同時成立：不得為了把答案延後顯示而刪掉", "保留完整論證，不刪掉")
+                  # Owner 2026-12-01: 「多一兩個 bullet 沒問題，只要是同一主題」.
+                  .replace("要點（points，2 到 4 條", f"要點（points，2 到 {SUBUNIT_MOST_POINTS} 條")
+                  .replace("二到四條要點", f"二到{SUBUNIT_MOST_POINTS}條要點"))
         prompt += "\n經文概述若只和某一節共享主題或慣用短語，保留在要點。只有原話足以辨認讀的是那一節時，才填入 scriptures。"
         prompt += "\n\n" + SUBUNIT_LOCAL_DISTINCTION_RULE + "\n\n" + SUBUNIT_LOCAL_ANSWER_RULE
         prompt += "\n\n" + chapter_slide_arguments.EXPLICIT_PREMISE_RULE
@@ -575,6 +580,7 @@ def check(
     cuv_root: Path | None = None,
     one_slide: list[tuple[str, str]] = (),
     list_spans: list[tuple[str, str]] = (),
+    most_points: int = MOST_POINTS,
     check_term_timing: bool = True,
     diagram_spans: tuple = (),
     verified_scriptures: tuple = (),
@@ -654,7 +660,7 @@ def check(
         # A list he announces and takes item by item (#921) shows each point when he says it,
         # as a diagram span does: six merged the centurion's start into his comparison 47 s later.
         listed = any(own_ids[0] <= a and b in own_ids for a, b in list_spans)
-        limit = len(own_ids) if diagram_span or listed else MOST_CASE_POINTS if held else MOST_POINTS
+        limit = len(own_ids) if diagram_span or listed else max(MOST_CASE_POINTS, most_points) if held else most_points
         if not FEWEST_POINTS <= len(points) <= limit:
             problems.append(f"{title}: 要點 {len(points)} 條")
         verse_field = str(slide.get("verses") or "")
@@ -791,6 +797,7 @@ def checked(
         options["verified_scriptures"] = scripture_placements
     if (claim_context or {}).get("scope") == "subunit":
         options["check_term_timing"] = False
+        options["most_points"] = SUBUNIT_MOST_POINTS
         options["allow_no_chapter_verses"] = True
         if (claim_context or {}).get("diagram_spans"):
             options["diagram_spans"] = claim_context["diagram_spans"]
