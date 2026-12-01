@@ -90,6 +90,9 @@ export default function ChapterListener({
   initialSection,
   initialRecording,
   initialTime,
+  studyEnd,
+  studyVersion,
+  studySegments,
   unitPreview = false,
 }: {
   passage: string;
@@ -99,6 +102,9 @@ export default function ChapterListener({
   initialSection?: string;
   initialRecording?: string;
   initialTime?: number;
+  studyEnd?: number;
+  studyVersion?: string;
+  studySegments?: string;
   unitPreview?: boolean;
 }) {
   const [sections, setSections] = useState<Section[] | null>(null);
@@ -116,6 +122,8 @@ export default function ChapterListener({
   const scrub = useRef<{ pointer: number; start: number; length: number } | null>(null);
   const pending = useRef<SeekRequest | null>(null);
   const seekTimer = useRef<number | undefined>(undefined);
+  const studyBoundary = useRef<{ stretch: Stretch; end: number } | null>(null);
+  const [studyFinished, setStudyFinished] = useState(false);
   const bookmarkVersion = useRef("");
   const lastBookmarkSecond = useRef(-1);
   const bookmarkKey = `wang-listening:${passage}:${source}:${unitPreview ? "units" : "chapter"}`;
@@ -151,6 +159,34 @@ export default function ChapterListener({
           return {loaded, list, first, mode, resumed};
         };
         let ready = prepare(data);
+        if (studyVersion !== undefined) {
+          const resumed = ready.resumed;
+          const item = resumed && ready.list[resumed.index];
+          // Follow the existing chapter playlist. Each requested span must match a
+          // consecutive visible clip of this recording and section in the frozen index.
+          const spans: number[][] = [];
+          let lastClip = item;
+          if (resumed && item && studyEnd !== undefined) {
+            for (const part of ready.list.slice(resumed.index)) {
+              if (part.section !== item.section || part.sermon !== item.sermon || part.start >= studyEnd) break;
+              const start = Math.max(part.start, resumed.time);
+              const end = Math.min(part.end, studyEnd);
+              if (start >= end || (spans.length && spans[spans.length - 1][1] > start)) break;
+              spans.push([start, end]);
+              lastClip = part;
+              if (end === studyEnd) break;
+            }
+          }
+          if (studyVersion !== data.resume_version || !item ||
+              ready.loaded[item.section].passage !== initialSection || item.sermon.source_id !== initialRecording ||
+              resumed.time !== initialTime || studyEnd === undefined || !Number.isFinite(studyEnd) ||
+              !lastClip || spans[0]?.[0] !== initialTime || spans.at(-1)?.[1] !== studyEnd ||
+              (studySegments === undefined ? spans.length !== 1 : studySegments !== JSON.stringify(spans))) {
+            setError("這個查經入口的原聲定位已失效，請返回經文頁。");
+            return;
+          }
+          studyBoundary.current = {stretch: lastClip.stretch, end: studyEnd};
+        }
         // Historic source links outside the rebuilt scope retain their exact old recording.
         if (!unitPreview && data.unit_navigation && explicitPoint && !ready.resumed) {
           const response = await fetch(`/api/public/original-audio/${passage}?source=${encodeURIComponent(source)}&legacy=true`, {cache:"no-store"});
@@ -304,6 +340,7 @@ export default function ChapterListener({
     const element = media.current;
     const next = clips[position.clip + 1];
     if (!element || !clip || pending.current || element.currentSrc !== element.src) return;
+    markStudyEnd(sourceTime(clip.stretch, element.currentTime));
     if (!next) {
       element.pause();
       return;
@@ -320,6 +357,14 @@ export default function ChapterListener({
     }
   }
 
+  function markStudyEnd(time: number) {
+    const boundary = studyBoundary.current;
+    if (boundary && boundary.stretch === clip?.stretch && time >= boundary.end) {
+      studyBoundary.current = null;
+      setStudyFinished(true);
+    }
+  }
+
   function onTimeUpdate() {
     const element = media.current;
     if (!element || !clip) return;
@@ -327,6 +372,7 @@ export default function ChapterListener({
     if (pending.current || element.seeking) return;
     if (element.currentSrc !== element.src) return;
     const time = sourceTime(clip.stretch, element.currentTime);
+    markStudyEnd(time);
     if (time >= clip.end) {
       advance();
       return;
@@ -474,6 +520,9 @@ export default function ChapterListener({
     url.searchParams.set("section", sectionPassage);
     url.searchParams.delete("recording");
     url.searchParams.delete("at");
+    url.searchParams.delete("end");
+    url.searchParams.delete("segments");
+    url.searchParams.delete("indexVersion");
     window.history.replaceState(window.history.state, "", url);
   }, [sectionPassage]);
 
@@ -783,6 +832,7 @@ export default function ChapterListener({
       </div>
 
       <footer aria-label="播放器" className="border-t border-stone-200 bg-white px-4 pb-3 pt-2 sm:px-6 lg:col-start-1 lg:row-start-3 lg:border-r lg:px-3 lg:py-4">
+        {studyFinished && <p role="status" className="text-center text-xs text-stone-600">講解到此 · 可繼續聆聽原講</p>}
         {seekError && <p role="status" className="text-center text-xs text-rose-800">{seekError}</p>}
         <div className="flex items-center gap-3 font-mono text-xs text-stone-500">
           <span className="w-12 text-right">{clock(displayedSectionTime)}</span>

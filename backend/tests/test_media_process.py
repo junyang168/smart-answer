@@ -184,3 +184,17 @@ def test_parallel_runtime_snapshot_directory_winner_is_reused(tmp_path,monkeypat
         return original(path,dest)
     monkeypatch.setattr(Path,'rename',raced)
     assert runtime.runtime_root({'pipeline':'gemini-transcript-v1','artifact_root':str(tmp_path/'artifacts'),'implementation':expected},repo)==target
+
+
+def test_refresh_implementation_drift_requires_shared_recovery_receipt(tmp_path,monkeypatch):
+    from backend.pipeline.media_batch import process,engineering_recovery,gemini_plan
+    monkeypatch.setattr(gemini_plan,'implementation',lambda:'corrected')
+    payload={'config':{'implementation':'original'},'out':str(tmp_path)}
+    with pytest.raises(ValueError,match='implementation changed'):
+        process.execute('delivery',payload)
+    called=[]
+    monkeypatch.setattr(engineering_recovery,'verify',lambda p,c:called.append((p,c)))
+    save_json(tmp_path/'slides-receipt.json',{'verified':'same original job'})
+    monkeypatch.setattr(refresh,'verify_delivery',lambda r:r)
+    assert process.execute('delivery',payload)=={'verified':'same original job'}
+    assert called==[(payload,'corrected')]

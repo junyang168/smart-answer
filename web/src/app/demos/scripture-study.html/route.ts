@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { renderStudyDemo } from "../../../../private/scripture-study/render.mjs";
 import { getServerSession } from "next-auth";
 import { authConfig } from "@/app/utils/auth";
 import { canViewStudyDemo } from "@/app/utils/roles";
@@ -12,6 +12,6 @@ export async function GET() {
   if (!canViewStudyDemo(session?.user?.role)) {
     return new Response(null, { status: 404, headers });
   }
-  const html = await readFile(path.join(process.cwd(), "private/scripture-study.html"));
-  return new Response(html, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
+  const page = await renderStudyDemo(path.join(process.cwd(), "private"));
+  return new Response(page, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
 }

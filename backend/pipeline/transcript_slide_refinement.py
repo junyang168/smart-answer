@@ -8,7 +8,7 @@ from backend.pipeline.slide_material_source import build_slide_material_package
 from backend.pipeline.source_projection import spoken_source_rows,SOFT_DELETION
 from backend.api.sc_api.transcript_review import ReviewStore,digest,ReviewError
 from backend.api.sc_api.slide_review_policy import committed_slide_imports
-from backend.pipeline.slide_explanation_bindings import resolve_explanation_bindings,text_sha
+from backend.pipeline.slide_explanation_bindings import resolve_explanation_bindings,text_sha,explanation_members,renew_explanation
 from backend.pipeline.media_model_calls import saved_call
 from backend.pipeline.slide_pilot_models import VisionReviewer
 
@@ -85,17 +85,20 @@ def prepare(root,item,out,actor,expected_version,*,mode='apply_approved',paragra
         holds=(context.get('timing_quality') or {}).get('source_holds') or {}
         grouped={};excluded=[]
         for event in package['events']:
-            b=event.get('explanation_binding')
-            if not b:excluded.append({'event_id':event['event_id'],'reason':'no_valid_explanation_binding'});continue
-            pid=b['paragraph_id']
-            if pid in holds:excluded.append({'event_id':event['event_id'],'reason':'existing_source_hold'});continue
-            if paragraph_ids is not None and pid not in paragraph_ids:continue
-            asset=context['visual_assets'][event['asset_id']];png=(store.root/asset['image']).resolve()
-            if not png.is_relative_to(store.folder(item).resolve()) or file_sha(png)!=event['image_sha256']:raise ValueError('PNG source drift')
-            e=copy.deepcopy(event);dest=out/'inputs'/(event['image_sha256']+'.png');dest.parent.mkdir(exist_ok=True)
-            if not dest.exists():dest.write_bytes(png.read_bytes())
-            if file_sha(dest)!=event['image_sha256']:raise ValueError('Frozen PNG drift')
-            e['local_png']=str(dest);grouped.setdefault(pid,[]).append(e)
+            edges=explanation_members(event.get('explanation_binding'))
+            if not edges:excluded.append({'event_id':event['event_id'],'reason':'no_valid_explanation_binding'});continue
+            for b in edges:
+                pid=b['paragraph_id']
+                if pid in holds:excluded.append({'event_id':event['event_id'],'paragraph_id':pid,'reason':'existing_source_hold'});continue
+                if paragraph_ids is not None and pid not in paragraph_ids:continue
+                asset=context['visual_assets'][event['asset_id']];png=(store.root/asset['image']).resolve()
+                if not png.is_relative_to(store.folder(item).resolve()) or file_sha(png)!=event['image_sha256']:raise ValueError('PNG source drift')
+                e=copy.deepcopy(event);dest=out/'inputs'/(event['image_sha256']+'.png');dest.parent.mkdir(exist_ok=True)
+                if not dest.exists():dest.write_bytes(png.read_bytes())
+                if file_sha(dest)!=event['image_sha256']:raise ValueError('Frozen PNG drift')
+                # A refinement case gets its exact edge, never the first edge of the page.
+                e['explanation_binding']=copy.deepcopy(b)
+                e['local_png']=str(dest);grouped.setdefault(pid,[]).append(e)
         cases=[]
         for pid,events in grouped.items():
             n=next(i for i,p in enumerate(visible) if str(p['index'])==pid)
@@ -228,7 +231,7 @@ def apply(store,plan,certificate,operation):
     item=plan['item'];actor=plan['actor'];request={'operation_id':operation,'version':plan['version'],'certificate_sha256':object_sha(certificate),
         'operations':[{'kind':'apply_transcript_corrections','id':r['case']['target_paragraph']['index']} for r in certificate['records']]}
     changed_ids={str(r['case']['target_paragraph']['index']) for r in certificate['records'] if verify_case_record(r)[0]}
-    target_groups={g['id'] for g in plan['groups'] if g.get('before_paragraph_id') in changed_ids or any(plan['explanation_bindings'].get(sid,{}).get('paragraph_id') in changed_ids for sid in g['member_ids'])}
+    target_groups={g['id'] for g in plan['groups'] if g.get('before_paragraph_id') in changed_ids or any(b['paragraph_id'] in changed_ids for sid in g['member_ids'] for b in explanation_members(plan['explanation_bindings'].get(sid)))}
     request['operations'] += [{'kind':'preserve_visual_slides','id':gid} for gid in sorted(target_groups)]
     with store.lock(item):
         prior=store.receipt(item,operation,actor,request)
@@ -250,13 +253,15 @@ def apply(store,plan,certificate,operation):
                 changes.append({'paragraph_id':pid,'old':old,'new':new,'edits':edits,'old_visible_sha256':text_sha(visible[pid]['text']),
                                 'new_visible_sha256':text_sha(postimage(visible[pid]['text'],edits))})
                 for sid,b in prior_bindings.items():
-                    if b['paragraph_id']!=pid:continue
-                    newb=copy.deepcopy(b);newb['text_sha256']=changes[-1]['new_visible_sha256']
-                    newb['provenance']={'basis':'reviewed_transcript_revision','certificate_sha256':object_sha(certificate),
-                        'operation_id':operation,'prior_binding_sha256':object_sha(b),'postimage_sha256':newb['text_sha256']}
+                    if not any(e['paragraph_id']==pid for e in explanation_members(b)):continue
+                    # Accumulate changes when several paragraphs use the same slide.
+                    current=updated['occurrences'][sid].get('explanation_binding',b)
+                    newb=renew_explanation(current,{pid:changes[-1]['new_visible_sha256']},lambda old,new: {
+                        'basis':'reviewed_transcript_revision','certificate_sha256':object_sha(certificate),
+                        'operation_id':operation,'prior_binding_sha256':object_sha(old),'postimage_sha256':new['text_sha256']})
                     updated['occurrences'][sid]['explanation_binding']=newb
                 for g in c['groups']:
-                    if g.get('before_paragraph_id')==pid or any(prior_bindings.get(sid,{}).get('paragraph_id')==pid for sid in g['member_ids']):preserved.add(g['id'])
+                    if g.get('before_paragraph_id')==pid or any(e['paragraph_id']==pid for sid in g['member_ids'] for e in explanation_members(prior_bindings.get(sid))):preserved.add(g['id'])
             for q in questions:issues.append({'id':object_sha([operation,pid,q])[:24],'paragraph_id':pid,'old':q['old'],'occurrence':q['occurrence'],'reason':q['reason'],'slide_event_ids':q['slide_event_ids'],'status':'observation' if repeated_filler_observation(visible[pid]['text'],q) else 'needs_human','model_decision':'needs_human','text_sha256':text_sha(postimage(visible[pid]['text'],edits))})
         if not changes and len(issues)==prior_issue_count:
             p=build_slide_material_package(store.root,item)
@@ -319,11 +324,10 @@ def valid_committed_revision(store,item,revision):
             if postimage(record['case']['target_paragraph']['text'],edits)!=visible[pid]['text']:return False
         prior=cert.get('prior_bindings') or {e['event_id']:e['explanation_binding'] for r in cert['records'] for e in r['case']['events']}
         for sid,old in prior.items():
-            pid=old['paragraph_id']
-            if pid not in changed:continue
-            expected=copy.deepcopy(old);expected['text_sha256']=changed[pid]['new_visible_sha256']
-            expected['provenance']={'basis':'reviewed_transcript_revision','certificate_sha256':object_sha(cert),'operation_id':operation,
-                'prior_binding_sha256':object_sha(old),'postimage_sha256':expected['text_sha256']}
+            if not any(e['paragraph_id'] in changed for e in explanation_members(old)):continue
+            expected=renew_explanation(old,{pid:v['new_visible_sha256'] for pid,v in changed.items()},lambda before,after: {
+                'basis':'reviewed_transcript_revision','certificate_sha256':object_sha(cert),'operation_id':operation,
+                'prior_binding_sha256':object_sha(before),'postimage_sha256':after['text_sha256']})
             if c['occurrences'][sid].get('explanation_binding')!=expected:return False
         return True
     except (OSError,ValueError,KeyError,TypeError,ReviewError):return False

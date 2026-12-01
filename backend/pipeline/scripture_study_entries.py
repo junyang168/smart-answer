@@ -1,0 +1,309 @@
+"""Compile a study passage from an applied argument unit and the chapter listening index.
+
+Replay a saved selection against current sources:
+  python -m backend.pipeline.scripture_study_entries selection.json chapter-audio.json output.json
+
+With --generate CALL_DIRECTORY the same command takes a unit scope, records a
+blind candidate request, and compiles its answer. Generation output belongs in
+a trial directory until its semantic selection has been evaluated.
+"""
+import argparse
+import json
+import re
+from collections import Counter, defaultdict
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from backend.bible_study.cuv import chapter
+from backend.pipeline.series_unit_reader import _read_unit_from_db
+
+
+class StudyEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    intro: str
+    verses: list[int] = Field(min_length=2, max_length=2)
+    positions: list[int] = Field(min_length=2, max_length=2)
+    nodes: list[str] = Field(min_length=1)
+    section: str
+    extension_of: str
+
+
+class Candidates(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entries: list[StudyEntry]
+
+
+def slide_outline(slide):
+    """Project the synchronized deck in teaching order; diagram assets retain attribution."""
+    outline = {key: slide[key] for key in ("at", "seconds", "title", "verses", "scriptures",
+                                           "inline_notes") if key in slide}
+    outline["points"] = [{key: point[key] for key in ("at", "text") if key in point}
+                         for point in slide.get("points", [])]
+    if slide.get("diagram"):
+        diagram = slide["diagram"]
+        outline["diagram"] = {k: diagram[k] for k in ("at", "title", "origin", "kind", "sha256")
+                              if k in diagram}
+    return outline
+
+
+def timed_deck(recording):
+    slides = recording.get("slides") or []
+    for index, slide in enumerate(slides):
+        page = slide_outline(slide)
+        if "seconds" not in page:
+            next_at = (slides[index + 1]["at"] if index + 1 < len(slides)
+                       else max(clip["end"] for clip in recording["stretches"]))
+            page["seconds"] = max(0, next_at - page["at"])
+        yield page
+
+
+def listening_outline(graph, audio, target):
+    """Keep parent and sibling order. Attach page evidence to runs overlapping the unit."""
+    positions = defaultdict(list)
+    for position, sentence in enumerate(graph["sentences"], 1):
+        positions[sentence["source_id"], sentence["text"]].append(position)
+    counts = Counter((r["transcript_id"], line["text"]) for section in audio["sections"]
+                     for r in section["sermons"] for line in r["transcript"])
+    parents = set()
+    run_anchors = {}
+    for section in audio["sections"]:
+        parent = section.get("unit_passage", section["passage"])
+        if parent == target:
+            parents.add(parent)
+        for recording in section["sermons"]:
+            anchors = []
+            for line in recording["transcript"]:
+                key = recording["transcript_id"], line["text"]
+                if counts[key] == 1 and len(positions.get(key, ())) == 1:
+                    anchors.append((line["at"], positions[key][0]))
+            if anchors:
+                parents.add(parent)
+                run_anchors[section["passage"], recording["source_id"]] = anchors
+    outline = []
+    for section in audio["sections"]:
+        parent = section.get("unit_passage", section["passage"])
+        if parent not in parents:
+            continue
+        run = {k: section[k] for k in ("unit_id", "unit_passage", "unit_label", "sub_unit_id",
+                                      "label", "continued", "passage") if k in section}
+        run["recordings"] = []
+        for recording in section["sermons"]:
+            if not recording.get("media_url"):
+                continue
+            anchors = run_anchors.get((section["passage"], recording["source_id"]), [])
+            detail = {"source": recording["transcript_id"], "recording": recording["source_id"],
+                      "stretches": recording["stretches"], "slides": []}
+            for page in timed_deck(recording):
+                page_end = page["at"] + page["seconds"]
+                page["matched_positions"] = [pos for t, pos in anchors if page["at"] <= t < page_end]
+                detail["slides"].append(page)
+            run["recordings"].append(detail)
+        outline.append(run)
+    return outline
+
+
+def extract_entries(spec, graph, audio, verses, client):
+    """Generate a blind candidate, with no reference labels or previously selected ranges."""
+    from backend.pipeline.chapter_slide_claims import digest
+
+    passage = f"{spec['book'].lower()}-{spec['chapter']}-{spec['first_verse']}-{spec['last_verse']}"
+    sections = listening_outline(graph, audio, passage)
+    packet = {
+        "target": {str(v): verses[str(v)] for v in range(spec["first_verse"], spec["last_verse"] + 1)},
+        "unit_revision": graph["change_set_id"], "listening_version": audio["resume_version"],
+        "sections": sections, "nodes": graph["nodes"], "edges": graph["edges"],
+        "question_states": graph.get("question_states", []),
+        "sentences": [{"position": i, "source": s["source_id"], "time": s.get("time"), "text": s["text"]}
+                      for i, s in enumerate(graph["sentences"], 1)],
+    }
+    prompt = (
+        "先讀聆聽大單元、子單元、播放段 passage 及 continued 的關係，再依序讀段內同步投影片的標題、"
+        "要點、經節、引文、註解和圖解來源。matched_positions 是與單元口述逐字相符的定位線索。"
+        "先沿用這個大綱判斷哪些頁共同展開同一題，再從論證與原句驗證主解經文、起點與收束。"
+        "換頁、投影片中的要點及旁證本身不構成新入口。來自他講或編輯整理的圖只作導航，"
+        "頁面用語不能當作本講原話。輸出 section 使用實際播放段的 passage（包括續講），"
+        "一個 section 可有多題。只提一句或單獨聽不懂的論據留在主題內，不另設入口。"
+        "先定主解起訖節 verses、同講口述的首末句序號 positions 和依據的 nodes，再擬繁體中文短題 title。"
+        "可獨立理解且實際回答的原問題可摘用，其餘用中性主題。intro 給一句從經文出發的聆聽線索。"
+        "只作延伸的題列在主題之後，以 extension_of 指向先前的 id，其餘填空字串。無合適講解可回空。"
+    )
+    answer = client.generate_json(prompt, json.dumps(packet, ensure_ascii=False), Candidates.model_json_schema())
+    rows = Candidates.model_validate(answer).model_dump()["entries"]
+    return {**spec, "entries": rows, "index_version": audio["resume_version"],
+            "candidate_origin": client.model, "request_packet_sha256": digest(packet)}
+
+
+def boundary(sentences, position, transcript, *, edge):
+    """Match complete indexed lines. A combined line has only its two outer timestamps."""
+    index = position - 1
+    sentence = sentences[index]
+    matches = []
+    for i, line in enumerate(transcript):
+        if line['text'] == sentence['text']:
+            matches.append((i, index, index + 1))
+            continue
+        parts = [part for part in line['text'].splitlines() if part.strip()]
+        for offset, part in enumerate(parts):
+            if part != sentence['text']:
+                continue
+            start = index - offset
+            stop = start + len(parts)
+            if start < 0 or stop > len(sentences):
+                continue
+            if (edge == 'start' and offset != 0) or (edge == 'end' and offset != len(parts) - 1):
+                continue
+            if all(s['source_id'] == sentence['source_id'] and s['text'] == text
+                   for s, text in zip(sentences[start:stop], parts)):
+                matches.append((i, start, stop))
+    if len(matches) > 1:
+        def has_context(match):
+            i, start, stop = match
+            for j, k in ((start - 1, i - 1), (stop, i + 1)):
+                if 0 <= j < len(sentences) and 0 <= k < len(transcript):
+                    neighbor = sentences[j]
+                    if neighbor['source_id'] == sentence['source_id'] and neighbor['text'] == transcript[k]['text']:
+                        return True
+            return False
+        matches = [match for match in matches if has_context(match)]
+    if len(matches) != 1:
+        raise ValueError(f"unresolved source sentence {sentence['sentence_id']}")
+    return transcript[matches[0][0]]
+
+
+def playback_segments(recording, start, end):
+    """Intersect the entry with this recording's normal listening playlist, in playlist order."""
+    segments = [[max(start, clip['start']), min(end, clip['end'])]
+                for clip in recording['stretches']
+                if not clip.get('left_out') and max(start, clip['start']) < min(end, clip['end'])]
+    if (not segments or segments[0][0] != start or segments[-1][1] != end
+            or any(prev[1] > following[0] for prev, following in zip(segments, segments[1:]))):
+        raise ValueError('entry boundaries do not match the listening playlist')
+    return segments
+
+
+def compile_passage(selection, graph, audio, verses, *, candidate=False):
+    if graph['change_set_id'] != selection['unit_revision'] or audio['passage'] != selection['audio_passage']:
+        raise ValueError('argument unit or listening chapter changed')
+    if selection.get('index_version', audio['resume_version']) != audio['resume_version']:
+        raise ValueError('listening index changed')
+    sentences = graph['sentences']
+    sections = {s['passage']: s for s in audio['sections']}
+    body_versions = {s['source_id']: s['body_sha256'] for s in graph.get('sources', [])}
+    from backend.pipeline.chapter_slide_claims import digest
+
+    result = []
+    prior_ids = set()
+
+    def compile_entry(row):
+        first, last = row['positions']
+        if not 1 <= first <= last <= len(sentences):
+            raise ValueError('invalid source sentence range')
+        if not row['nodes'] or set(row['nodes']) - graph['nodes'].keys():
+            raise ValueError('missing argument node')
+        if any(not any(first <= p <= last for p in graph['nodes'][node].get('at', [])) for node in row['nodes']):
+            raise ValueError('cited node outside selected sentences')
+        source = sentences[first-1]['source_id']
+        if any(s['source_id'] != source for s in sentences[first-1:last]):
+            raise ValueError('entry spans multiple recordings')
+        start_verse, end_verse = row['verses']
+        if not selection['first_verse'] <= start_verse <= end_verse <= selection['last_verse']:
+            raise ValueError('verse outside passage')
+        if row['id'] in prior_ids or (row.get('extension_of') and row['extension_of'] not in prior_ids):
+            raise ValueError('duplicate entry or missing parent')
+        section = sections.get(row['section'])
+        if not section:
+            raise ValueError('unknown listening section')
+        recordings = [r for r in section['sermons'] if r['transcript_id'] == source and r.get('media_url')]
+        if len(recordings) != 1:
+            raise ValueError('no unique playable recording')
+        recording = recordings[0]
+        start = boundary(sentences, first, recording['transcript'], edge='start')['at']
+        end = boundary(sentences, last, recording['transcript'], edge='end')['end']
+        segments = playback_segments(recording, start, end)
+        if row.get('segments', segments) != segments:
+            raise ValueError('listening segments changed')
+        if len(segments) > 1:
+            # A citation in an omitted passage cannot support what the listener hears.
+            def audible(position):
+                if not first <= position <= last:
+                    return False
+                try:
+                    line = boundary(sentences, position, recording['transcript'], edge='inside')
+                except ValueError:
+                    return False
+                return any(lo <= line['at'] < line['end'] <= hi for lo, hi in segments)
+
+            if any(not any(audible(p) for p in graph['nodes'][n]['at']) for n in row['nodes']):
+                raise ValueError('cited node has no verified sentence in the audible segments')
+        pages = [page for page in timed_deck(recording)
+                 if any(page['at'] < hi and page['at'] + page['seconds'] > lo for lo, hi in segments)]
+        structure = {k: section[k] for k in ("unit_id", "unit_passage", "unit_label", "sub_unit_id",
+                                            "continued", "passage", "label") if k in section}
+        outline_sha = digest([structure, pages])
+        if row.get('outline_sha256', outline_sha) != outline_sha:
+            raise ValueError('slide or listening outline changed')
+        return {
+            **row, 'source': source, 'listening_unit': structure,
+            **({'segments': segments} if len(segments) > 1 else {}),
+            'slide_refs': [{'at': slide['at'], 'title': slide['title']} for slide in pages],
+            'outline_sha256': outline_sha, 'recording': recording['source_id'],
+            'unit_label': re.sub(r"^\d+\.\d+\s+", "", section['label']),
+            'body_sha256': body_versions.get(source), 'audio_revision': recording.get('audio_revision'),
+            'at': start, 'end': end, 'sentence_ids': [sentences[i-1]['sentence_id'] for i in (first,last)],
+        }
+
+    rejected = []
+    for row in selection['entries']:
+        try:
+            result.append(compile_entry(row))
+        except ValueError as error:
+            if not candidate:
+                raise
+            rejected.append({'entry': row, 'reason': str(error)})
+            continue
+        prior_ids.add(row['id'])
+    compiled = {**selection, 'index_version': audio['resume_version'], 'entries': result,
+                'text': {str(v): verses[str(v)] for v in range(selection['first_verse'], selection['last_verse']+1)}}
+    if candidate:
+        compiled['rejected_entries'] = rejected
+    return compiled
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('selection', 'audio_index', 'output'):
+        parser.add_argument(name, type=Path)
+    parser.add_argument('--generate', metavar='CALL_DIRECTORY', type=Path,
+                        help='extract candidates from the unit with a recorded subscription request')
+    args = parser.parse_args()
+    selection = json.loads(args.selection.read_text())
+    audio = json.loads(args.audio_index.read_text())
+    graph = _read_unit_from_db(selection['series'], selection['unit'])
+    if not graph:
+        raise ValueError('published argument unit unavailable')
+    if graph['change_set_id'] != selection['unit_revision'] or audio['passage'] != selection['audio_passage']:
+        raise ValueError('selection scope does not match sources')
+    verses = chapter(selection['book'], selection['chapter'])
+    if args.generate:
+        from backend.pipeline.chapter_exposition import chapter_client
+        from backend.pipeline.chapter_slide_claims import RecordedClient
+        scope = {k: selection[k] for k in ('book', 'chapter', 'first_verse', 'last_verse', 'series',
+                                           'unit', 'unit_revision', 'audio_passage', 'slug', 'title')}
+        client = RecordedClient(chapter_client('gpt-6.1-sol'), args.generate, once=True)
+        selection = extract_entries(scope, graph, audio, verses, client)
+    compiled = compile_passage(selection, graph, audio, verses, candidate=bool(args.generate))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile('w', encoding='utf-8', dir=args.output.parent, delete=False) as tmp:
+        json.dump(compiled, tmp, ensure_ascii=False, indent=2)
+        tmp.write('\n')
+    Path(tmp.name).replace(args.output)
+
+
+if __name__ == '__main__':
+    from backend.bible_study.paths import load_env
+    load_env()
+    main()

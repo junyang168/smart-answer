@@ -64,6 +64,9 @@ function Listen() {
       initialSection={params.get("section") ?? undefined}
       initialRecording={params.get("recording") ?? undefined}
       initialTime={params.has("at") ? Number(params.get("at")) : undefined}
+      studyEnd={params.has("end") ? Number(params.get("end")) : undefined}
+      studySegments={params.get("segments") ?? undefined}
+      studyVersion={params.get("indexVersion") ?? undefined}
       unitPreview={params.get("units") === "1"}
     />
   );

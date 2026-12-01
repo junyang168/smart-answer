@@ -1,0 +1,516 @@
+{
+  "book": "MAT",
+  "chapter": 5,
+  "first_verse": 27,
+  "last_verse": 32,
+  "series": "2011-nysc-matthew-2",
+  "unit": "U05",
+  "unit_revision": "unit-argument-2011-nysc-matthew-2-U05-135cc7e55cb2",
+  "audio_passage": "mat-5-1-48",
+  "slug": "marriage",
+  "title": "心裡的意圖、離婚與再婚",
+  "index_version": "2b330ac93973158858ed5eddd924b208b308e5200b53b5ed063502faaa33e8d4",
+  "candidate_origin": "gpt-6.1-sol",
+  "request_packet_sha256": "bc6c9d2984bb04135d1a95e04116b63eec29a42c9ad83ac741ae9552e5be37ea",
+  "entries": [
+    {
+      "extension_of": "",
+      "id": "E01",
+      "intro": "從太五28的心裡姦淫，聽講者如何分辨追求的目的、決意犯罪與實際發生性關係。",
+      "nodes": [
+        "N38",
+        "N39",
+        "C038"
+      ],
+      "positions": [
+        486,
+        518
+      ],
+      "section": "mat-5-27-30-sub-5.3-run-3",
+      "title": "行淫的意圖與實際行為",
+      "verses": [
+        28,
+        28
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）4",
+      "listening_unit": {
+        "unit_id": "5",
+        "unit_passage": "mat-5-27-30",
+        "unit_label": "Unit 5 · 太5:27–30 · 淫念、意圖與行動",
+        "sub_unit_id": "5.3",
+        "continued": false,
+        "passage": "mat-5-27-30-sub-5.3-run-3",
+        "label": "5.3 意圖與實際行為的問答"
+      },
+      "slide_refs": [
+        {
+          "at": 3246.57,
+          "title": "追求行動與目的"
+        },
+        {
+          "at": 3318.99,
+          "title": "意圖有罪與實行的差別"
+        }
+      ],
+      "outline_sha256": "a524322afb24b303b74a1cf411c6131d26b726592aff17fd2b3c4e2c5c7d5543",
+      "recording": "SRC-nysc_2011_2_4-350483ada799",
+      "unit_label": "意圖與實際行為的問答",
+      "body_sha256": "31f6e7bcfe0a348918661a503f7689cb8d09a5722d1ee14d33d5f0d6cf9b1fac",
+      "audio_revision": "3e4b43820eb37aff200eb2a46703e4b4cdd788481fcc796b838d7481f74c5a20",
+      "at": 3250.57,
+      "end": 3474.7,
+      "sentence_ids": [
+        "S0012#486",
+        "S0012#518"
+      ]
+    },
+    {
+      "extension_of": "",
+      "id": "E03",
+      "intro": "從太五32的休妻教導，聽講者如何連同保羅對未信配偶離去的處理，說明婚姻原則與離婚的兩難。",
+      "nodes": [
+        "C002",
+        "C003",
+        "C004",
+        "C005",
+        "C006",
+        "C007",
+        "C008",
+        "N3",
+        "N4",
+        "N5",
+        "N6",
+        "N8",
+        "N9"
+      ],
+      "positions": [
+        2,
+        176
+      ],
+      "section": "mat-5-31-32-sub-6.1-run-1",
+      "title": "婚姻原則與離婚的兩難",
+      "verses": [
+        31,
+        32
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）4",
+      "listening_unit": {
+        "unit_id": "6",
+        "unit_passage": "mat-5-31-32",
+        "unit_label": "Unit 6 · 太5:31–32 · 離婚與再婚",
+        "sub_unit_id": "6.1",
+        "continued": false,
+        "passage": "mat-5-31-32-sub-6.1-run-1",
+        "label": "6.1 婚姻原則與離婚"
+      },
+      "segments": [
+        [
+          62.0,
+          378.05
+        ],
+        [
+          621.0,
+          1283.1
+        ]
+      ],
+      "slide_refs": [
+        {
+          "at": 60.0,
+          "title": "婚姻原則與實際處境"
+        },
+        {
+          "at": 161.0,
+          "title": "未婚者的信仰考量"
+        },
+        {
+          "at": 222.0,
+          "title": "與未信配偶的婚約"
+        },
+        {
+          "at": 359.0,
+          "title": "離婚與避不開的惡"
+        },
+        {
+          "at": 621.0,
+          "title": "離婚與避不開的惡"
+        },
+        {
+          "at": 693.1,
+          "title": "彼得在衝突中的選擇"
+        },
+        {
+          "at": 793.1,
+          "title": "喇合選小惡的聖經例證"
+        },
+        {
+          "at": 983.04,
+          "title": "如何分辨大惡小惡"
+        },
+        {
+          "at": 1076.47,
+          "title": "孩子可能有問題時"
+        },
+        {
+          "at": 1266.5,
+          "title": "（續）婚姻與離婚處境"
+        }
+      ],
+      "outline_sha256": "6e8154a852108e35972e197d508833dcee0bda18fda46f508812a1bda122da4c",
+      "recording": "SRC-nysc_2011_2_4-350483ada799",
+      "unit_label": "婚姻原則與離婚",
+      "body_sha256": "31f6e7bcfe0a348918661a503f7689cb8d09a5722d1ee14d33d5f0d6cf9b1fac",
+      "audio_revision": "3e4b43820eb37aff200eb2a46703e4b4cdd788481fcc796b838d7481f74c5a20",
+      "at": 62.0,
+      "end": 1283.1,
+      "sentence_ids": [
+        "S0002#002",
+        "S0005#176"
+      ]
+    },
+    {
+      "extension_of": "E03",
+      "id": "E06",
+      "intro": "從太五32的離婚教導，對照耶穌所說的起初與心硬，聽講者如何區分終身婚姻原則和實際處境。",
+      "nodes": [
+        "N26",
+        "C027",
+        "C026",
+        "N27",
+        "C028"
+      ],
+      "positions": [
+        315,
+        336
+      ],
+      "section": "mat-5-31-32-sub-6.1-run-1",
+      "title": "既然婚姻是一輩子的，摩西為什麼准許休妻？",
+      "verses": [
+        32,
+        32
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）4",
+      "listening_unit": {
+        "unit_id": "6",
+        "unit_passage": "mat-5-31-32",
+        "unit_label": "Unit 6 · 太5:31–32 · 離婚與再婚",
+        "sub_unit_id": "6.1",
+        "continued": false,
+        "passage": "mat-5-31-32-sub-6.1-run-1",
+        "label": "6.1 婚姻原則與離婚"
+      },
+      "slide_refs": [
+        {
+          "at": 2193.62,
+          "title": "終身婚姻的理想原則"
+        },
+        {
+          "at": 2279.87,
+          "title": "心硬帶來離婚的兩難"
+        }
+      ],
+      "outline_sha256": "8bf601b0a69f4e6700469cbb8d4196b50c3d7b5a123d966761968a74572f9c0f",
+      "recording": "SRC-nysc_2011_2_4-350483ada799",
+      "unit_label": "婚姻原則與離婚",
+      "body_sha256": "31f6e7bcfe0a348918661a503f7689cb8d09a5722d1ee14d33d5f0d6cf9b1fac",
+      "audio_revision": "3e4b43820eb37aff200eb2a46703e4b4cdd788481fcc796b838d7481f74c5a20",
+      "at": 2193.62,
+      "end": 2328.87,
+      "sentence_ids": [
+        "S0009#315",
+        "S0009#336"
+      ]
+    },
+    {
+      "extension_of": "",
+      "id": "E07",
+      "intro": "從太五32的「叫她作淫婦」出發，聽講者如何以被休女子的生計、耶穌的稱謂及休書背景論證再婚。",
+      "nodes": [
+        "N14",
+        "N15",
+        "C001",
+        "N1",
+        "N2",
+        "C015",
+        "N16",
+        "N17",
+        "C016",
+        "N18",
+        "C017",
+        "N19",
+        "C014",
+        "C020",
+        "N24"
+      ],
+      "positions": [
+        179,
+        266
+      ],
+      "section": "mat-5-31-32-sub-6.2-run-2",
+      "title": "離婚後可以再婚嗎？",
+      "verses": [
+        31,
+        32
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）4",
+      "listening_unit": {
+        "unit_id": "6",
+        "unit_passage": "mat-5-31-32",
+        "unit_label": "Unit 6 · 太5:31–32 · 離婚與再婚",
+        "sub_unit_id": "6.2",
+        "continued": false,
+        "passage": "mat-5-31-32-sub-6.2-run-2",
+        "label": "6.2 再婚的經文與背景"
+      },
+      "slide_refs": [
+        {
+          "at": 1283.1,
+          "title": "離婚後再婚的問題"
+        },
+        {
+          "at": 1384.69,
+          "title": "被休女子的生計"
+        },
+        {
+          "at": 1432.69,
+          "title": "休妻與再婚的背景"
+        },
+        {
+          "at": 1535.69,
+          "title": "耶穌承認再婚"
+        },
+        {
+          "at": 1674.69,
+          "title": "再婚的許可與例外"
+        },
+        {
+          "at": 1835.69,
+          "title": "教會對再婚者的責任"
+        }
+      ],
+      "outline_sha256": "586dd54e9fb749c87f05e8ecb9b5776033ec6c1c01c25468285e0194f4bd563b",
+      "recording": "SRC-nysc_2011_2_4-350483ada799",
+      "unit_label": "再婚的經文與背景",
+      "body_sha256": "31f6e7bcfe0a348918661a503f7689cb8d09a5722d1ee14d33d5f0d6cf9b1fac",
+      "audio_revision": "3e4b43820eb37aff200eb2a46703e4b4cdd788481fcc796b838d7481f74c5a20",
+      "at": 1287.1,
+      "end": 1896.69,
+      "sentence_ids": [
+        "S0006#179",
+        "S0007#266"
+      ]
+    },
+    {
+      "extension_of": "E07",
+      "id": "E08",
+      "intro": "從休妻另娶被稱為姦淫的經文，延伸聽講者如何回應離婚與再婚能否分開，以及古今生活條件的差異。",
+      "nodes": [
+        "N28",
+        "N21",
+        "N22",
+        "C019",
+        "N23"
+      ],
+      "positions": [
+        346,
+        368
+      ],
+      "section": "mat-5-31-32-sub-6.2-run-2",
+      "title": "離婚與再婚的古今處境",
+      "verses": [
+        32,
+        32
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）4",
+      "listening_unit": {
+        "unit_id": "6",
+        "unit_passage": "mat-5-31-32",
+        "unit_label": "Unit 6 · 太5:31–32 · 離婚與再婚",
+        "sub_unit_id": "6.2",
+        "continued": false,
+        "passage": "mat-5-31-32-sub-6.2-run-2",
+        "label": "6.2 再婚的經文與背景"
+      },
+      "slide_refs": [
+        {
+          "at": 2385.72,
+          "title": "（續）婚姻原則與離婚處境"
+        },
+        {
+          "at": 2444.03,
+          "title": "（續）再婚與古今處境"
+        }
+      ],
+      "outline_sha256": "62d2fee14d2712919bd6c610e90392d0fbc032f4a3456eb6940b2d85262b5dbb",
+      "recording": "SRC-nysc_2011_2_4-350483ada799",
+      "unit_label": "再婚的經文與背景",
+      "body_sha256": "31f6e7bcfe0a348918661a503f7689cb8d09a5722d1ee14d33d5f0d6cf9b1fac",
+      "audio_revision": "3e4b43820eb37aff200eb2a46703e4b4cdd788481fcc796b838d7481f74c5a20",
+      "at": 2385.72,
+      "end": 2531.54,
+      "sentence_ids": [
+        "S0010#346",
+        "S0010#368"
+      ]
+    },
+    {
+      "extension_of": "",
+      "id": "E09",
+      "intro": "從太五32的「也是犯姦淫」，聽講者如何區分再婚之初的性關係與正式成為夫妻後的婚姻。",
+      "nodes": [
+        "N29",
+        "C029",
+        "N31",
+        "N30"
+      ],
+      "positions": [
+        373,
+        394
+      ],
+      "section": "mat-5-31-32-sub-6.2-run-2",
+      "title": "再婚與持續姦淫的分別",
+      "verses": [
+        32,
+        32
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）4",
+      "listening_unit": {
+        "unit_id": "6",
+        "unit_passage": "mat-5-31-32",
+        "unit_label": "Unit 6 · 太5:31–32 · 離婚與再婚",
+        "sub_unit_id": "6.2",
+        "continued": false,
+        "passage": "mat-5-31-32-sub-6.2-run-2",
+        "label": "6.2 再婚的經文與背景"
+      },
+      "slide_refs": [
+        {
+          "at": 2444.03,
+          "title": "（續）再婚與古今處境"
+        },
+        {
+          "at": 2538.87,
+          "title": "再婚與持續姦淫的分別"
+        }
+      ],
+      "outline_sha256": "2912dc136baffd618bdd1328affbc315031f9fcc937c39ade0928c14d5959b28",
+      "recording": "SRC-nysc_2011_2_4-350483ada799",
+      "unit_label": "再婚的經文與背景",
+      "body_sha256": "31f6e7bcfe0a348918661a503f7689cb8d09a5722d1ee14d33d5f0d6cf9b1fac",
+      "audio_revision": "3e4b43820eb37aff200eb2a46703e4b4cdd788481fcc796b838d7481f74c5a20",
+      "at": 2538.87,
+      "end": 2688.95,
+      "sentence_ids": [
+        "S0010#373",
+        "S0010#394"
+      ]
+    },
+    {
+      "extension_of": "E07",
+      "id": "E10",
+      "intro": "從休妻與再婚的教導，延伸聽一位離婚姊妹事奉的經歷，分辨離婚責任、當地接納與工作效果。",
+      "nodes": [
+        "N25",
+        "C021",
+        "C022"
+      ],
+      "positions": [
+        267,
+        314
+      ],
+      "section": "mat-5-31-32-sub-6.3-run-3",
+      "title": "離婚者的事奉與處境",
+      "verses": [
+        32,
+        32
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）4",
+      "listening_unit": {
+        "unit_id": "6",
+        "unit_passage": "mat-5-31-32",
+        "unit_label": "Unit 6 · 太5:31–32 · 離婚與再婚",
+        "sub_unit_id": "6.3",
+        "continued": false,
+        "passage": "mat-5-31-32-sub-6.3-run-3",
+        "label": "6.3 婚姻處境、悔改與事奉"
+      },
+      "slide_refs": [
+        {
+          "at": 1896.69,
+          "title": "離婚姊妹回台事奉的處境"
+        },
+        {
+          "at": 2067.59,
+          "title": "查明離婚緣由與事奉效果"
+        }
+      ],
+      "outline_sha256": "3e564eef01de44122ac78d856c541f7c9d1c12c272e8e1e9b9ca9b5393aebe5c",
+      "recording": "SRC-nysc_2011_2_4-350483ada799",
+      "unit_label": "婚姻處境、悔改與事奉",
+      "body_sha256": "31f6e7bcfe0a348918661a503f7689cb8d09a5722d1ee14d33d5f0d6cf9b1fac",
+      "audio_revision": "3e4b43820eb37aff200eb2a46703e4b4cdd788481fcc796b838d7481f74c5a20",
+      "at": 1896.69,
+      "end": 2193.62,
+      "sentence_ids": [
+        "S0008#267",
+        "S0008#314"
+      ]
+    },
+    {
+      "extension_of": "E07",
+      "id": "E11",
+      "intro": "從再婚的討論，延伸聽講者如何評估離婚責任、真實悔改，以及未婚姊妹能否接受對方的婚史。",
+      "nodes": [
+        "C030",
+        "C031",
+        "C032"
+      ],
+      "positions": [
+        395,
+        408
+      ],
+      "section": "mat-5-31-32-sub-6.3-run-3",
+      "title": "未婚姊妹與離婚男子結婚的考量",
+      "verses": [
+        32,
+        32
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）4",
+      "listening_unit": {
+        "unit_id": "6",
+        "unit_passage": "mat-5-31-32",
+        "unit_label": "Unit 6 · 太5:31–32 · 離婚與再婚",
+        "sub_unit_id": "6.3",
+        "continued": false,
+        "passage": "mat-5-31-32-sub-6.3-run-3",
+        "label": "6.3 婚姻處境、悔改與事奉"
+      },
+      "slide_refs": [
+        {
+          "at": 2688.95,
+          "title": "再婚須看悔改與心理接受"
+        }
+      ],
+      "outline_sha256": "a45a4f00a95a33701f7d939be02afca6daa04235ce39d77fdee7d1c2d2f09bf3",
+      "recording": "SRC-nysc_2011_2_4-350483ada799",
+      "unit_label": "婚姻處境、悔改與事奉",
+      "body_sha256": "31f6e7bcfe0a348918661a503f7689cb8d09a5722d1ee14d33d5f0d6cf9b1fac",
+      "audio_revision": "3e4b43820eb37aff200eb2a46703e4b4cdd788481fcc796b838d7481f74c5a20",
+      "at": 2688.95,
+      "end": 2786.39,
+      "sentence_ids": [
+        "S0011#395",
+        "S0011#408"
+      ]
+    }
+  ],
+  "text": {
+    "27": "「你們聽見有話說：『不可姦淫。』",
+    "28": "只是我告訴你們，凡看見婦女就動淫念的，這人心裏已經與她犯姦淫了。",
+    "29": "若是你的右眼叫你跌倒，就剜出來丟掉，寧可失去百體中的一體，不叫全身丟在地獄裏。",
+    "30": "若是右手叫你跌倒，就砍下來丟掉，寧可失去百體中的一體，不叫全身下入地獄。」",
+    "31": "「又有話說：『人若休妻，就當給她休書。』",
+    "32": "只是我告訴你們，凡休妻的，若不是為淫亂的緣故，就是叫她作淫婦了；人若娶這被休的婦人，也是犯姦淫了。」"
+  },
+  "selection_origin": "model_candidate_with_source_review",
+  "model_answer_sha256": "02697874d2b4a0af04078fc54d5d27e4fb904a31d8f5341c0811f085ec6d144a"
+}
