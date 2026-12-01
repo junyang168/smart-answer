@@ -427,13 +427,19 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
     for rid, entry in index.items():
         for cid in entry["claims"]:
             steps_of.setdefault(cid, set()).add(rid)
-    # A series unit argument link (N1 illustrates C002) is an evidence step of C002 that
-    # carries N1 itself; a point on that link presents N1 too (#921: 「第一例：潔淨長痲瘋的人」
-    # sourced edge-1 was reported as nothing presenting N1).
+    # A series unit argument (#921) gives the same thing two IDs: a node (N1) and the link
+    # that carries it (edge-1, N1 illustrates C002). A point usually presents a node together
+    # with the node it directly supports, answers or illustrates, and names only one of them
+    # (U03: 「人子連枕頭之處也沒有，跟隨前要算清代價」 named C002 while he told the scribe, N1).
+    # So for these outlines a point on the node, a directly linked node, or a link between
+    # them presents it.
+    near: dict[str, set] = {}
     for claim in context.get("claims", []):
         for step in claim["evidence_steps"]:
-            if step.get("source_node_id") and step.get("evidence_step_id"):
-                steps_of.setdefault(step["source_node_id"], set()).add(step["evidence_step_id"])
+            source, rid = step.get("source_node_id"), step.get("evidence_step_id")
+            if source and rid:
+                for node in (source, claim["claim_id"]):
+                    near.setdefault(node, set()).update({source, claim["claim_id"], rid})
     reported = set()
     stated = {c['claim_id']: c['stated'] for c in context.get('claims', [])
               if isinstance(c.get('stated'), str) and c['stated'].startswith('S')}
@@ -443,6 +449,12 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
         if slide is None or at in reported:
             continue
         related = {rid} | entry["claims"] | {r for cid in entry["claims"] for r in steps_of.get(cid, ())}
+        if near:
+            nodes = entry["claims"] | ({rid} if rid in near else set())
+            nodes |= {step["source_node_id"] for claim in context["claims"] for step in claim["evidence_steps"]
+                      if step.get("evidence_step_id") == rid and step.get("source_node_id")}
+            linked = set().union(*(near.get(node, set()) for node in nodes)) if nodes else set()
+            related |= linked | {r for node in linked for r in steps_of.get(node, ())}
         if readings.get(rid):
             shown = [parse_reference(item["slug"]) for item in slide.get("scriptures", [])]
             if all(any(chapter_slides.scripture_covers(ref, wanted) for ref in shown)
