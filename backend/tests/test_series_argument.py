@@ -167,3 +167,26 @@ def test_a_claim_cannot_be_both_an_answer_and_a_refutation():
     with pytest.raises(ValueError, match="one series node only"):
         check_refutations(r, question, sentences, claims, positions,
                           {"answers": [{"part": "P1", "existing_claim": "U09/C001"}]})
+
+
+def test_a_part_may_have_two_answers_from_two_places():
+    import pytest
+    from backend.pipeline.series_argument import check_answers, series_nodes
+    sentences = {"U07#1": {"source_id": "L1", "unit": "U07", "text": "x"},
+                 "U11#1": {"source_id": "L2", "unit": "U11", "text": "y"}}
+    claims = {"U07/C019": {"unit": "U07", "statement": "a", "at": ["U07#1"]},
+              "U11/C018": {"unit": "U11", "statement": "b", "at": ["U11#1"]}}
+    question = {"parts": [{"id": "P1", "statement": "q1"}, {"id": "P2", "statement": "q2"}]}
+    two = {"answers": [{"part": "P2", "existing_claim": "U11/C018", "statement": "b", "at": ["U11#1"]},
+                       {"part": "P1", "existing_claim": "U07/C019", "statement": "a", "at": ["U07#1"]},
+                       {"part": "P1", "existing_claim": "U11/C018", "statement": "b", "at": ["U11#1"]}], "gaps": []}
+    with pytest.raises(ValueError, match="same Claim"):
+        check_answers(two, question, sentences, claims)
+    two["answers"][0] = {"part": "P2", "existing_claim": "", "statement": "c", "at": ["U07#1"]}
+    check_answers(two, question, sentences, claims)
+    nodes = series_nodes(question, two, {"refutations": []})
+    assert [(k, n["part"]) for k, n in nodes.items()] == [("A1", "P1"), ("A2", "P1"), ("A3", "P2")]
+    three = {"answers": two["answers"] + [{"part": "P1", "existing_claim": "", "statement": "d", "at": ["U07#1"]}],
+             "gaps": []}
+    with pytest.raises(ValueError, match="two at most"):
+        check_answers(three, question, sentences, claims)

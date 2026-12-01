@@ -56,10 +56,12 @@ ANSWERS = creation.schema("series_answers", {
     "gaps": creation.array(creation.object_schema({"description": TEXT, "at": IDS}))})
 ANSWERS_PROMPT = (
     "你是系列讲课的论证整理者。系列问题及其各部分已经定好，见question。这一步只回答："
-    "每一部分，教授在哪里亲口归结了答案。answers每部分恰好一条：找他归结这一部分答案的Claim，"
+    "每一部分，教授在哪里亲口归结了答案。answers每部分一条：找他归结这一部分答案的Claim，"
     "existing_claim填编号、statement照抄、at填它的句子；若他的归结句不在任何一条Claim里，existing_claim留空，"
     "照他的归结句写陈述，at填那几句，全部出自同一讲。选他最完整、最直接回答这一部分的那一次归结；"
     "问题由几个分句组成时（例如是否如此、因而是否那样），选同时回答各个分句的那一次，不选只答其中一句的；"
+    "他对这一部分的回答若分在两处讲、各讲一面（例：一处讲这是哪一种约，一处讲这约就是哪段经文的约），一条讲不全，"
+    "这一部分可以列两条，各写各的Claim，最多两条；一条能讲全，就只列一条。"
     "不要列理由，不要列他反驳的看法，那是后面的步骤。找不到他的归结，就在gaps说明，不要编。"
 ) + COMMON
 
@@ -241,8 +243,12 @@ def _own_words(x, sentences, claims, name):
 
 def check_answers(a, question, sentences, claims):
     parts = [p["id"] for p in question["parts"]]
-    if sorted(x["part"] for x in a["answers"]) != sorted(parts):
-        raise ValueError(f"need exactly one answer per part {parts}")
+    got = [x["part"] for x in a["answers"]]
+    if set(got) != set(parts) or any(got.count(p) > 2 for p in parts):
+        raise ValueError(f"need one answer per part {parts}, two at most when he states it in two places")
+    used = [x["existing_claim"] for x in a["answers"] if x["existing_claim"]]
+    if len(used) != len(set(used)):
+        raise ValueError("two answers reuse the same Claim")
     for x in a["answers"]:
         _own_words(x, sentences, claims, x["part"])
     for g in a["gaps"]:
@@ -270,11 +276,11 @@ def check_refutations(r, question, sentences, claims, positions, answers=None):
 
 
 def series_nodes(question, answers, refutations):
-    """A1 answers P1, A2 answers P2 ...; R1 ... as step 2b wrote them."""
+    """A1, A2 ... in part order (a part he answers in two places has two); R1 ... as step 2b wrote them."""
     nodes = {}
-    for i, p in enumerate(question["parts"], 1):
-        x = next(x for x in answers["answers"] if x["part"] == p["id"])
-        nodes[f"A{i}"] = dict(kind="answer", part=p["id"], existing_claim=x["existing_claim"],
+    ordered = [x for p in question["parts"] for x in answers["answers"] if x["part"] == p["id"]]
+    for i, x in enumerate(ordered, 1):
+        nodes[f"A{i}"] = dict(kind="answer", part=x["part"], existing_claim=x["existing_claim"],
                               statement=x["statement"], at=x["at"])
     for r in refutations["refutations"]:
         nodes[r["id"]] = dict(kind="refutation", existing_claim=r["existing_claim"],
