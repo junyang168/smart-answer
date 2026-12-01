@@ -12,7 +12,7 @@ from pathlib import Path
 from backend.pipeline.source_projection import project_script
 
 
-def _compile_recording(rows, projection, source_id, passage, unit_id, title, source_sha, verses):
+def _compile_recording(rows, projection, source_id, passage, unit_id, title, source_sha, verses, corrections=None):
     pieces = []
     positions = {}
     previous = (0, 0)
@@ -23,6 +23,10 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
             raise ValueError(f"Unknown or unordered paragraph: {source_id}/{paragraph}")
         raw = projection.spoken_rows[index - 1]
         start, end = raw.get("start_time"), raw.get("end_time")
+        if (fix := (corrections or {}).get(paragraph)):
+            if fix["was_end_time"] != end:
+                raise ValueError(f"Time correction does not match the source: {source_id}/{paragraph}")
+            end = fix["end_time"]
         if not all(isinstance(t, (int, float)) and math.isfinite(t) for t in (start, end)) or not 0 <= start < end:
             raise ValueError(f"Missing source timing: {source_id}/{paragraph}")
         text = raw["text"]
@@ -60,6 +64,25 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
                       for p in pieces],
     }
     return selection, positions
+
+
+def time_corrections(series_dir: Path, source_id: str) -> dict:
+    """Owner-ruled paragraph end times, kept beside the series and never written into the source.
+
+    `time-corrections.json`: {"corrections": [{"source_id", "paragraph", "was_end_time", "end_time",
+    "ruling"}]}. A correction applies only while the source still has `was_end_time`, and may only
+    move an end earlier, to or after the paragraph's own start."""
+    path = series_dir / "time-corrections.json"
+    if not path.is_file():
+        return {}
+    found = {}
+    for row in json.loads(path.read_text())["corrections"]:
+        if row["source_id"] != source_id:
+            continue
+        if not isinstance(row.get("ruling"), str) or not row["ruling"].strip() or row["end_time"] >= row["was_end_time"]:
+            raise ValueError(f"Invalid time correction: {source_id}/{row.get('paragraph')}")
+        found[row["paragraph"]] = row
+    return found
 
 
 def list_cases(argument: dict, positions: dict) -> list[dict]:
@@ -178,6 +201,7 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
         raise ValueError(f"No spoken material: {source_id}")
     selection, positions = _compile_recording(
         spoken, projection, source_id, passage, unit_id, unit["title"], sha, verses,
+        corrections=time_corrections(series_dir, source_id),
     )
 
     def anchors(at):

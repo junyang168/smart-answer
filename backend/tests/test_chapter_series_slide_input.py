@@ -240,3 +240,18 @@ def test_links_cut_at_a_recording_edge_are_restored_for_the_alignment_check():
     assert argument_alignment(cut, [slide]) != []
     whole = {**cut, "argument_links": [["C10", "C5"], ["C10", "N18"]]}
     assert argument_alignment(whole, [slide]) == []
+
+
+def test_an_owner_ruled_end_time_applies_only_to_the_source_it_was_ruled_on(tmp_path):
+    import json
+    import pytest
+    from backend.pipeline.chapter_series_slide_input import time_corrections
+
+    row = {"source_id": "L", "paragraph": "S0015", "was_end_time": 3388.0, "end_time": 3170.0, "ruling": "負責人裁定"}
+    (tmp_path / "time-corrections.json").write_text(json.dumps({"corrections": [row]}))
+    assert time_corrections(tmp_path, "L")["S0015"]["end_time"] == 3170.0
+    assert time_corrections(tmp_path, "other") == {}
+    for bad in ({**row, "end_time": 3400.0}, {**row, "ruling": ""}):
+        (tmp_path / "time-corrections.json").write_text(json.dumps({"corrections": [bad]}))
+        with pytest.raises(ValueError):
+            time_corrections(tmp_path, "L")
