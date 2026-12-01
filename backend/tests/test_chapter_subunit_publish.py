@@ -123,6 +123,30 @@ def test_unbound_receipt_cannot_replace_a_published_subunit(prepared_subunit):
     assert pointer.read_bytes() == before
 
 
+def test_staff_preview_is_private_and_matches_the_published_player(prepared_subunit, tmp_path, monkeypatch):
+    data, passage, sub_id, plan, files = prepared_subunit
+    root = tmp_path / 'private-previews'
+    monkeypatch.setattr(chapter_subunit_publish, 'preview_root', lambda _: root)
+    pointer = chapter_listening_units.published_subunit_path(plan.parent, sub_id)
+    original = chapter_listening_units.build(data, passage)
+
+    ready = chapter_subunit_publish.publish(data, passage, sub_id, **files, preview=True)
+    assert ready['status'] == 'preview'
+    assert not pointer.exists() and chapter_listening_units.build(data, passage) == original
+    snapshot = json.loads((root / f"{ready['version']}.json").read_text())
+    assert snapshot['chapter'] == passage and snapshot['sub_unit'] == sub_id
+    assert len(snapshot['playback']['sections']) == 1
+    with pytest.raises(ValueError, match='differs from the saved preview'):
+        chapter_subunit_publish.publish(data, passage, sub_id, **files, apply=True, preview_version='0'*64)
+    assert not pointer.exists()
+
+    chapter_subunit_publish.publish(data, passage, sub_id, **files, apply=True, preview_version=ready['version'])
+    published = chapter_listening_units.build(data, passage)
+    assert snapshot['playback']['sections'] == [
+        section for section in published['sections'] if section['sub_unit_id'] == sub_id
+    ]
+
+
 def test_production_apply_requires_running_release(prepared_subunit, monkeypatch, tmp_path):
     data, passage, sub_id, plan, files = prepared_subunit
     monkeypatch.setattr(chapter_subunit_publish, '_PRODUCTION_DATA', data)

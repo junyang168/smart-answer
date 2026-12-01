@@ -82,6 +82,16 @@ type SeekRequest = {
   deadline: number;
 };
 
+export type ListeningIndex = {
+  sections: Section[];
+  section_aliases?: Record<string, string>;
+  source_aliases?: Record<string, string>;
+  unit_navigation?: boolean;
+  selection_preview?: boolean;
+  resume_version?: string;
+  ai_voice?: boolean;
+};
+
 export default function ChapterListener({
   passage,
   title,
@@ -94,6 +104,7 @@ export default function ChapterListener({
   studyVersion,
   studySegments,
   unitPreview = false,
+  reviewPreview,
 }: {
   passage: string;
   title: string;
@@ -106,6 +117,7 @@ export default function ChapterListener({
   studyVersion?: string;
   studySegments?: string;
   unitPreview?: boolean;
+  reviewPreview?: { version: string; index: ListeningIndex };
 }) {
   const [sections, setSections] = useState<Section[] | null>(null);
   const [unitNavigation, setUnitNavigation] = useState(unitPreview);
@@ -126,7 +138,7 @@ export default function ChapterListener({
   const [studyFinished, setStudyFinished] = useState(false);
   const bookmarkVersion = useRef("");
   const lastBookmarkSecond = useRef(-1);
-  const bookmarkKey = `wang-listening:${passage}:${source}:${unitPreview ? "units" : "chapter"}`;
+  const bookmarkKey = `wang-listening:${passage}:${source}:${reviewPreview?.version ?? (unitPreview ? "units" : "chapter")}`;
 
   useEffect(() => () => window.clearTimeout(seekTimer.current), []);
 
@@ -137,8 +149,11 @@ export default function ChapterListener({
     // 晚到的回應不算：開發模式下這個 effect 會跑兩次，第二次的回應若在錄音載入
     // 之後才到，會再設一次 pending，而 loadedmetadata 不會再來。
     let alive = true;
-    fetch(`/api/public/original-audio/${passage}?source=${encodeURIComponent(source)}${unitPreview ? "&units=true" : ""}`, { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : Promise.reject(response.status)))
+    const loading: Promise<ListeningIndex> = reviewPreview
+      ? Promise.resolve(reviewPreview.index)
+      : fetch(`/api/public/original-audio/${passage}?source=${encodeURIComponent(source)}${unitPreview ? "&units=true" : ""}`, { cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : Promise.reject(response.status)));
+    loading
       .then(async (data) => {
         if (!alive) return;
         const explicitPoint = initialTime !== undefined && Boolean(initialRecording);
@@ -188,7 +203,7 @@ export default function ChapterListener({
           studyBoundary.current = {stretch: lastClip.stretch, end: studyEnd};
         }
         // Historic source links outside the rebuilt scope retain their exact old recording.
-        if (!unitPreview && data.unit_navigation && explicitPoint && !ready.resumed) {
+        if (!reviewPreview && !unitPreview && data.unit_navigation && explicitPoint && !ready.resumed) {
           const response = await fetch(`/api/public/original-audio/${passage}?source=${encodeURIComponent(source)}&legacy=true`, {cache:"no-store"});
           if (!response.ok) throw new Error("無法定位這段原聲。");
           data = await response.json();
@@ -210,7 +225,7 @@ export default function ChapterListener({
     };
     // 只在進來時讀一次；換段由頁面自己處理，不重新讀。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [passage, unitPreview]);
+  }, [passage, unitPreview, reviewPreview]);
 
   // ---- 跳轉 ----------------------------------------------------------------
 
@@ -626,7 +641,7 @@ export default function ChapterListener({
     <div className={frame}>
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-stone-200 bg-white px-4 py-2 sm:px-6 lg:col-span-2 lg:min-h-16">
         <Link href={backHref} className="text-sm font-semibold text-amber-800 hover:text-amber-900">
-          <span aria-hidden="true">←</span> 本章總覽
+          <span aria-hidden="true">←</span> {reviewPreview ? "回到單元審閱" : "本章總覽"}
         </Link>
         <h1 className="font-serif text-lg font-bold">
           {title}
@@ -636,6 +651,7 @@ export default function ChapterListener({
               AI 朗讀
             </span>
           )}
+          {reviewPreview && <span className="ml-2 text-sm font-normal text-amber-800">待發布預覽</span>}
         </h1>
         {unitNavigation && <p className="w-full text-sm font-semibold text-stone-700 lg:hidden">
           {listeningTitle(sections[section]?.unit_label)}
