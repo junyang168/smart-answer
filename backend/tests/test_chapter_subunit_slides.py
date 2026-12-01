@@ -1,4 +1,6 @@
 """Slides per listening sub-unit (owner 2026-11-18: 「do it in sub unit」)."""
+import hashlib
+
 import pytest
 
 from backend.pipeline import chapter_slides
@@ -157,7 +159,8 @@ def test_same_one_shot_request_can_replay_but_cannot_dispatch_again(tmp_path):
     assert writer.calls == 2
 
 
-def test_subunit_semantic_rejection_is_reported_once(tmp_path, monkeypatch):
+@pytest.mark.parametrize("use_prepared", [False, True])
+def test_subunit_semantic_rejection_is_reported_once(tmp_path, monkeypatch, use_prepared):
     import json
     from backend.pipeline import chapter_slide_claims, chapter_subunit_slides as sub
     from backend.tests.test_chapter_slides import CHAPTER
@@ -201,8 +204,20 @@ def test_subunit_semantic_rejection_is_reported_once(tmp_path, monkeypatch):
     monkeypatch.setattr(sub.chapter_slide_point_timing, "prepare_record", prepare)
     monkeypatch.setattr(sub.chapter_slide_eval, "run_semantic_eval", evaluate)
     monkeypatch.setattr(sub.chapter_slide_eval, "semantic_eval_problems", lambda *a: ["missing coverage"])
+    prepared = None
+    if use_prepared:
+        lecture, selection = subunit_selection(plan(), CHAPTER.passage, "1.1")
+        prepared = (selection, {
+            "scope": "subunit", "lecture": lecture, "passage": CHAPTER.passage,
+            "transcript_sha256": selection["transcript_sha256"],
+            "decisions_sha256": hashlib.sha256(
+                json.dumps(selection, ensure_ascii=False, indent=1).encode()).hexdigest(),
+        })
+        plan_path.unlink()
+        monkeypatch.setattr(chapter_slide_claims, "compile_instance_context",
+                            lambda *a, **kw: pytest.fail("Prepared inputs must bypass database compilation"))
     for _ in range(2):
-        result = sub.run(tmp_path, CHAPTER.passage, "1.1", out, conn=None)
+        result = sub.run(tmp_path, CHAPTER.passage, "1.1", out, conn=None, prepared=prepared)
         assert result["status"] == "unresolved" and result["problems"] == ["missing coverage"]
     assert calls == ["plan", "generate", "diagram", "timing", "eval"]
 

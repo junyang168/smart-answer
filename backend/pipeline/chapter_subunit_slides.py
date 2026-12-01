@@ -77,15 +77,23 @@ def _client(model: str, calls: Path):
     return RecordedClient(chapter_exposition.chapter_client(model), calls, once=True)
 
 
-def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn,
-        opus_api_spend_root: Path | None = None) -> dict:
-    """Generate and review one sub-unit's slides in `out`; returns the outcome."""
-    from backend.pipeline.chapter_slide_claims import compile_instance_context
+def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
+        opus_api_spend_root: Path | None = None, prepared: tuple[dict, dict] | None = None) -> dict:
+    """Generate and review one sub-unit's slides in `out`."""
+    from backend.pipeline.chapter_slide_claims import compile_instance_context, validate_context
 
     chapter = CHAPTERS[passage]
-    plan = json.loads(plan_path(data_root, passage).read_text())
-    lecture, selection = subunit_selection(plan, passage, sub_id)
-    entry = next(e for e in plan["inputs"] if e["lecture"] == lecture)
+    if prepared is None:
+        plan = json.loads(plan_path(data_root, passage).read_text())
+        lecture, selection = subunit_selection(plan, passage, sub_id)
+        entry = next(e for e in plan["inputs"] if e["lecture"] == lecture)
+    else:
+        selection, prepared_context = prepared
+        lecture = selection["lecture"]
+        if selection["subunit"]["id"] != sub_id or selection["passage"] != passage:
+            raise ValueError("Prepared selection belongs to a different sub-unit")
+        if prepared_context.get("scope") != "subunit":
+            raise ValueError("Prepared context requires subunit scope")
     data = out / "data"
     selection_path = chapter_exposition.record_path(data, passage, lecture)
     selection_path.parent.mkdir(parents=True, exist_ok=True)
@@ -93,10 +101,20 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn,
         selection_path.write_text(json.dumps(selection, ensure_ascii=False, indent=1))
     elif json.loads(selection_path.read_text()) != selection:
         raise ValueError(f"{out} holds a different selection for {sub_id}; use a new directory")
+    if prepared is not None:
+        validate_context(prepared_context, passage, lecture, selection,
+                         chapter_exposition.file_sha256(selection_path))
     context_path = out / "claims-context.json"
     slides_path = chapter_slides.record_path(data, passage, lecture)
     if context_path.exists():
         context = json.loads(context_path.read_text())
+        if prepared is not None:
+            original = {k: v for k, v in context.items()
+                        if k not in {"diagram_spans", chapter_slide_arguments.PLAN_KEY}}
+            if original != prepared_context:
+                raise ValueError(f"{out} holds a different outline for {sub_id}")
+    elif prepared is not None:
+        context = dict(prepared_context)
     else:
         context = compile_instance_context(passage, lecture, data_base_dir=data, conn=conn,
                                            change_set_id=entry["changeset"])
@@ -161,16 +179,28 @@ def main() -> int:
     parser.add_argument("sub_unit", help="listening plan sub-unit id, e.g. 1.1")
     parser.add_argument("--out", type=Path, required=True, help="run directory for this sub-unit")
     parser.add_argument("--data-dir", type=Path, help="where the listening plan lives (read only)")
+    parser.add_argument("--series-dir", type=Path, help="series argument directory for the supplied unit ID")
+    parser.add_argument("--recording", help="source ID when the series unit spans multiple recordings")
     parser.add_argument("--opus-api-spend-root", type=Path, help="Use the billed Opus API for Eval")
     args = parser.parse_args()
     from backend.api.config import DATA_BASE_PATH
-    from backend.pipeline.argument_review import database_url
-    import psycopg
-
+    data_root = args.data_dir or Path(DATA_BASE_PATH)
     args.out.mkdir(parents=True, exist_ok=True)
-    with psycopg.connect(database_url()) as conn:
-        result = run(args.data_dir or Path(DATA_BASE_PATH), args.passage, args.sub_unit, args.out, conn=conn,
+    if args.series_dir:
+        from backend.pipeline.chapter_series_slide_input import compile_unit
+
+        prepared = compile_unit(args.series_dir, args.sub_unit, args.passage, source_id=args.recording)
+        result = run(data_root, args.passage, args.sub_unit, args.out, prepared=prepared,
                      opus_api_spend_root=args.opus_api_spend_root)
+    else:
+        import psycopg
+        from backend.pipeline.argument_review import database_url
+
+        if args.recording:
+            parser.error("--recording requires --series-dir")
+        with psycopg.connect(database_url()) as conn:
+            result = run(data_root, args.passage, args.sub_unit, args.out, conn=conn,
+                         opus_api_spend_root=args.opus_api_spend_root)
     (args.out / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result["status"] == "passed" else 1

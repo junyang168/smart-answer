@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import math
+import re
 from itertools import groupby
 from pathlib import Path
-import re
 
 from backend.pipeline.source_projection import project_script
 
 
-def _compile_recording(rows, projection, source_id, passage, unit_id, title, source_sha):
+def _compile_recording(rows, projection, source_id, passage, unit_id, title, source_sha, verses):
     pieces = []
     positions = {}
     previous = (0, 0)
@@ -55,71 +54,92 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
         "schema_version": "chapter_exposition_decisions_v1",
         "passage": passage, "lecture": source_id, "source_id": source_id,
         "transcript_file": f"{source_id}.json", "transcript_sha256": source_sha,
-        "subunit": {"id": unit_id, "title": title, "unit": passage},
-        "pieces": pieces,
-        "decisions": [{"id": p["id"], "keep": True, "verses": [passage], "kind": "釋經"}
+        "subunit": {"id": unit_id, "title": title, "unit": verses[0]},
+        "pieces": pieces, "claims_by_piece": {},
+        "decisions": [{"id": p["id"], "keep": True, "verses": verses, "kind": "釋經"}
                       for p in pieces],
     }
-    return {"source_id": source_id, "selection": selection, "sentence_positions": positions}
+    return selection, positions
 
 
-def compile_unit(series_dir: Path, unit_id: str, passage: str) -> dict:
-    """Verify frozen sources and retain the whole graph across recording changes."""
+def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str | None = None) -> tuple[dict, dict]:
+    """Return existing selection and outline inputs for one unit recording."""
+    from backend.api.scripture import reference_slugs
+    from backend.pipeline.chapter_slide_claims import OUTLINE_SCHEMA, claim_source_ranges
+
     if not re.fullmatch(r"U\d+", unit_id):
         raise ValueError(f"Invalid unit ID: {unit_id}")
     segmentation = json.loads((series_dir / "segmentation.json").read_bytes())
     unit = next((item for item in segmentation["units"] if item["unit_id"] == unit_id), None)
     if unit is None:
         raise ValueError(f"Unknown unit: {unit_id}")
+    verses = reference_slugs(unit["passage"].split("；", 1)[0].replace("–", "-"))
+    if not verses:
+        raise ValueError(f"Unrecognized unit passage: {unit['passage']}")
     saved = (series_dir / "units" / unit_id / "unit-argument.json").read_bytes()
     argument = json.loads(saved)
     sources = {row["source_id"]: row for row in segmentation["sources"]}
     expected = {row["source_id"]: row for row in argument["sources"]}
-    parts = []
-    seen = set()
-    for source_id, entries in groupby(enumerate(argument["sentences"], 1), key=lambda item: item[1]["source_id"]):
-        if source_id in seen or source_id not in sources or source_id not in expected:
-            raise ValueError(f"Unknown or repeated recording run: {source_id}")
-        seen.add(source_id)
-        descriptor = sources[source_id]
-        raw = Path(descriptor["file"]).read_bytes()
-        sha = hashlib.sha256(raw).hexdigest()
-        if sha != descriptor["sha256"] or sha != expected[source_id]["file_sha256"]:
-            raise ValueError(f"Bound source changed: {source_id}")
-        payload = json.loads(raw)
-        if "script" in payload:
-            projection = project_script(payload["script"])
-        else:
-            from backend.pipeline.argument_source import project_argument_source
+    if source_id is None:
+        if len(expected) != 1:
+            raise ValueError(f"Select a recording for unit: {unit_id}")
+        source_id = next(iter(expected))
+    if source_id not in sources or source_id not in expected:
+        raise ValueError(f"Unknown unit recording: {source_id}")
+    descriptor = sources[source_id]
+    raw = Path(descriptor["file"]).read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    if sha != descriptor["sha256"] or sha != expected[source_id]["file_sha256"]:
+        raise ValueError(f"Bound source changed: {source_id}")
+    payload = json.loads(raw)
+    if "script" in payload:
+        projection = project_script(payload["script"])
+    else:
+        from backend.pipeline.argument_source import project_argument_source
 
-            projection = project_argument_source(payload)
-        if projection.body_sha256 != expected[source_id]["body_sha256"]:
-            raise ValueError(f"Bound source body changed: {source_id}")
-        spoken = [entry for entry in entries if entry[1]["modality"] == "spoken"]
-        if not spoken:
-            raise ValueError(f"No spoken material: {source_id}")
-        parts.append(_compile_recording(spoken, projection, source_id, passage, unit_id, unit["title"], sha))
-    if seen != expected.keys() or not parts:
-        raise ValueError(f"Missing recording in unit: {unit_id}")
-    return {
-        "schema_version": "chapter-series-slide-input.v1",
-        "series_id": series_dir.name, "unit_id": unit_id, "title": unit["title"],
-        "source_passage": unit["passage"], "argument_sha256": hashlib.sha256(saved).hexdigest(),
-        "argument": argument, "parts": parts,
+        projection = project_argument_source(payload)
+    if projection.body_sha256 != expected[source_id]["body_sha256"]:
+        raise ValueError(f"Bound source body changed: {source_id}")
+    sentences = argument["sentences"]
+    spoken = [(i, row) for i, row in enumerate(sentences, 1)
+              if row["source_id"] == source_id and row["modality"] == "spoken"]
+    if not spoken:
+        raise ValueError(f"No spoken material: {source_id}")
+    selection, positions = _compile_recording(
+        spoken, projection, source_id, passage, unit_id, unit["title"], sha, verses,
+    )
+
+    def anchors(at):
+        if any(not 1 <= i <= len(sentences) for i in at):
+            raise ValueError(f"Invalid argument sentence position: {unit_id}")
+        return [{"fragment_id": sentences[i - 1]["sentence_id"], "quote": sentences[i - 1]["text"],
+                 "sentences": [positions[i]]} for i in at if i in positions]
+
+    claims = {}
+    single_recording = len(expected) == 1
+    for node_id, node in argument["nodes"].items():
+        own = anchors(node["at"])
+        claims[node_id] = {"claim_id": node_id, "group_id": unit_id, "kind": node["kind"],
+                           "statement": node["statement"], "parent": None,
+                           "stated": own[0]["sentences"][0] if own else "",
+                           "own_passages": own, "evidence_steps": []}
+    for i, edge in enumerate(argument["edges"], 1):
+        origin, target = claims[edge["from_id"]], claims[edge["to_id"]]
+        located = anchors(edge["at"])
+        if single_recording or located:
+            target["evidence_steps"].append({
+                "evidence_step_id": f"edge-{i}", "step_type": edge["relation"],
+                "source_node_id": origin["claim_id"], "statement": origin["statement"],
+                "reason": edge["reason"], "anchors": located,
+            })
+    context = {
+        "schema_version": OUTLINE_SCHEMA, "scope": "subunit", "passage": passage, "lecture": source_id,
+        "decisions_sha256": hashlib.sha256(json.dumps(selection, ensure_ascii=False, indent=1).encode()).hexdigest(),
+        "transcript_sha256": sha, "unit_argument_sha256": hashlib.sha256(saved).hexdigest(),
+        "groups": [{"group_id": unit_id, "title": unit["title"]}],
+        "claims": [claim for claim in claims.values()
+                   if single_recording or claim["own_passages"] or claim["evidence_steps"]],
+        "excluded": [],
     }
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("series_dir", type=Path)
-    parser.add_argument("unit")
-    parser.add_argument("passage")
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    packet = compile_unit(args.series_dir, args.unit, args.passage)
-    with args.output.open("x", encoding="utf-8") as handle:
-        json.dump(packet, handle, ensure_ascii=False, indent=2)
-
-
-if __name__ == "__main__":
-    main()
+    context["claim_source_ranges"] = claim_source_ranges(context, selection)
+    return selection, context

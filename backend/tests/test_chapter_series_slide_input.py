@@ -32,27 +32,40 @@ def saved_unit(tmp_path):
     }))
     (unit / "unit-argument.json").write_text(json.dumps({
         "sources": bindings, "sentences": sentences,
-        "nodes": {"C1": {"at": [2]}, "C2": {"at": [3]}},
-        "edges": [{"from_id": "C1", "to_id": "C2", "at": [2, 3]}],
+        "nodes": {"C1": {"at": [2], "kind": "claim", "statement": "乙句"},
+                  "C2": {"at": [3], "kind": "claim", "statement": "丙句"},
+                  "N1": {"at": [1], "kind": "example", "statement": "甲句"}},
+        "edges": [{"from_id": "C1", "to_id": "C2", "at": [2, 3],
+                   "relation": "supports", "reason": "第一堂支持第二堂"},
+                  {"from_id": "C1", "to_id": "N1", "at": [1, 2],
+                   "relation": "contextualizes", "reason": "背景"},
+                  {"from_id": "N1", "to_id": "C1", "at": [1],
+                   "relation": "illustrates", "reason": "例子"}],
     }))
     return tmp_path
 
 
 def test_cross_recording_keeps_unit_and_graph_while_localizing_slide_sentences(saved_unit):
-    packet = compile_unit(saved_unit, "U01", "mat-10-1-23")
-    first, second = packet["parts"]
-    assert [first["source_id"], second["source_id"]] == ["first", "second"]
-    assert first["sentence_positions"][2] == "S0002"
-    assert second["sentence_positions"][3] == "S0001"
-    assert first["selection"]["subunit"] == second["selection"]["subunit"]
-    assert first["selection"]["pieces"][0]["sentences"][1] == {"start": 13, "end": 16, "text": "乙句。"}
-    assert packet["argument"]["edges"][0]["at"] == [2, 3]
+    with pytest.raises(ValueError, match="Select a recording"):
+        compile_unit(saved_unit, "U01", "mat-10-1-42")
+    first, context = compile_unit(saved_unit, "U01", "mat-10-1-42", source_id="first")
+    second, later = compile_unit(saved_unit, "U01", "mat-10-1-42", source_id="second")
+    assert first["subunit"] == second["subunit"]
+    assert first["decisions"][0]["verses"] == ["mat-10-1-23"]
+    assert first["pieces"][0]["sentences"][1] == {"start": 13, "end": 16, "text": "乙句。"}
+    claims = {c["claim_id"]: c for c in context["claims"]}
+    assert claims["N1"]["kind"] == "example"
+    assert claims["N1"]["evidence_steps"][0]["step_type"] == "contextualizes"
+    assert claims["C1"]["evidence_steps"][0]["step_type"] == "illustrates"
+    assert claims["C1"]["stated"] == "S0002"
+    assert later["claims"][0]["evidence_steps"][0]["anchors"][0]["sentences"] == ["S0001"]
+    assert later["claims"][0]["evidence_steps"][0]["step_type"] == "supports"
 
 
 def test_rejects_changed_transcript(saved_unit):
     (saved_unit / "second.json").write_text("{}")
     with pytest.raises(ValueError, match="Bound source changed: second"):
-        compile_unit(saved_unit, "U01", "mat-10-1-23")
+        compile_unit(saved_unit, "U01", "mat-10-1-23", source_id="second")
 
 
 def test_rejects_saved_sentence_that_does_not_match_source(saved_unit):
@@ -61,4 +74,4 @@ def test_rejects_saved_sentence_that_does_not_match_source(saved_unit):
     saved["sentences"][0]["text"] = "不是原文"
     path.write_text(json.dumps(saved))
     with pytest.raises(ValueError, match="Source sentence changed"):
-        compile_unit(saved_unit, "U01", "mat-10-1-23")
+        compile_unit(saved_unit, "U01", "mat-10-1-23", source_id="first")
