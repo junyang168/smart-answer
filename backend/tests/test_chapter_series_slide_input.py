@@ -255,3 +255,17 @@ def test_an_owner_ruled_end_time_applies_only_to_the_source_it_was_ruled_on(tmp_
         (tmp_path / "time-corrections.json").write_text(json.dumps({"corrections": [bad]}))
         with pytest.raises(ValueError):
             time_corrections(tmp_path, "L")
+
+
+def test_a_unit_spanning_chapters_may_label_verses_in_any_of_them():
+    """U16: 太13:53–58, 太14, 太15:21–28 — the slide label 15:21-28 is not outside the unit."""
+    from backend.pipeline import chapter_material as material
+    from backend.pipeline.chapter_slides import parse_slide_verses, parse_unit_verses
+
+    chapter = material.CHAPTERS["mat-13-1-58"]
+    unit = (13, 14, 15)
+    assert parse_slide_verses("15:21-28", chapter) is None
+    assert parse_unit_verses("15:21-28", chapter, unit) == ["mat-15-21-28"]
+    assert parse_unit_verses("13:53-58; 15:27", chapter, unit) == ["mat-13-53-58", "mat-15-27"]
+    assert parse_unit_verses("6:1", chapter, unit) is None  # outside the unit's own chapters
+    assert parse_unit_verses("13:5-6:9", chapter, unit) is None and parse_unit_verses("沒有經節", chapter, unit) is None

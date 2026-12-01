@@ -574,6 +574,22 @@ def _earlier_term_introduction(
     return None
 
 
+def parse_unit_verses(text: str, chapter: Chapter, chapters: tuple[int, ...]) -> list[str] | None:
+    """Verse labels of a series unit that spans chapters (U16: 太13:53–58, 太14, 太15:21–28);
+    each label must fall in one of the unit's own chapters."""
+    book = chapter_material.verse_range(chapter.passage)[0]
+    out: list[str] = []
+    for match in chapter_exposition._VERSE.finditer(str(text or "")):
+        first_chapter, first, second_chapter, last = match.groups()
+        if second_chapter and second_chapter != first_chapter:
+            return None
+        start, end = int(first), int(last) if last else int(first)
+        if end < start or int(first_chapter) not in chapters:
+            return None
+        out.append(f"{book}-{int(first_chapter)}-{start}" + (f"-{end}" if end != start else ""))
+    return out or None
+
+
 def parse_slide_verses(text: str, chapter: Chapter) -> list[str] | None:
     if not chapter.slide_scope:
         return chapter_exposition.parse_verses(text, chapter)
@@ -602,6 +618,7 @@ def check(
     list_spans: list[tuple[str, str]] = (),
     most_points: int = MOST_POINTS,
     most_chars: int = MOST_POINT_CHARS,
+    unit_chapters: tuple[int, ...] = (),
     check_term_timing: bool = True,
     diagram_spans: tuple = (),
     verified_scriptures: tuple = (),
@@ -689,7 +706,9 @@ def check(
         if len(points) < FEWEST_POINTS or len(counted) > limit:
             problems.append(f"{title}: 要點 {len(points)} 條")
         verse_field = str(slide.get("verses") or "")
-        verses = [] if allow_no_chapter_verses and not verse_field.strip() else parse_slide_verses(verse_field, chapter)
+        verses = ([] if allow_no_chapter_verses and not verse_field.strip()
+                  else parse_unit_verses(verse_field, chapter, unit_chapters) if unit_chapters
+                  else parse_slide_verses(verse_field, chapter))
         if verses is None:
             problems.append(f"{title}: 經節讀不出來或不在這一章（{slide.get('verses')}）")
         scriptures = []
@@ -824,6 +843,8 @@ def checked(
         options["check_term_timing"] = False
         options["most_points"] = SUBUNIT_MOST_POINTS
         options["most_chars"] = SUBUNIT_MOST_POINT_CHARS
+        if claim_context.get("unit_chapters"):
+            options["unit_chapters"] = tuple(claim_context["unit_chapters"])
         options["allow_no_chapter_verses"] = True
         if (claim_context or {}).get("diagram_spans"):
             options["diagram_spans"] = claim_context["diagram_spans"]
