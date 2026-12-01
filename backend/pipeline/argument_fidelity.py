@@ -144,6 +144,18 @@ JUDGE_MODEL = 'claude-opus-5-5'
 JUDGE_BATCH = 8  # records per call; his words run to 8,000 characters each
 
 
+def judge_jobs(rows):
+    """The judge's jobs: his words and context as the prefilter saw them, plus the related-range words (if any)
+    appended to the context, which the instruction already tells the judge to count as his."""
+    jobs = []
+    for r in rows:
+        job = {k: r[k] for k in ('job_id', 'kind', 'statement', 'his_words', 'context')}
+        if r.get('related_context'):
+            job['context'] = job['context'] + '\n' + r['related_context']
+        jobs.append(job)
+    return jobs
+
+
 def judge(rows, root, client, *, candidate=None):
     """Claude's verdict on each record Jev flagged, against his words (owner 2026-11-17: Claude is the final judge).
 
@@ -155,8 +167,7 @@ def judge(rows, root, client, *, candidate=None):
     slides, paths = native_slide_request(candidate or {}, Path(root))
     decided = {}
     for start in range(0, len(rows), JUDGE_BATCH):
-        jobs = [{k: r[k] for k in ('job_id', 'kind', 'statement', 'his_words', 'context')}
-                for r in rows[start:start + JUDGE_BATCH]]
+        jobs = judge_jobs(rows[start:start + JUDGE_BATCH])
         payload = {'jobs': jobs}
         if slides:
             payload['slide_sources'] = slides
@@ -228,6 +239,28 @@ UNIT_KIND_MAP = {
 }
 
 
+RELATED_CAP = 8000  # characters of related-range words added for the judge, past the window it already has
+
+
+def related_positions(candidate, claim_id):
+    """Sentence positions of the passages a Claim cited as ``related_ranges``, in order.
+
+    The ranges are keys of the passages the writing step was shown (``R`` plus the passage's first sentence
+    position), so they are rebuilt exactly as ``claim_unit_argument.group_passages`` built them."""
+    from types import SimpleNamespace
+    from backend.pipeline import claim_unit_argument as unit_arg
+    from backend.pipeline import claim_creation_flash as creation
+    claim = (candidate.get('claims') or {}).get(claim_id)
+    if not claim or not claim.get('related_ranges') or claim.get('group') is None:
+        return []
+    context = SimpleNamespace(reading=SimpleNamespace(sentences=candidate['sentences']),
+                              plan={'runs': candidate['group_runs']})
+    passages = unit_arg.group_passages(context).get(claim['group'], [])
+    by_key = {p['key']: p for p in passages}
+    keys = creation.ranges(claim['related_ranges'], [p['key'] for p in passages])
+    return [pos for key in keys for pos in by_key[key]['positions']]
+
+
 def _unit_argument_records(candidate):
     """Adapt #845 unit_argument_candidate_v1 nodes into fidelity-check rows.
 
@@ -286,7 +319,23 @@ def _unit_argument_records(candidate):
         touched = sorted({para_idx[(sents[i - 1]['source_id'], sents[i - 1]['paragraph'])] for i in at_positions})
         ctx_indices = {j for pi in touched for j in range(max(0, pi - 3), min(len(para_order), pi + 4))}
         near = '\n'.join(by_para[para_order[j]] for j in sorted(ctx_indices))
+        # What the writing step was told to use but the judge was not shown: the Claim's related ranges outside the
+        # paragraphs already in ``context`` (#913: 「希臘文只有這兩個字」 sat 14 paragraphs from its Claim). Kept apart
+        # from his_words and context so the prefilter and the record binding see exactly what they always saw.
+        shown = {para_order[j] for j in ctx_indices}
+        extra, used = [], 0
+        for pos in related_positions(candidate, nid) if node['kind'] == 'claim' else []:
+            row = sents[pos - 1]
+            if pos in own_set or (row['source_id'], row['paragraph']) in shown:
+                continue
+            line = f'[相關範圍：寫這條Claim時引用他的其他位置] {row["text"]}'
+            if used + len(line) > RELATED_CAP:
+                extra.append('……（相關範圍的原話只列到這裡）')
+                break
+            extra.append(line)
+            used += len(line)
         out.append({'job_id': nid, 'kind': UNIT_KIND_MAP.get(node['kind'], node['kind']),
+                    'related_context': '\n'.join(extra),
                     'statement': node['statement'],
                     'his_words': words if len(words) <= MAX_WORDS else words[:MAX_WORDS] + '……',
                     'context': near if len(near) <= MAX_WORDS else near[:MAX_WORDS] + '……',

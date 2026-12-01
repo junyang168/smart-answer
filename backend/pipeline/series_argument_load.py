@@ -13,6 +13,9 @@ never copied. Before writing, the loader checks:
 
 Writes happen in one transaction, followed by a read-back of the ChangeSet and versions.
 Status is always ``candidate``: only the owner can approve.
+
+A theme argument (#913) loads the same way from ``themes/<theme>/`` under its own namespace
+``ST-<series>-<theme>`` and key, so it never replaces the whole-series argument.
 """
 from __future__ import annotations
 
@@ -36,12 +39,12 @@ REVIEW_STATUS = "candidate"
 CONTEXT_COLLECTIONS = ("source_documents", "source_fragments")
 
 
-def namespace(series_id: str) -> str:
-    return f"SA-{series_id}"
+def namespace(series_id: str, theme: Optional[str] = None) -> str:
+    return f"ST-{series_id}-{theme}" if theme else f"SA-{series_id}"
 
 
-def series_key(series_id: str) -> str:
-    return f"series/{series_id}"
+def series_key(series_id: str, theme: Optional[str] = None) -> str:
+    return f"series/{series_id}/theme/{theme}" if theme else f"series/{series_id}"
 
 
 def unit_claim_id(series_id: str, ref: str) -> str:
@@ -82,7 +85,7 @@ class Store:
         ).fetchone()
         return dict(row[0]) if row else None
 
-    def series_holder(self, series_id: str) -> Optional[str]:
+    def series_holder(self, series_id: str, theme: Optional[str] = None) -> Optional[str]:
         row = self.conn.execute(
             """
             SELECT change_set_id FROM wang_knowledge.change_sets c
@@ -91,7 +94,7 @@ class Store:
                                 WHERE r.status='applied' AND r.metadata->>'replaces'=c.change_set_id)
              ORDER BY applied_at DESC LIMIT 1
             """,
-            (series_key(series_id),),
+            (series_key(series_id, theme),),
         ).fetchone()
         return str(row[0]) if row else None
 
@@ -100,11 +103,12 @@ def _strip(payload: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in payload.items() if k not in {"revision", "schema_version", "visibility"}}
 
 
-def build_package(data: dict[str, Any], verify: dict[str, Any], store: Store, *, series_id: str) -> dict[str, Any]:
+def build_package(data: dict[str, Any], verify: dict[str, Any], store: Store, *, series_id: str,
+                  theme: Optional[str] = None) -> dict[str, Any]:
     """The series package plus the context rows it cites; raises on anything missing."""
     if data.get("version") != VERSION:
         raise ValueError(f"unsupported series argument version: {data.get('version')!r}")
-    ns = namespace(series_id)
+    ns = namespace(series_id, theme)
     sentences = data.get("sentences") or {}
 
     node_ref: dict[str, str] = {}
@@ -177,7 +181,7 @@ def build_package(data: dict[str, Any], verify: dict[str, Any], store: Store, *,
 
     package = {
         "schema_version": "wang_shared_knowledge_v1.2",
-        "package_id": f"SERIES-{series_id}",
+        "package_id": f"THEME-{series_id}-{theme}" if theme else f"SERIES-{series_id}",
         "source_documents": [_strip(d) for d in docs.values()],
         "source_fragments": list(fragments.values()),
         "questions": [{
@@ -196,9 +200,10 @@ def build_package(data: dict[str, Any], verify: dict[str, Any], store: Store, *,
     return package
 
 
-def owned(records: dict[str, dict[str, dict[str, Any]]], series_id: str) -> dict[str, dict[str, dict[str, Any]]]:
+def owned(records: dict[str, dict[str, dict[str, Any]]], series_id: str,
+          theme: Optional[str] = None) -> dict[str, dict[str, dict[str, Any]]]:
     """Only the series namespace's own rows are written; context rows belong to the units."""
-    ns = namespace(series_id) + "-"
+    ns = namespace(series_id, theme) + "-"
     return {col: {oid: p for oid, p in vals.items() if oid.startswith(ns)}
             for col, vals in records.items() if col not in CONTEXT_COLLECTIONS}
 
@@ -245,24 +250,28 @@ def _write(conn: Any, cs_id: str, col: str, oid: str, payload: dict[str, Any]) -
 
 
 def load_series(conn: Any, folder: Path, *, series_id: str, replaces: Optional[str] = None,
-                dry_run: bool = False, store: Optional[Store] = None) -> dict[str, Any]:
+                dry_run: bool = False, store: Optional[Store] = None, theme: Optional[str] = None) -> dict[str, Any]:
     folder = Path(folder)
     store = store or Store(conn)
     data = json.loads((folder / "series-argument.json").read_text(encoding="utf-8"))
     g = gates(folder, data, store, series_id=series_id)
-    package = build_package(data, g["verify"], store, series_id=series_id)
-    records = owned(normalize_package(package), series_id)
+    if theme and (data.get("theme") or {}).get("id") != theme:
+        raise ValueError(f"{folder} does not hold the argument of theme {theme}")
+    package = build_package(data, g["verify"], store, series_id=series_id, theme=theme)
+    records = owned(normalize_package(package), series_id, theme)
     counts = {col: len(v) for col, v in records.items() if v}
-    cs_id = f"series-argument-{series_id}-{g['series_argument_sha256'][:12]}"
+    kind = f"theme-argument-{series_id}-{theme}" if theme else f"series-argument-{series_id}"
+    cs_id = f"{kind}-{g['series_argument_sha256'][:12]}"
     if dry_run:
         return {"dry_run": True, "change_set_id": cs_id, "counts": counts, "unit_change_sets": g["unit_change_sets"]}
 
-    current = store.series_holder(series_id)
+    current = store.series_holder(series_id, theme)
+    key = series_key(series_id, theme)
     if current != replaces:
-        raise ValueError(f"{series_key(series_id)} is held by {current!r}; pass --replaces {current}"
-                         if current else f"{series_key(series_id)} is not held by {replaces!r}")
+        raise ValueError(f"{key} is held by {current!r}; pass --replaces {current}"
+                         if current else f"{key} is not held by {replaces!r}")
     meta = {
-        "series_argument_key": series_key(series_id), "series_id": series_id,
+        "series_argument_key": key, "series_id": series_id, "theme": data.get("theme"),
         "series_argument_sha256": g["series_argument_sha256"], "series_verify_sha256": g["series_verify_sha256"],
         "unit_sha256": data.get("unit_sha256"), "unit_change_sets": g["unit_change_sets"],
         "series_claims": data["series_claims"], "unit_claim_places": data.get("unit_claim_places") or [],
@@ -302,10 +311,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--data-base-dir", type=Path, default=DEFAULT_DATA_BASE_DIR)
     parser.add_argument("--replaces", default=None)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--theme", default=None, help="Load themes/<theme>/ as a theme argument (#913)")
     args = parser.parse_args(argv)
     folder = args.data_base_dir / "unit_argument_series" / args.series
+    if args.theme:
+        folder = folder / "themes" / args.theme
     with argument_review.connect() as conn:
-        res = load_series(conn, folder, series_id=args.series, replaces=args.replaces, dry_run=args.dry_run)
+        res = load_series(conn, folder, series_id=args.series, replaces=args.replaces, dry_run=args.dry_run,
+                          theme=args.theme)
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0
 

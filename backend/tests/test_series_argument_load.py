@@ -135,3 +135,9 @@ def test_series_places_for_the_unit_page(tmp_path):
     assert c["C003"]["stays"] == "讀經方法" and c["C003"]["links"] == []
     unit.write_text('{"changed": 1}')
     assert series_places(tmp_path, "U01")["current"] is False
+
+
+def test_theme_argument_has_its_own_namespace_and_key():
+    from backend.pipeline import series_argument_load as sal
+    assert sal.namespace("s9") == "SA-s9" and sal.series_key("s9") == "series/s9"
+    assert sal.namespace("s9", "T2") == "ST-s9-T2" and sal.series_key("s9", "T2") == "series/s9/theme/T2"

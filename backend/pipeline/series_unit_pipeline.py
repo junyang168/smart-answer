@@ -65,6 +65,7 @@ SERIES_PRESETS: dict[str, dict[str, str]] = {
         "title": "2018 NYSC 專題：馬太福音釋經（七）",
         "prefix": "2018 NYSC 專題：馬太福音釋經（七）",
     },
+    "2022-nysc-matthew-9": {"title": "2022年 NYSC 專題：馬太福音釋經（九）"},
 }
 
 
@@ -284,8 +285,9 @@ def run_phase_a(
     gpt_client: Any = None,
     skip_roundtrip_stage1: bool = False,
     workers: int = 1,
+    unit_ids: Optional[list[str]] = None,
 ) -> dict[str, Any]:
-    """Run Phase A (GPT + Jev only, zero Opus, zero Gemini) for one series."""
+    """Run Phase A (GPT + Jev only, zero Opus, zero Gemini) for one series, or only ``unit_ids``."""
     series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
     manifests = prepare_series_units(series_id, data_base_dir=data_base_dir, title=title,
                                      lecture_paths=lecture_paths, gpt_client=gpt_client)
@@ -331,6 +333,11 @@ def run_phase_a(
         }
 
     unit_dirs = [path.parent for path in manifests.values()]
+    if unit_ids:
+        unknown = sorted(set(unit_ids) - {d.name for d in unit_dirs})
+        if unknown:
+            raise ValueError(f"unknown units: {unknown}")
+        unit_dirs = [d for d in unit_dirs if d.name in set(unit_ids)]
     max_workers = max(1, int(workers))
     if max_workers == 1 or len(unit_dirs) <= 1:
         unit_summaries = [process_unit(d) for d in unit_dirs]
@@ -345,6 +352,52 @@ def run_phase_a(
         "unit_count": len(unit_summaries),
         "units": unit_summaries,
     }
+
+
+def recheck_fidelity(
+    series_id: str,
+    unit_ids: list[str],
+    *,
+    data_base_dir: Path = DEFAULT_DATA_BASE_DIR,
+    gpt_client: Any = None,
+    opus_judge_client: Any = None,
+    wait_on_quota: bool = False,
+) -> dict[str, Any]:
+    """Prefilter and judge again from the saved unit candidate, reading no live source.
+
+    For a unit whose candidate changed after Phase A (``unit_claim_trim``): the saved lecture snapshot is the
+    source of record, so the live Editor is not consulted. Unchanged requests replay from their saved answers;
+    only changed ones are sent. The round-trip files are not touched. A prefilter that still binds to the candidate
+    is reused; the summary must be moved aside first."""
+    series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
+    judge_client = opus_judge_client or _build_opus_clients()[0]
+    if wait_on_quota and not isinstance(judge_client, QuotaWaitingClient):
+        judge_client = QuotaWaitingClient(judge_client)
+    out = []
+    for unit_id in unit_ids:
+        unit_dir = series_dir / "units" / unit_id
+        candidate = json.loads((unit_dir / "unit-argument.json").read_text(encoding="utf-8"))
+        fid_dir = unit_dir / "fidelity"
+        if (unit_dir / "fidelity_summary.json").exists():
+            raise ValueError(f"{unit_id}: fidelity files already describe a candidate; move them aside first")
+        rows = fidelity.records(candidate)
+        prefilter_path = fid_dir / "prefilter.json"
+        if prefilter_path.exists():
+            # A prefilter that still binds to this exact candidate and records is kept: Jev is not asked again.
+            fidelity.verify_prefilter_binding(json.loads(prefilter_path.read_text(encoding="utf-8")), candidate, rows)
+        else:
+            ports = artifacts.Models(gpt_client or _build_gpt_client(), unit_dir)
+            pre = fidelity.prefilter_report(rows, fidelity.prefilter(rows, fid_dir, ports), candidate=candidate)
+            pre["usage"] = fidelity.usage(fid_dir)
+            fid_dir.mkdir(parents=True, exist_ok=True)
+            prefilter_path.write_text(json.dumps(pre, ensure_ascii=False, indent=1), encoding="utf-8")
+        t0 = time.time()
+        final_report = fidelity.run_judge(candidate, fid_dir, judge_client)
+        summary = _write_fidelity_summary(unit_dir, final_report, time.time() - t0)
+        data = json.loads(Path(summary).read_text(encoding="utf-8"))
+        out.append({"unit_id": unit_id, "faithful": data.get("faithful"), "total": data.get("total_nodes"),
+                    "changed": data.get("changed"), "added": data.get("added")})
+    return {"phase": "recheck", "series_id": series_id, "units": out}
 
 
 def run_phase_b(
@@ -434,17 +487,25 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--series", required=True, help="Series ID, e.g. 2016-nysc-matthew-5")
     parser.add_argument("--title", default=None, help="Optional display title for the series")
     parser.add_argument("--lectures", nargs="*", type=Path, default=None, help="Optional lecture filenames identifying API items (contents are not read)")
-    parser.add_argument("--phase", choices=["segment", "a", "b", "all"], default="a", help="Pipeline phase to run")
+    parser.add_argument("--phase", choices=["segment", "a", "b", "all", "recheck"], default="a", help="Pipeline phase to run")
     parser.add_argument("--data-base-dir", type=Path, default=DEFAULT_DATA_BASE_DIR)
     parser.add_argument("--skip-roundtrip-stage1", action="store_true", help="Skip Stage 1 blind reconstruction in Phase A")
     parser.add_argument("--offline-dir", type=Path, help="Store segmentation and API packages for an offline unit trial")
     parser.add_argument("--include-unconfirmed", action="store_true", help="Include preview slides in offline segmentation sources")
     parser.add_argument("--workers", type=int, default=1, help="Parallel unit workers for Phase A")
+    parser.add_argument("--units", nargs="*", default=None, help="Run Phase A for only these units, e.g. U07")
     parser.add_argument("--wait-on-quota", action="store_true", help="Sleep until quota reset and retry transient errors in Phase B")
     parser.add_argument("--load", action="store_true", help="Load units into PostgreSQL after pipeline completes")
     args = parser.parse_args(argv)
 
     out: dict[str, Any] = {"series_id": args.series, "phase": args.phase}
+    if args.phase == "recheck":
+        if not args.units:
+            parser.error("--phase recheck needs --units")
+        out["recheck"] = recheck_fidelity(args.series, args.units, data_base_dir=args.data_base_dir,
+                                          wait_on_quota=args.wait_on_quota)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
     if args.phase != "segment" and (args.offline_dir or args.include_unconfirmed):
         parser.error("--offline-dir and --include-unconfirmed apply to --phase segment")
     if args.phase == "segment":
@@ -462,6 +523,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             data_base_dir=args.data_base_dir,
             skip_roundtrip_stage1=args.skip_roundtrip_stage1,
             workers=args.workers,
+            unit_ids=args.units,
         )
     if args.phase in {"b", "all"}:
         out["phase_b"] = run_phase_b(

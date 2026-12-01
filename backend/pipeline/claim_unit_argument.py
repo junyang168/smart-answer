@@ -120,6 +120,29 @@ class UnitSlides:
                              image_paths=paths)
 
 
+REBIND_RULE = (
+    "每条Claim的conclusion_anchor必须是owned_paragraphs里某一段他口述的原话，verbatim_excerpt逐字取自该段；"
+    "投影片上的字不算。若他对这张图的解释不在本组的段落里（属于别的组），本组不为它建Claim。")
+
+
+def unbound_conclusion(candidates, paragraphs, by_key):
+    """The first reason a candidate's conclusion is not his own words in the supplied passages, or ''."""
+    for i, c in enumerate(candidates):
+        anchor = c["conclusion_anchor"]
+        key, quote = anchor["segment_index"], anchor["verbatim_excerpt"]
+        if key not in by_key:
+            return f"第{i + 1}条的segment_index {key} 不在owned_paragraphs里"
+        if not quote.strip():
+            return f"第{i + 1}条的verbatim_excerpt是空的"
+        if quote not in paragraphs[key]:
+            return f"第{i + 1}条的verbatim_excerpt「{quote[:30]}」不在段落{key}的口述原话里（可能取自投影片文字）"
+        if not c["statement"].strip():
+            return f"第{i + 1}条的statement是空的"
+        if c["existing_claim_id"] is not None:
+            return f"第{i + 1}条引用了已有Claim"
+    return ""
+
+
 def extract_claims(root, context, group, passages, ports, slides):
     paragraphs = {p["key"]: p["text"] for p in passages}
     by_key = {p["key"]: p for p in passages}
@@ -134,18 +157,27 @@ def extract_claims(root, context, group, passages, ports, slides):
     content = {"group": group, "owned_paragraphs": paragraphs, "existing_claims": {},
                "sources": {p["key"]: [p["source_id"], p["paragraph"], p["modality"]] for p in passages}}
     content.update(slides.for_rows(passages))
-    reply = slides.call(root, ports, "creation_claims", content, creation.schemas()["claims"],
-                          prompt, context.reading.verify)
-    candidates = reply["candidates"]
-    repairs = creation.calibrate(candidates, paragraphs)
+    # A slide can reach a group that owns only the first sentences of its paragraph, while his
+    # explanation of it belongs to the next group (#913: the 115:52 diagram in a group that never
+    # heard it explained). The model then anchors a Claim on the picture's text. That reply breaks
+    # the output contract, so it is sent back once with the reason; the same Claim is made in the
+    # group that owns his words. A second rejection still stops the unit.
+    for attempt in (1, 2):
+        reply = slides.call(root, ports, "creation_claims", content, creation.schemas()["claims"],
+                            prompt, context.reading.verify)
+        candidates = reply["candidates"]
+        repairs = creation.calibrate(candidates, paragraphs)
+        problem = unbound_conclusion(candidates, paragraphs, by_key)
+        if not problem:
+            break
+        if attempt == 2:
+            raise ValueError("Claim conclusion is not bound to its supplied passage: " + problem)
+        content = {**content, "rejected_reply": {"reason": problem, "rule": REBIND_RULE}}
     keys = list(paragraphs)
     for c in candidates:
         anchor = c["conclusion_anchor"]
         key = anchor["segment_index"]
         quote = anchor["verbatim_excerpt"]
-        if (key not in by_key or not quote.strip() or quote not in paragraphs[key]
-                or not c["statement"].strip() or c["existing_claim_id"] is not None):
-            raise ValueError("Claim conclusion is not bound to its supplied passage")
         related = creation.ranges(c["related_ranges"], keys)
         if key not in related:
             raise ValueError("Claim ranges omit the conclusion")

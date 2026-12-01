@@ -8,6 +8,9 @@ Narrow steps, each saved before the next reads it, in the order a person works:
 3a. Jev: ranks every top-level unit Claim against every answer and refutation (decides nothing);
 3b. GPT, one unit at a time: each Claim picks one of its top candidates, or stays in its unit.
 The program checks every endpoint and sentence before anything is saved.
+
+A theme argument (#913, series_theme_design.md section 5) runs the same steps on the member units of one theme
+found by series_theme; its question and parts come from the theme, so step 1 is not called.
 """
 
 from __future__ import annotations
@@ -53,10 +56,12 @@ ANSWERS = creation.schema("series_answers", {
     "gaps": creation.array(creation.object_schema({"description": TEXT, "at": IDS}))})
 ANSWERS_PROMPT = (
     "你是系列讲课的论证整理者。系列问题及其各部分已经定好，见question。这一步只回答："
-    "每一部分，教授在哪里亲口归结了答案。answers每部分恰好一条：找他归结这一部分答案的Claim，"
+    "每一部分，教授在哪里亲口归结了答案。answers每部分一条：找他归结这一部分答案的Claim，"
     "existing_claim填编号、statement照抄、at填它的句子；若他的归结句不在任何一条Claim里，existing_claim留空，"
     "照他的归结句写陈述，at填那几句，全部出自同一讲。选他最完整、最直接回答这一部分的那一次归结；"
     "问题由几个分句组成时（例如是否如此、因而是否那样），选同时回答各个分句的那一次，不选只答其中一句的；"
+    "他对这一部分的回答若分在两处讲、各讲一面（例：一处讲这是哪一种约，一处讲这约就是哪段经文的约），一条讲不全，"
+    "这一部分可以列两条，各写各的Claim，最多两条；一条能讲全，就只列一条。"
     "不要列理由，不要列他反驳的看法，那是后面的步骤。找不到他的归结，就在gaps说明，不要编。"
 ) + COMMON
 
@@ -74,6 +79,15 @@ REFUTATIONS_PROMPT = (
     "没有合适的Claim时existing_claim留空，照他的话写，at全部出自同一讲。"
     "supports填它支持的那一部分的编号（P1等），reason说明推翻这个看法怎样支持那个答案。"
     "教授亲口把反驳连到答案上标explicit，你读出的标editorial。"
+) + COMMON
+
+THEME_PARTS = creation.schema("series_theme_parts", {
+    "parts": creation.array(creation.object_schema({"id": TEXT, "statement": TEXT}))})
+THEME_PARTS_PROMPT = (
+    "你是系列讲课的论证整理者。几个单元共同回答的问题已经定好，见question，它是教授自己的问话，sentences是他说这句话的原句。"
+    "这一步只回答：这句问话由哪几部分组成。按他问话里的分句来分，每个分句问的东西一部分，编号P1、P2，statement写成一个问题；"
+    "他问的若是某句经文是什么意思，而那句经文由几个短语组成（例如用逗号分开），每个短语问的东西是一部分，不要整句当成一部分。"
+    "确实只有一个分句、一个短语，才列一条。不要加他没有问的部分，不要把某个单元的话题或另一个问题当成一部分，不要回答问题。"
 ) + COMMON
 
 # Step 3a. Jev ranks; it decides nothing (owner 2026-11-17). Cookbook shape: one positive Noul per
@@ -130,11 +144,13 @@ def opening(series_dir: Path, seg, budget=OPENING_BYTES):
     return rows, sentences
 
 
-def load_series(series_dir: Path):
-    """Every unit's Claims and the sentences they were made in, keyed U03#41."""
+def load_series(series_dir: Path, only=None):
+    """Every unit's Claims and the sentences they were made in, keyed U03#41; ``only`` limits it to those units."""
     seg = json.loads((series_dir / "segmentation.json").read_text(encoding="utf-8"))
     units, sentences, claims, shas, positions = [], {}, {}, {}, {}
     for row in seg["units"]:
+        if only is not None and row["unit_id"] not in only:
+            continue
         uid = row["unit_id"]
         path = series_dir / "units" / uid / "unit-argument.json"
         if not path.exists():
@@ -227,15 +243,19 @@ def _own_words(x, sentences, claims, name):
 
 def check_answers(a, question, sentences, claims):
     parts = [p["id"] for p in question["parts"]]
-    if sorted(x["part"] for x in a["answers"]) != sorted(parts):
-        raise ValueError(f"need exactly one answer per part {parts}")
+    got = [x["part"] for x in a["answers"]]
+    if set(got) != set(parts) or any(got.count(p) > 2 for p in parts):
+        raise ValueError(f"need one answer per part {parts}, two at most when he states it in two places")
+    used = [x["existing_claim"] for x in a["answers"] if x["existing_claim"]]
+    if len(used) != len(set(used)):
+        raise ValueError("two answers reuse the same Claim")
     for x in a["answers"]:
         _own_words(x, sentences, claims, x["part"])
     for g in a["gaps"]:
         _ids_ok(g["at"], sentences, "gap")
 
 
-def check_refutations(r, question, sentences, claims, positions):
+def check_refutations(r, question, sentences, claims, positions, answers=None):
     parts = [p["id"] for p in question["parts"]]
     used = [p for x in r["refutations"] for p in x["positions"]]
     if not all(x["positions"] for x in r["refutations"]) or len(used) != len(set(used)) \
@@ -244,6 +264,11 @@ def check_refutations(r, question, sentences, claims, positions):
     ids = [x["id"] for x in r["refutations"]]
     if len(set(ids)) != len(ids) or any(not i.strip() or i in parts or i.startswith("A") for i in ids):
         raise ValueError("refutation ids must be distinct, not part or answer ids")
+    answered = {x["existing_claim"] for x in (answers or {}).get("answers", []) if x["existing_claim"]}
+    reused = [x["existing_claim"] for x in r["refutations"] if x["existing_claim"]]
+    if len(set(reused)) != len(reused) or answered & set(reused):
+        raise ValueError(f"a Claim can be one series node only; already an answer or another refutation: "
+                         f"{sorted((answered & set(reused)) | {c for c in reused if reused.count(c) > 1})}")
     for x in r["refutations"]:
         _own_words(x, sentences, claims, x["id"])
         if x["supports"] not in parts or not x["reason"].strip():
@@ -251,11 +276,11 @@ def check_refutations(r, question, sentences, claims, positions):
 
 
 def series_nodes(question, answers, refutations):
-    """A1 answers P1, A2 answers P2 ...; R1 ... as step 2b wrote them."""
+    """A1, A2 ... in part order (a part he answers in two places has two); R1 ... as step 2b wrote them."""
     nodes = {}
-    for i, p in enumerate(question["parts"], 1):
-        x = next(x for x in answers["answers"] if x["part"] == p["id"])
-        nodes[f"A{i}"] = dict(kind="answer", part=p["id"], existing_claim=x["existing_claim"],
+    ordered = [x for p in question["parts"] for x in answers["answers"] if x["part"] == p["id"]]
+    for i, x in enumerate(ordered, 1):
+        nodes[f"A{i}"] = dict(kind="answer", part=x["part"], existing_claim=x["existing_claim"],
                               statement=x["statement"], at=x["at"])
     for r in refutations["refutations"]:
         nodes[r["id"]] = dict(kind="refutation", existing_claim=r["existing_claim"],
@@ -269,17 +294,20 @@ def to_place(claims, nodes, question):
     return sorted(k for k, c in claims.items() if c.get("top") and k not in reused)
 
 
-def rank(root, ports, wanted, claims, sentences, nodes):
-    """Jev: P(claim supports target) for every target; each Claim keeps its TOP candidates."""
+def rank(root, ports, wanted, claims, sentences, nodes, noul=None):
+    """Jev: P(claim supports target) for every target; each Claim keeps its TOP candidates.
+
+    ``noul`` is the question put to Jev; the default asks whether the Claim supports a series answer or refutation."""
     from backend.pipeline import claim_flash_common as f
+    noul = noul or SUPPORT_NOUL
     keys = list(nodes)
     scores = {}
     for cid in wanted:
         state = {"claim": claims[cid]["statement"],
                  "his_words": "".join(sentences[x]["text"] for x in claims[cid]["at"]),
                  "targets": {f"T{i}": nodes[k]["statement"] for i, k in enumerate(keys)}}
-        questions = {f"T{i}": {"type": "noul", **{**SUPPORT_NOUL, "instructions":
-                     SUPPORT_NOUL["instructions"] + f"這裡的 target 是 `targets.T{i}`。"}} for i in range(len(keys))}
+        questions = {f"T{i}": {"type": "noul", **{**noul, "instructions":
+                     noul["instructions"] + f"這裡的 target 是 `targets.T{i}`。"}} for i in range(len(keys))}
         reply = f.jev(Path(root) / "rank", ports, state, questions)
         scores[cid] = {keys[i]: round(reply[f"T{i}"], 3) for i in range(len(keys))}
     return scores
@@ -363,12 +391,27 @@ def demote(nodes, edges, claims):
     return {k: n for k, n in nodes.items() if k not in gone}, out, sorted(demoted)
 
 
-def run(series_dir, root, ports):
+def theme_question(theme, theme_sentences, parts):
+    """The question of a theme argument: his question from the theme, split into the parts his wording asks."""
+    q = theme["question"]
+    return ({"existing_claim": "", "statement": q["statement"], "at": list(q["at"]), "parts": parts},
+            {x: theme_sentences[x] for x in q["at"]})
+
+
+def check_parts(r):
+    ids = [p["id"] for p in r["parts"]]
+    if not ids or ids != [f"P{i}" for i in range(1, len(ids) + 1)] or any(not p["statement"].strip() for p in r["parts"]):
+        raise ValueError("parts must be P1, P2 ... in order, each a question")
+
+
+def run(series_dir, root, ports, theme=None):
+    """``theme``: one theme of themes.json plus its ``sentences``; None for the whole series."""
     series_dir, root = Path(series_dir), Path(root)
     root.mkdir(parents=True, exist_ok=True)
     with (root / "series-argument.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        seg, units, sentences, claims, shas, positions = load_series(series_dir)
+        only = {m["unit"] for m in theme["theme"]["members"]} if theme else None
+        seg, units, sentences, claims, shas, positions = load_series(series_dir, only)
 
         def unchanged():
             for uid, sha in shas.items():
@@ -376,13 +419,24 @@ def run(series_dir, root, ports):
                     raise ValueError(f"unit {uid} changed during the series argument run")
 
         base = {"series": seg.get("series", series_dir.name), "units": units}
-        # Step 1 reads the opening itself; Claims only as statements, so it fits one request.
-        open_rows, open_sentences = opening(series_dir, seg)
-        sentences = {**open_sentences, **sentences}
-        brief = [{"unit": u["unit"], "title": u["title"],
-                  "claims": [{"id": c["id"], "statement": c["statement"]} for c in u["claims"]]} for u in units]
-        question = _step(root, "question", ports, {"series": base["series"], "units": brief, "opening": open_rows},
-                         QUESTION, QUESTION_PROMPT, lambda r: check_question(r, sentences, claims), unchanged)
+        if theme:
+            # Parts follow the clauses of his question (owner 2026-11-30), not the sub-themes it was merged from.
+            tq = theme["theme"]["question"]
+            parts = _step(root, "question", ports,
+                          {"question": tq["statement"],
+                           "sentences": [[x, theme["sentences"][x]["text"]] for x in tq["at"]]},
+                          THEME_PARTS, THEME_PARTS_PROMPT, check_parts, unchanged)["parts"]
+            question, q_sentences = theme_question(theme["theme"], theme["sentences"], parts)
+            sentences = {**q_sentences, **sentences}
+            check_question(question, sentences, claims)
+        else:
+            # Step 1 reads the opening itself; Claims only as statements, so it fits one request.
+            open_rows, open_sentences = opening(series_dir, seg)
+            sentences = {**open_sentences, **sentences}
+            brief = [{"unit": u["unit"], "title": u["title"],
+                      "claims": [{"id": c["id"], "statement": c["statement"]} for c in u["claims"]]} for u in units]
+            question = _step(root, "question", ports, {"series": base["series"], "units": brief, "opening": open_rows},
+                             QUESTION, QUESTION_PROMPT, lambda r: check_question(r, sentences, claims), unchanged)
         # Step 2a: the answer to each part; 2b: the views he refutes to reach them.
         answers = _step(root, "answers", ports, {**base, "question": question}, ANSWERS, ANSWERS_PROMPT,
                         lambda r: check_answers(r, question, sentences, claims), unchanged)
@@ -393,7 +447,7 @@ def run(series_dir, root, ports):
         refutations = _step(root, "refutations", ports,
                             {"series": base["series"], "question": question, "answers": answers["answers"], "positions": views},
                             REFUTATIONS, REFUTATIONS_PROMPT,
-                            lambda r: check_refutations(r, question, sentences, claims, positions), unchanged)
+                            lambda r: check_refutations(r, question, sentences, claims, positions, answers), unchanged)
         nodes = series_nodes(question, answers, refutations)
         # Step 3a: Jev ranks every top-level Claim against every node; 3b: GPT decides one unit at a time.
         # A Claim the unit already records as refuting a merged view goes under that refutation
@@ -449,6 +503,25 @@ def run(series_dir, root, ports):
                       unit_claims={k: {"statement": claims[k]["statement"], "unit": claims[k]["unit"]}
                                    for k in sorted({e["from_id"] for e in edges} & set(claims))},
                       sentences={x: sentences[x] for x in cited}, production_writes=0)
+        if theme:
+            t = theme["theme"]
+            result["theme"] = dict(id=t["id"], source=t["question"]["source"], ref=t["question"]["ref"],
+                                   units=[m["unit"] for m in t["members"]],
+                                   parts=[{"id": p["id"], "question": p["question"]["statement"], "units": p["units"]}
+                                          for p in t.get("parts") or []],
+                                   themes_sha256=theme["themes_sha256"])
         artifacts.save(root / "series-argument.json", result)
         return dict(status="candidate", path=str(root / "series-argument.json"),
                     series_claims=len(nodes), edges=len(edges), warnings=warnings)
+
+
+def run_theme(series_dir, theme_id, root, ports):
+    """The argument of one theme in ``<series dir>/themes/themes.json`` (#913)."""
+    series_dir = Path(series_dir)
+    path = series_dir / "themes" / "themes.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    theme = next((t for t in data["themes"] if t["id"] == theme_id), None)
+    if theme is None:
+        raise ValueError(f"{theme_id} is not a theme in {path}")
+    return run(series_dir, root, ports,
+               theme={"theme": theme, "sentences": data["sentences"], "themes_sha256": _sha(path)})
