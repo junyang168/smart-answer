@@ -1,0 +1,413 @@
+{
+  "book": "MAT",
+  "chapter": 5,
+  "first_verse": 19,
+  "last_verse": 28,
+  "series": "2011-nysc-matthew-2",
+  "unit": "U04",
+  "unit_revision": "unit-argument-2011-nysc-matthew-2-U04-6884f74f07c9",
+  "audio_passage": "mat-5-1-48",
+  "slug": "righteousness-and-desire",
+  "title": "更大的義與動淫念",
+  "index_version": "2b330ac93973158858ed5eddd924b208b308e5200b53b5ed063502faaa33e8d4",
+  "candidate_origin": "gpt-6.1-sol",
+  "request_packet_sha256": "9042256b7e32b010bbfb517d2fd6c5c611b682c2a3ac28d6cf63d3072ef91e8e",
+  "entries": [
+    {
+      "extension_of": "",
+      "id": "E001",
+      "intro": "從「不可廢掉這誡命」出發，聽新約中基督的律法如何解答不再遵守摩西律法的疑問。",
+      "nodes": [
+        "N1",
+        "C007"
+      ],
+      "positions": [
+        35,
+        47
+      ],
+      "section": "mat-5-17-20-sub-3.5-run-4",
+      "title": "誡命與基督的律法",
+      "verses": [
+        19,
+        20
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）2",
+      "listening_unit": {
+        "unit_id": "3",
+        "unit_passage": "mat-5-17-20",
+        "unit_label": "Unit 3 · 太5:17–20 · 律法的成全、誡命與更大的義",
+        "sub_unit_id": "3.5",
+        "continued": false,
+        "passage": "mat-5-17-20-sub-3.5-run-4",
+        "label": "3.5 勝過文士和法利賽人的義"
+      },
+      "slide_refs": [
+        {
+          "at": 2935.87,
+          "title": "新舊約與誡命"
+        },
+        {
+          "at": 3055.9,
+          "title": "誡命與更勝的義"
+        }
+      ],
+      "outline_sha256": "08075b4dd8f35407f3fb052dbd59a6912f25b90c5fc06981864b414245b249bc",
+      "recording": "SRC-nysc_2011_2_2-debf2ccdd72f",
+      "unit_label": "勝過文士和法利賽人的義",
+      "body_sha256": "d937ccb437295254aa6d983b5382174c676dbba5e91dd0c694786ef3ec969d44",
+      "audio_revision": null,
+      "at": 2964.9,
+      "end": 3080.9,
+      "sentence_ids": [
+        "S0017#431",
+        "S0017#443"
+      ]
+    },
+    {
+      "extension_of": "",
+      "id": "E002",
+      "intro": "從「義若不勝於文士和法利賽人的義」出發，聽不可殺人的教導如何揭示外表守法與內心遵行的差別。",
+      "nodes": [
+        "N2",
+        "C008",
+        "N3",
+        "N4",
+        "N5",
+        "N6",
+        "C009"
+      ],
+      "positions": [
+        48,
+        99
+      ],
+      "section": "mat-5-17-20-sub-3.5-run-4",
+      "title": "勝過文士和法利賽人的義",
+      "verses": [
+        20,
+        22
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）2",
+      "listening_unit": {
+        "unit_id": "3",
+        "unit_passage": "mat-5-17-20",
+        "unit_label": "Unit 3 · 太5:17–20 · 律法的成全、誡命與更大的義",
+        "sub_unit_id": "3.5",
+        "continued": false,
+        "passage": "mat-5-17-20-sub-3.5-run-4",
+        "label": "3.5 勝過文士和法利賽人的義"
+      },
+      "slide_refs": [
+        {
+          "at": 3055.9,
+          "title": "誡命與更勝的義"
+        },
+        {
+          "at": 3148.9,
+          "title": "外表遵行的例子"
+        },
+        {
+          "at": 3302.98,
+          "title": "不可殺人的要求"
+        },
+        {
+          "at": 3365.32,
+          "title": "誡命與內心"
+        }
+      ],
+      "outline_sha256": "a1329655d6dfc6b603f53dd91e72c7bbd4e1ed171703ecfdc4a9ac530bba8c1c",
+      "recording": "SRC-nysc_2011_2_2-debf2ccdd72f",
+      "unit_label": "勝過文士和法利賽人的義",
+      "body_sha256": "d937ccb437295254aa6d983b5382174c676dbba5e91dd0c694786ef3ec969d44",
+      "audio_revision": null,
+      "at": 3080.9,
+      "end": 3416.41,
+      "sentence_ids": [
+        "S0017#444",
+        "S0018#495"
+      ]
+    },
+    {
+      "extension_of": "",
+      "id": "E004",
+      "intro": "從「看見婦女就動淫念」的目的句法，聽慾望、試探與決意行淫的分界。",
+      "nodes": [
+        "C001",
+        "C002",
+        "C003",
+        "C004",
+        "N20",
+        "N21",
+        "N25",
+        "N26",
+        "N27",
+        "N28",
+        "N29",
+        "C026",
+        "C027",
+        "C028",
+        "C030",
+        "C029"
+      ],
+      "positions": [
+        319,
+        884
+      ],
+      "section": "mat-5-27-30-sub-5.2-run-2",
+      "title": "心裡姦淫與意志的決定",
+      "verses": [
+        27,
+        28
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）3",
+      "listening_unit": {
+        "unit_id": "5",
+        "unit_passage": "mat-5-27-30",
+        "unit_label": "Unit 5 · 太5:27–30 · 淫念、意圖與行動",
+        "sub_unit_id": "5.2",
+        "continued": false,
+        "passage": "mat-5-27-30-sub-5.2-run-2",
+        "label": "5.2 太 5:28 的「為要行淫」是甚麼意思？"
+      },
+      "segments": [
+        [
+          77.0,
+          508.57
+        ],
+        [
+          510.0,
+          600.26
+        ],
+        [
+          607.0,
+          815.6
+        ],
+        [
+          2871.39,
+          3551.49
+        ]
+      ],
+      "slide_refs": [
+        {
+          "at": 77.0,
+          "title": "誤解動淫念帶來的苦惱"
+        },
+        {
+          "at": 170.0,
+          "title": "目的句法與後果的區別"
+        },
+        {
+          "at": 438.85,
+          "title": "阿們宣告神的權柄"
+        },
+        {
+          "at": 510.0,
+          "title": "阿們宣告神的權柄"
+        },
+        {
+          "at": 607.0,
+          "title": "阿們宣告神的權柄"
+        },
+        {
+          "at": 630.0,
+          "title": "（續）看婦女為要行淫"
+        },
+        {
+          "at": 2871.39,
+          "title": "（續）看婦女為要行淫"
+        },
+        {
+          "at": 2918.39,
+          "title": "慾望包含意志的旁證"
+        },
+        {
+          "at": 3049.39,
+          "title": "漂亮與決意行淫的界線"
+        },
+        {
+          "at": 3140.39,
+          "title": "私慾與犯罪之間的界線"
+        },
+        {
+          "at": 3212.39,
+          "title": "想有好車與決意偷車"
+        },
+        {
+          "at": 3271.11,
+          "title": "慾望與信的用字範圍"
+        },
+        {
+          "at": 3446.49,
+          "title": "分清犯罪界線並逃避試探"
+        }
+      ],
+      "outline_sha256": "215e38c53022e827a0a57a8d553d322c05c07af09dbf7f660d0e4bc69293a891",
+      "recording": "SRC-nysc_2011_2_3-3dbfbb15c8a7",
+      "unit_label": "太 5:28 的「為要行淫」是甚麼意思？",
+      "body_sha256": "caa47c1eb4f8260295505261c6e2b2b6ff4ee165076fc7da7bcdfd608252a57d",
+      "audio_revision": "1254787d850bd28d9d89c8d065275d6431a63c57e13b4b46de0e6ce927328997",
+      "at": 77.0,
+      "end": 3551.49,
+      "sentence_ids": [
+        "S0002#001",
+        "S0036#566"
+      ]
+    },
+    {
+      "extension_of": "E004",
+      "id": "E003",
+      "intro": "兩個真實經歷說明，對「動淫念」的理解怎樣影響人的禱告和生活。",
+      "nodes": [
+        "N7",
+        "N8",
+        "N9",
+        "N10",
+        "N11",
+        "N12"
+      ],
+      "positions": [
+        2,
+        182
+      ],
+      "section": "mat-5-27-30-sub-5.1-run-1",
+      "title": "把欣賞外貌當成犯罪，會帶來什麼重擔？",
+      "verses": [
+        28,
+        28
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）2",
+      "listening_unit": {
+        "unit_id": "5",
+        "unit_passage": "mat-5-27-30",
+        "unit_label": "Unit 5 · 太5:27–30 · 淫念、意圖與行動",
+        "sub_unit_id": "5.1",
+        "continued": false,
+        "passage": "mat-5-27-30-sub-5.1-run-1",
+        "label": "5.1 覺得對方漂亮，就算犯姦淫嗎？"
+      },
+      "segments": [
+        [
+          2787.9,
+          2834.9
+        ],
+        [
+          3458.5,
+          3735.34
+        ],
+        [
+          3741.5,
+          3997.1
+        ]
+      ],
+      "slide_refs": [
+        {
+          "at": 2781.9,
+          "title": "釐清姦淫與婚姻問題"
+        },
+        {
+          "at": 3458.5,
+          "title": "誤解姦淫與無效的禱告"
+        },
+        {
+          "at": 3841.5,
+          "title": "釋經使人得釋放並幫助教會"
+        }
+      ],
+      "outline_sha256": "fad74a96e29c8c5c7f9a8978ab77c46799c936a9b9311e232f71460d964ffeb1",
+      "recording": "SRC-nysc_2011_2_2-debf2ccdd72f",
+      "unit_label": "覺得對方漂亮，就算犯姦淫嗎？",
+      "body_sha256": "d937ccb437295254aa6d983b5382174c676dbba5e91dd0c694786ef3ec969d44",
+      "audio_revision": null,
+      "at": 2787.9,
+      "end": 3997.1,
+      "sentence_ids": [
+        "S0015#398",
+        "S0020#578"
+      ]
+    },
+    {
+      "extension_of": "E004",
+      "id": "E005",
+      "intro": "從旁引太十三17的「實在告訴你們」，聽講者如何解釋耶穌把阿們放在話語前面的意義。",
+      "nodes": [
+        "N42",
+        "N22",
+        "N23",
+        "C016",
+        "N24"
+      ],
+      "positions": [
+        375,
+        416
+      ],
+      "section": "mat-5-27-30-sub-5.2-run-2",
+      "title": "耶穌話語前的阿們",
+      "verses": [
+        28,
+        28
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）3",
+      "listening_unit": {
+        "unit_id": "5",
+        "unit_passage": "mat-5-27-30",
+        "unit_label": "Unit 5 · 太5:27–30 · 淫念、意圖與行動",
+        "sub_unit_id": "5.2",
+        "continued": false,
+        "passage": "mat-5-27-30-sub-5.2-run-2",
+        "label": "5.2 太 5:28 的「為要行淫」是甚麼意思？"
+      },
+      "segments": [
+        [
+          451.85,
+          508.57
+        ],
+        [
+          510.0,
+          600.26
+        ],
+        [
+          607.0,
+          630.0
+        ]
+      ],
+      "slide_refs": [
+        {
+          "at": 438.85,
+          "title": "阿們宣告神的權柄"
+        },
+        {
+          "at": 510.0,
+          "title": "阿們宣告神的權柄"
+        },
+        {
+          "at": 607.0,
+          "title": "阿們宣告神的權柄"
+        }
+      ],
+      "outline_sha256": "f70efd30b5e7f60e8d3cfadbdadc8c39a55a51245677b46425fc8800a9be5eed",
+      "recording": "SRC-nysc_2011_2_3-3dbfbb15c8a7",
+      "unit_label": "太 5:28 的「為要行淫」是甚麼意思？",
+      "body_sha256": "caa47c1eb4f8260295505261c6e2b2b6ff4ee165076fc7da7bcdfd608252a57d",
+      "audio_revision": "1254787d850bd28d9d89c8d065275d6431a63c57e13b4b46de0e6ce927328997",
+      "at": 451.85,
+      "end": 630.0,
+      "sentence_ids": [
+        "S0006#057",
+        "S0008#098"
+      ]
+    }
+  ],
+  "text": {
+    "19": "所以，無論何人廢掉這誡命中最小的一條，又教訓人這樣作，他在天國要稱為最小的。但無論何人遵行這誡命，又教訓人遵行，他在天國要稱為大的。",
+    "20": "我告訴你們，你們的義若不勝於文士和法利賽人的義，斷不能進天國。」",
+    "21": "「你們聽見有吩咐古人的話，說：『不可殺人』；又說：『凡殺人的難免受審判。』",
+    "22": "只是我告訴你們：凡向弟兄動怒的，難免受審判（有古卷在凡字下添：無緣無故地五字）；凡罵弟兄是拉加的，難免公會的審斷；凡罵弟兄是魔利的，難免地獄的火。",
+    "23": "所以，你在祭壇上獻禮物的時候，若想起弟兄向你懷怨，",
+    "24": "就把禮物留在壇前，先去同弟兄和好，然後來獻禮物。",
+    "25": "你同告你的對頭還在路上，就趕緊與他和息，恐怕他把你送給審判官，審判官交付衙役，你就下在監裏了。",
+    "26": "我實在告訴你，若有一文錢沒有還清，你斷不能從那裏出來。」",
+    "27": "「你們聽見有話說：『不可姦淫。』",
+    "28": "只是我告訴你們，凡看見婦女就動淫念的，這人心裏已經與她犯姦淫了。"
+  },
+  "selection_origin": "model_candidate_with_source_review",
+  "model_answer_sha256": "db774fa036ad501a9d1a7dc4e2e6e6ca0f984a94e7ba6d48668a4e08ef69f568"
+}

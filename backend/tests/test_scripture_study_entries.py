@@ -126,3 +126,19 @@ def test_trial_retains_failed_selection_without_orphaning_its_extensions():
     result = compile_passage(spec, graph, audio, verses, candidate=True)
     assert [e['id'] for e in result['entries']] == ['e']
     assert [r['entry'] for r in result['rejected_entries']] == spec['entries'][:2]
+
+
+def test_joined_transcript_line_has_only_two_verified_time_boundaries():
+    from backend.pipeline.scripture_study_entries import boundary
+
+    _, graph, _, _ = material()
+    sentences = graph['sentences']
+    transcript = [dict(at=3, end=7, text='另一個問題\n\n所以')]
+    assert boundary(sentences, 3, transcript, edge='start')['at'] == 3
+    assert boundary(sentences, 4, transcript, edge='end')['end'] == 7
+    for position, edge in [(4, 'start'), (3, 'end')]:
+        with pytest.raises(ValueError, match='unresolved'):
+            boundary(sentences, position, transcript, edge=edge)
+    sentences[3]['source_id'] = '另一講'
+    with pytest.raises(ValueError, match='unresolved'):
+        boundary(sentences, 3, transcript, edge='start')

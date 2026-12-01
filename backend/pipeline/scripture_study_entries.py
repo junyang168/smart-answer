@@ -137,24 +137,41 @@ def extract_entries(spec, graph, audio, verses, client):
             "candidate_origin": client.model, "request_packet_sha256": digest(packet)}
 
 
-def boundary(sentences, position, transcript):
-    """Use the source sentence and, for repeated lines, its immediate context."""
+def boundary(sentences, position, transcript, *, edge):
+    """Match complete indexed lines. A combined line has only its two outer timestamps."""
     index = position - 1
     sentence = sentences[index]
-    matches = [i for i, line in enumerate(transcript) if line['text'] == sentence['text']]
+    matches = []
+    for i, line in enumerate(transcript):
+        if line['text'] == sentence['text']:
+            matches.append((i, index, index + 1))
+            continue
+        parts = [part for part in line['text'].splitlines() if part.strip()]
+        for offset, part in enumerate(parts):
+            if part != sentence['text']:
+                continue
+            start = index - offset
+            stop = start + len(parts)
+            if start < 0 or stop > len(sentences):
+                continue
+            if (edge == 'start' and offset != 0) or (edge == 'end' and offset != len(parts) - 1):
+                continue
+            if all(s['source_id'] == sentence['source_id'] and s['text'] == text
+                   for s, text in zip(sentences[start:stop], parts)):
+                matches.append((i, start, stop))
     if len(matches) > 1:
-        def has_context(i):
-            for step in (-1, 1):
-                j, k = index + step, i + step
+        def has_context(match):
+            i, start, stop = match
+            for j, k in ((start - 1, i - 1), (stop, i + 1)):
                 if 0 <= j < len(sentences) and 0 <= k < len(transcript):
-                    other = sentences[j]
-                    if other['source_id'] == sentence['source_id'] and other['text'] == transcript[k]['text']:
+                    neighbor = sentences[j]
+                    if neighbor['source_id'] == sentence['source_id'] and neighbor['text'] == transcript[k]['text']:
                         return True
             return False
-        matches = [i for i in matches if has_context(i)]
+        matches = [match for match in matches if has_context(match)]
     if len(matches) != 1:
         raise ValueError(f"unresolved source sentence {sentence['sentence_id']}")
-    return transcript[matches[0]]
+    return transcript[matches[0][0]]
 
 
 def playback_segments(recording, start, end):
@@ -204,8 +221,8 @@ def compile_passage(selection, graph, audio, verses, *, candidate=False):
         if len(recordings) != 1:
             raise ValueError('no unique playable recording')
         recording = recordings[0]
-        start = boundary(sentences, first, recording['transcript'])['at']
-        end = boundary(sentences, last, recording['transcript'])['end']
+        start = boundary(sentences, first, recording['transcript'], edge='start')['at']
+        end = boundary(sentences, last, recording['transcript'], edge='end')['end']
         segments = playback_segments(recording, start, end)
         if row.get('segments', segments) != segments:
             raise ValueError('listening segments changed')
@@ -215,7 +232,7 @@ def compile_passage(selection, graph, audio, verses, *, candidate=False):
                 if not first <= position <= last:
                     return False
                 try:
-                    line = boundary(sentences, position, recording['transcript'])
+                    line = boundary(sentences, position, recording['transcript'], edge='inside')
                 except ValueError:
                     return False
                 return any(lo <= line['at'] < line['end'] <= hi for lo, hi in segments)

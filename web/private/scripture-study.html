@@ -44,7 +44,7 @@ const books='創世記 出埃及記 利未記 民數記 申命記 約書亞記 �
 const abbr='創 出 利 民 申 書 士 得 撒上 撒下 王上 王下 代上 代下 拉 尼 斯 伯 詩 箴 傳 歌 賽 耶 哀 結 但 何 珥 摩 俄 拿 彌 鴻 哈 番 該 亞 瑪 太 可 路 約 徒 羅 林前 林後 加 弗 腓 西 帖前 帖後 提前 提後 多 門 來 雅 彼前 彼後 約一 約二 約三 猶 啟'.split(' ');
 const traditional='創記數約書亞師紀歷詩傳賽結彌鴻該瑪馬羅後門來猶啟錄',simple='创记数约书亚师纪历诗传赛结弥鸿该玛马罗后门来犹启录';
 const norm=t=>Array.from(t.normalize('NFKC').replace(/\s/g,'')).map(c=>simple.includes(c)?traditional[simple.indexOf(c)]:c).join('');
-const mat='馬太福音', chapters={5:['5:1–12　八福','5:17–20　律法的成全、誡命與更大的義','5:27–30　淫念、意圖與行動','5:31–32　離婚與再婚','5:33–37　起誓與誠實','5:38–48　不報復與愛仇敵'],6:['6:8–7:11　主教導的禱告與生活'],7:['7:12–29　登山寶訓的結語']};
+const mat='馬太福音', chapters={6:['6:8–7:11　主教導的禱告與生活'],7:['7:12–29　登山寶訓的結語']};
 function add(parent,tag,value,cls){const n=document.createElement(tag);n.textContent=value;if(cls)n.className=cls;parent.append(n);return n}
 function btn(parent,label,fn){const b=add(parent,'button',label);b.type='button';b.onclick=fn;return b}
 const counts=[50,40,27,36,34,24,21,4,31,24,22,25,29,36,10,13,10,42,150,31,12,8,66,52,5,48,12,14,3,9,1,4,7,3,3,3,2,14,4,28,16,24,21,28,16,16,13,6,6,4,4,5,3,6,4,3,1,13,5,5,3,5,1,1,1,22];
@@ -117,6 +117,7 @@ function renderReading(passage) {
 
  function entry(parent, row) {
   const card = add(parent, 'details', '');
+  card.id = 'entry-'+row.id;
   add(card, 'summary', (row.extension_of ? '延伸 · ' : '')+row.title);
   const [first,last] = row.verses;
   add(card, 'small', '太 '+passage.chapter+':'+first+(first===last?'':'–'+last)+' ／ '+row.source);
@@ -148,6 +149,11 @@ function renderReading(passage) {
    entry(body, row);
   }
  }
+ if (!passage.entries.length) add(body, 'p', '本經段目前沒有獨立的原聲講解。');
+ for (const ref of passage.related || []) {
+  const link = add(body,'a','相關講解 · '+ref.title,'passage');
+  link.href = '#'+ref.slug+'/39/'+passage.chapter+'/entry-'+ref.id;
+ }
 }
 function route(){
  const [view,id,num]=location.hash.slice(1).split('/'),i=Number(id),n=Number(num);
@@ -156,7 +162,12 @@ function route(){
  el('home').hidden=reader||chapter;el('page').hidden=!chapter;el('reader').hidden=!reader;
  if(!reader&&!chapter){search();return}
  current=i;pageNumber=n;
- if(reader){renderReading(reader);return}
+ if(reader){
+  renderReading(reader);
+  const target = scenario?.startsWith('entry-') && document.getElementById(scenario);
+  if(target){for(let d=target;d;d=d.parentElement?.closest('details'))d.open=true;target.scrollIntoView()}
+  return
+ }
  el('title').textContent=books[i]+' 第 '+n+' '+unit(i);const list=el('sections');list.replaceChildren();
  if(i!==39){add(list,'p','模擬章節，供選章測試。');return}
  const chapterRows = [...(chapters[n] || [])];

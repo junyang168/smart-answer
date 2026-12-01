@@ -7,9 +7,11 @@ const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.WANG_EVAL_URL || 'http://localhost:3822';
 const dir = path.join(__dirname, '../private');
-const passages = ['U02', 'U03'].map(id => JSON.parse(fs.readFileSync(path.join(dir, 'scripture-study', id+'.json'))));
+
 (async () => {
- const { renderStudyDemo } = await import('../private/scripture-study/render.mjs');
+ const { renderStudyDemo, loadStudyPassages } = await import('../private/scripture-study/render.mjs');
+ const passages = await loadStudyPassages(dir);
+ assert.deepEqual(passages.flatMap(p=>Object.keys(p.text).map(Number)), Array.from({length:48},(_,i)=>i+1));
  let fixture = await renderStudyDemo(dir);
  if (process.argv[2]) {
   const extra = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
@@ -29,13 +31,26 @@ const passages = ['U02', 'U03'].map(id => JSON.parse(fs.readFileSync(path.join(d
   const response = await page.request.get(base+'/api/public/original-audio/mat-5-1-48?source='+encodeURIComponent('紐約靈命進深會'));
   assert.ok(response.ok());
   const audioIndex = await response.json();
+  const playlist = audioIndex.sections.flatMap(section=>section.sermons.filter(s=>s.media_url)
+   .flatMap(sermon=>sermon.stretches.filter(c=>!c.left_out).map(clip=>({section,sermon,clip}))));
+  const last = playlist.at(-1);
+  const linkedSections = new Set(passages.flatMap(p=>p.entries.map(e=>e.section)));
+  assert.deepEqual(linkedSections, new Set(audioIndex.sections.map(s=>s.passage)));
   for (const passage of passages) {
    await page.getByRole('button',{name:new RegExp('^5:'+passage.first_verse+'–')}).click();
    await page.locator('#sp-reading h1').filter({hasText:passage.title}).waitFor();
    assert.equal(await page.locator('#sp-reading details').count(),passage.entries.length);
    assert.equal(await page.locator('#sp-reading aside details').count(),passage.entries.filter(e=>e.extension_of).length);
+   assert.equal(await page.locator('#sp-reading p sup').count(),passage.last_verse-passage.first_verse+1);
+   for (const ref of passage.related || []) {
+    await page.locator('#sp-reading a.passage').filter({hasText:ref.title}).click();
+    assert.ok(await page.locator('#entry-'+ref.id).evaluate(d=>d.open));
+    await page.goBack();
+    await page.locator('#sp-reading h1').filter({hasText:passage.title}).waitFor();
+   }
    for (const entry of passage.entries) {
-    const card = page.locator('#sp-reading details').filter({has:page.locator('summary').filter({hasText:entry.title})}).last();
+    const card = page.locator('#entry-'+entry.id);
+    console.log('checking', entry.id);
     const summary = card.locator(':scope > summary');
     if (!(await card.evaluate(e=>e.open))) await summary.click();
     const link = card.locator(':scope > a');
@@ -59,23 +74,27 @@ const passages = ['U02', 'U03'].map(id => JSON.parse(fs.readFileSync(path.join(d
       const next = mediaSpans[i][0];
       await listen.waitForFunction(t=>{
        const a = document.querySelector('audio');
-       return !a.paused && a.currentTime >= t && a.currentTime < t+1.5;
-      }, next);
+       return !a.paused && !a.muted && !a.seeking && a.currentTime >= t+0.35 && a.currentTime < t+2;
+      }, next, {polling:75});
       assert.equal(await listen.getByText(/講解到此/).count(), 0);
      }
-     if (entry.id==='beatitudes-9' || entry.segments) {
+     {
       await listen.locator('audio').evaluate((a,t)=>{a.currentTime=t},mediaSpans.at(-1)[1]-0.6);
       await listen.getByRole('status').filter({hasText:'講解到此'}).waitFor();
-      assert.equal(await listen.locator('audio').evaluate(a=>a.paused),false);
+      const chapterEndsHere = section === last.section && sermon === last.sermon && entry.end === last.clip.end;
+      await listen.waitForFunction(paused=>document.querySelector('audio').paused===paused,chapterEndsHere);
      }
      if (entry.segments) {
       const tampered = new URL(await link.getAttribute('href'));
       const changed = [[spans[0][0], spans[0][1]-1], ...spans.slice(1)];
       tampered.searchParams.set('segments', JSON.stringify(changed));
-      await listen.goto(tampered.href);
-      await listen.getByText('這個查經入口的原聲定位已失效，請返回經文頁。').waitFor();
+      const invalid = await browser.newPage({viewport:page.viewportSize()});
+      try {
+       await invalid.goto(tampered.href);
+       await invalid.getByText('這個查經入口的原聲定位已失效，請返回經文頁。').waitFor();
+      } finally { await invalid.close(); }
      }
-     console.log('playback OK',passage.unit,entry.id,spans.length,'segment(s)');
+     console.log('playback OK',passage.slug,entry.id,spans.length,'segment(s)');
     } finally {await listen.close()}
    }
    await page.getByRole('button',{name:'← 馬太福音 第 5 章'}).click();

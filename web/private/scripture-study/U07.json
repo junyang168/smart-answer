@@ -1,0 +1,192 @@
+{
+  "book": "MAT",
+  "chapter": 5,
+  "first_verse": 38,
+  "last_verse": 48,
+  "series": "2011-nysc-matthew-2",
+  "unit": "U07",
+  "unit_revision": "unit-argument-2011-nysc-matthew-2-U07-21ba7b96ac6a",
+  "audio_passage": "mat-5-1-48",
+  "slug": "enemies",
+  "title": "不報復與愛仇敵",
+  "index_version": "2b330ac93973158858ed5eddd924b208b308e5200b53b5ed063502faaa33e8d4",
+  "candidate_origin": "gpt-6.1-sol",
+  "request_packet_sha256": "322836b7804b025454cd6becd074ee8f974753470d5ff6bdc7115f2096880137",
+  "entries": [
+    {
+      "extension_of": "",
+      "id": "U07-01",
+      "intro": "從「以眼還眼」的三處舊約出處，聽講者如何區分司法量刑與個人報仇，說明耶穌所糾正的誤用。",
+      "nodes": [
+        "N1",
+        "N2",
+        "N3",
+        "N4",
+        "N5",
+        "N22",
+        "C001",
+        "C002",
+        "C003"
+      ],
+      "positions": [
+        1,
+        90
+      ],
+      "section": "mat-5-38-48-sub-10.1-run-1",
+      "title": "以眼還眼與個人報仇",
+      "verses": [
+        38,
+        39
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）5",
+      "listening_unit": {
+        "unit_id": "10",
+        "unit_passage": "mat-5-38-48",
+        "unit_label": "Unit 10 · 太5:38–48 · 不報復與愛仇敵",
+        "sub_unit_id": "10.1",
+        "continued": false,
+        "passage": "mat-5-38-48-sub-10.1-run-1",
+        "label": "10.1 以眼還眼與愛仇敵"
+      },
+      "segments": [
+        [
+          382.0,
+          531.0
+        ],
+        [
+          555.05,
+          616.8
+        ],
+        [
+          640.86,
+          1014.59
+        ]
+      ],
+      "slide_refs": [
+        {
+          "at": 382.0,
+          "title": "愛仇敵與新舊約倫理"
+        },
+        {
+          "at": 502.0,
+          "title": "舊約三處的司法用途"
+        },
+        {
+          "at": 555.05,
+          "title": "舊約三處的司法用途"
+        },
+        {
+          "at": 640.86,
+          "title": "舊約三處的司法用途"
+        },
+        {
+          "at": 867.1,
+          "title": "個人倫理與社會倫理"
+        }
+      ],
+      "outline_sha256": "9cd064f8738e91d1218b00eae27c779123cc8f0c9c69c4b6a9ab7b36c90cd16e",
+      "recording": "SRC-nysc_2011_2_5-321e3c85ef33",
+      "unit_label": "以眼還眼與愛仇敵",
+      "body_sha256": "878508a3288f2bb57c2fbe2d7bd6ee306c607bd8ac65516fd131c5fb3e9bfcef",
+      "audio_revision": "52b99072a9fbb240991ee11dae6335f1c9273600d1387ccc6da60ea85d8e6e43",
+      "at": 382.0,
+      "end": 1014.59,
+      "sentence_ids": [
+        "S0005#032",
+        "S0007#121"
+      ]
+    },
+    {
+      "extension_of": "",
+      "id": "U07-02",
+      "intro": "從「連左臉也轉過來」出發，藉耶穌、保羅受打的記載，聽講者解釋誇大說法，以及不報復、以愛挽回人的實際含義。",
+      "nodes": [
+        "N6",
+        "N7",
+        "N8",
+        "N9",
+        "N10",
+        "C005",
+        "C006",
+        "C004",
+        "N21",
+        "C007",
+        "N11",
+        "N12",
+        "N13"
+      ],
+      "positions": [
+        91,
+        220
+      ],
+      "section": "mat-5-38-48-sub-10.1-run-1",
+      "title": "轉過左臉與以愛回應惡待",
+      "verses": [
+        39,
+        39
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）5",
+      "listening_unit": {
+        "unit_id": "10",
+        "unit_passage": "mat-5-38-48",
+        "unit_label": "Unit 10 · 太5:38–48 · 不報復與愛仇敵",
+        "sub_unit_id": "10.1",
+        "continued": false,
+        "passage": "mat-5-38-48-sub-10.1-run-1",
+        "label": "10.1 以眼還眼與愛仇敵"
+      },
+      "slide_refs": [
+        {
+          "at": 1015.1,
+          "title": "耶穌與保羅都未轉臉"
+        },
+        {
+          "at": 1151.1,
+          "title": "轉左臉的修辭與應用"
+        },
+        {
+          "at": 1231.1,
+          "title": "愛的真義與回應惡待"
+        },
+        {
+          "at": 1321.69,
+          "title": "以善待感動責罵的同事"
+        },
+        {
+          "at": 1722.69,
+          "title": "贏得同事與不盲目支持"
+        },
+        {
+          "at": 1766.69,
+          "title": "以善待挽回而不必報復"
+        }
+      ],
+      "outline_sha256": "41c3964cd37d9e6fbc2177cfd3eec685a95621131db5e84b9a114272cf7e03a0",
+      "recording": "SRC-nysc_2011_2_5-321e3c85ef33",
+      "unit_label": "以眼還眼與愛仇敵",
+      "body_sha256": "878508a3288f2bb57c2fbe2d7bd6ee306c607bd8ac65516fd131c5fb3e9bfcef",
+      "audio_revision": "52b99072a9fbb240991ee11dae6335f1c9273600d1387ccc6da60ea85d8e6e43",
+      "at": 1015.1,
+      "end": 1876.06,
+      "sentence_ids": [
+        "S0008#122",
+        "S0011#251"
+      ]
+    }
+  ],
+  "text": {
+    "38": "「你們聽見有話說：『以眼還眼，以牙還牙。』",
+    "39": "只是我告訴你們，不要與惡人作對。有人打你的右臉，連左臉也轉過來由他打；",
+    "40": "有人想要告你，要拿你的裏衣，連外衣也由他拿去；",
+    "41": "有人強逼你走一里路，你就同他走二里；",
+    "42": "有求你的，就給他；有向你借貸的，不可推辭。」",
+    "43": "「你們聽見有話說：『當愛你的鄰舍，恨你的仇敵。』",
+    "44": "只是我告訴你們，要愛你們的仇敵，為那逼迫你們的禱告。",
+    "45": "這樣就可以作你們天父的兒子；因為他叫日頭照好人，也照歹人；降雨給義人，也給不義的人。",
+    "46": "你們若單愛那愛你們的人，有甚麼賞賜呢？就是稅吏不也是這樣行麼？",
+    "47": "你們若單請你弟兄的安，比人有甚麼長處呢？就是外邦人不也是這樣行麼？",
+    "48": "所以，你們要完全，像你們的天父完全一樣。」"
+  },
+  "selection_origin": "model_candidate_with_source_review",
+  "model_answer_sha256": "502a563963448434e10ba0d56e48ffd82e2d2487ec4e4ace1b5412bc5f08b6d0"
+}
