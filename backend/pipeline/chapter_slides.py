@@ -205,7 +205,7 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
                   .replace("sentence 寫開始讀它的那一句；ref 寫", "每條只填 ref，由程式定位朗讀。ref 寫")
                   .replace("完整與同步必須同時成立：不得為了把答案延後顯示而刪掉", "保留完整論證，不刪掉")
                   # Owner 2026-12-01: 「多一兩個 bullet 沒問題，只要是同一主題」.
-                  .replace("每條不超過 28 字", f"每條不超過 {MOST_POINT_CHARS} 字")
+                  .replace("每條不超過 28 字", f"每條不超過 {SUBUNIT_MOST_POINT_CHARS} 字")
                   .replace("要點（points，2 到 4 條", f"要點（points，2 到 {SUBUNIT_MOST_POINTS} 條")
                   .replace("二到四條要點", f"二到{SUBUNIT_MOST_POINTS}條要點"))
         prompt += "\n經文概述若只和某一節共享主題或慣用短語，保留在要點。只有原話足以辨認讀的是那一節時，才填入 scriptures。"
@@ -229,6 +229,9 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
 #: 程序核對不通過時，把問題交回模型改的次數上限。
 REPAIRS = 2
 MOST_POINT_CHARS = 40
+#: A unit slide point may run to a line and a half: U12 needed about 70 characters to say who was
+#: not wrong and who misread (owner 2026-12-01: compress, but keep it understandable).
+SUBUNIT_MOST_POINT_CHARS = 60
 
 
 def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
@@ -590,6 +593,7 @@ def check(
     one_slide: list[tuple[str, str]] = (),
     list_spans: list[tuple[str, str]] = (),
     most_points: int = MOST_POINTS,
+    most_chars: int = MOST_POINT_CHARS,
     check_term_timing: bool = True,
     diagram_spans: tuple = (),
     verified_scriptures: tuple = (),
@@ -646,8 +650,8 @@ def check(
                 continue
             # A point is one short line. 510 published points are all ≤ 25 characters; a
             # 2026-11-18 answer carried pasted junk after the point (「新加坡總統府文件…🦉…」).
-            if len(text) > MOST_POINT_CHARS or "\n" in text or re.search(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", text):
-                problems.append(f"{title}: 要點「{text[:30]}…」不是一行短句（最多 {MOST_POINT_CHARS} 字、不換行、無表情符號）")
+            if len(text) > most_chars or "\n" in text or re.search(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", text):
+                problems.append(f"{title}: 要點「{text[:30]}…」不是一行短句（最多 {most_chars} 字、不換行、無表情符號）")
                 continue
             point = {"sentence": item["sentence"], "text": text}
             if str(item.get("source") or "").strip():
@@ -811,6 +815,7 @@ def checked(
     if (claim_context or {}).get("scope") == "subunit":
         options["check_term_timing"] = False
         options["most_points"] = SUBUNIT_MOST_POINTS
+        options["most_chars"] = SUBUNIT_MOST_POINT_CHARS
         options["allow_no_chapter_verses"] = True
         if (claim_context or {}).get("diagram_spans"):
             options["diagram_spans"] = claim_context["diagram_spans"]
