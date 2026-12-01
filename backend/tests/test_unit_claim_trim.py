@@ -67,6 +67,31 @@ def test_recheck_refuses_a_unit_whose_fidelity_files_still_describe_a_candidate(
     unit = tmp_path / "unit_argument_series" / "s" / "units" / "U01"
     (unit / "fidelity").mkdir(parents=True)
     artifacts.save(unit / "unit-argument.json", {"nodes": {}, "claims": {}})
-    artifacts.save(unit / "fidelity" / "prefilter.json", {"records": 0})
+    artifacts.save(unit / "fidelity_summary.json", {"faithful": 0})
     with pytest.raises(ValueError, match="move them aside"):
         pipe.recheck_fidelity("s", ["U01"], data_base_dir=tmp_path, gpt_client=object(), opus_judge_client=object())
+
+
+def test_judge_sees_related_range_words_outside_its_window_and_the_binding_does_not_change():
+    from backend.pipeline import argument_fidelity as fidelity
+
+    def sentence(i, text, para):
+        return {"source_id": "S", "paragraph": para, "text": text, "start": 0, "end": len(text), "modality": "spoken"}
+    rows = [sentence(1, "約有三種。", "P1")] + [sentence(i, f"插話{i}。", f"P{i}") for i in range(2, 12)] \
+        + [sentence(12, "希臘文只有這兩個字。", "P12")]
+    runs = [{"first": 1, "group": "約的類型", "question": "q"}]
+    node = {"kind": "claim", "statement": "約有三種；希臘文只有前兩個字。", "at": [1]}
+    base = {"version": "unit_argument_candidate_v1", "sentences": rows, "group_runs": runs, "edges": [],
+            "nodes": {"C001": node}, "native_slide_sources": []}
+    without = dict(base, claims={"C001": {"statement": node["statement"], "group": "約的類型", "related_ranges": []}})
+    withr = dict(base, claims={"C001": {"statement": node["statement"], "group": "約的類型",
+                                         "related_ranges": [{"first": "R0001", "last": "R0001"}, {"first": "R0012", "last": "R0012"}]}})
+    a = fidelity.records(without)[0]
+    b = fidelity.records(withr)[0]
+    assert a["related_context"] == ""
+    assert "希臘文只有這兩個字" in b["related_context"] and "插話5" not in b["related_context"]
+    # prefilter and the saved binding see his_words and context only, so they do not change
+    assert (a["his_words"], a["context"]) == (b["his_words"], b["context"])
+    assert fidelity.candidate_binding(None, [a]) == fidelity.candidate_binding(None, [b])
+    assert "希臘文只有這兩個字" in fidelity.judge_jobs([b])[0]["context"]
+    assert fidelity.judge_jobs([a])[0]["context"] == a["context"]

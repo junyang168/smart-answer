@@ -367,7 +367,8 @@ def recheck_fidelity(
 
     For a unit whose candidate changed after Phase A (``unit_claim_trim``): the saved lecture snapshot is the
     source of record, so the live Editor is not consulted. Unchanged requests replay from their saved answers;
-    only changed ones are sent. The round-trip files are not touched."""
+    only changed ones are sent. The round-trip files are not touched. A prefilter that still binds to the candidate
+    is reused; the summary must be moved aside first."""
     series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
     judge_client = opus_judge_client or _build_opus_clients()[0]
     if wait_on_quota and not isinstance(judge_client, QuotaWaitingClient):
@@ -377,14 +378,19 @@ def recheck_fidelity(
         unit_dir = series_dir / "units" / unit_id
         candidate = json.loads((unit_dir / "unit-argument.json").read_text(encoding="utf-8"))
         fid_dir = unit_dir / "fidelity"
-        if (fid_dir / "prefilter.json").exists() or (unit_dir / "fidelity_summary.json").exists():
+        if (unit_dir / "fidelity_summary.json").exists():
             raise ValueError(f"{unit_id}: fidelity files already describe a candidate; move them aside first")
-        ports = artifacts.Models(gpt_client or _build_gpt_client(), unit_dir)
         rows = fidelity.records(candidate)
-        pre = fidelity.prefilter_report(rows, fidelity.prefilter(rows, fid_dir, ports), candidate=candidate)
-        pre["usage"] = fidelity.usage(fid_dir)
-        fid_dir.mkdir(parents=True, exist_ok=True)
-        (fid_dir / "prefilter.json").write_text(json.dumps(pre, ensure_ascii=False, indent=1), encoding="utf-8")
+        prefilter_path = fid_dir / "prefilter.json"
+        if prefilter_path.exists():
+            # A prefilter that still binds to this exact candidate and records is kept: Jev is not asked again.
+            fidelity.verify_prefilter_binding(json.loads(prefilter_path.read_text(encoding="utf-8")), candidate, rows)
+        else:
+            ports = artifacts.Models(gpt_client or _build_gpt_client(), unit_dir)
+            pre = fidelity.prefilter_report(rows, fidelity.prefilter(rows, fid_dir, ports), candidate=candidate)
+            pre["usage"] = fidelity.usage(fid_dir)
+            fid_dir.mkdir(parents=True, exist_ok=True)
+            prefilter_path.write_text(json.dumps(pre, ensure_ascii=False, indent=1), encoding="utf-8")
         t0 = time.time()
         final_report = fidelity.run_judge(candidate, fid_dir, judge_client)
         summary = _write_fidelity_summary(unit_dir, final_report, time.time() - t0)
