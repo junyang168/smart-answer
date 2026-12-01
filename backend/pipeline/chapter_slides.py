@@ -160,6 +160,14 @@ SUBUNIT_LOCAL_DISTINCTION_RULE = (
     "Claim 摘要只用來定位共同主題；前後張即使同屬一個主題，也不能用另一張的對比替換本張。"
 )
 
+SUBUNIT_SEQUENCE_COVERAGE_RULE = (
+    "按原聲順序核對教授明確列出的結構。若他先交代一組分段、對照或證據，再依次講各項，"
+    "各項是聽眾用來辨認講到哪一步的要點。用簡短文字在開始講該項時標示，"
+    "可以用同張的多條要點，或在該項開始時用新張標題標示。"
+    "結尾才顯示的合併摘要不能補算前面各項的覆蓋。"
+    "同一項的連續解釋可合寫，省略重述、旁枝例子和不影響理解的細節。"
+)
+
 
 SUBUNIT_LOCAL_ANSWER_RULE = (
     "整理問答時，先核對本張原文中教授這一次的回答，分清聽眾的問題與教授的立場。"
@@ -204,6 +212,7 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
                   .replace("完整與同步必須同時成立：不得為了把答案延後顯示而刪掉", "保留完整論證，不刪掉"))
         prompt += "\n經文概述若只和某一節共享主題或慣用短語，保留在要點。只有原話足以辨認讀的是那一節時，才填入 scriptures。"
         prompt += "\n\n" + SUBUNIT_LOCAL_DISTINCTION_RULE + "\n\n" + SUBUNIT_LOCAL_ANSWER_RULE
+        prompt += "\n\n" + SUBUNIT_SEQUENCE_COVERAGE_RULE
         prompt += "\n\n" + chapter_slide_arguments.EXPLICIT_PREMISE_RULE
         prompt += "同一句原文有完整對照時，可以合寫成一條要點，無須另加一條。"
     if scope:
