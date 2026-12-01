@@ -78,7 +78,8 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dir: Path) -> dict:
                        if p.name.count(".") == 1)
     selection_path = chapter / "chapter_exposition" / passage / slides_path.name
     receipt = run_dir / "round1.semantic-eval.json"
-    if problems := chapter_slide_eval.semantic_eval_problems(slides_path, selection_path, receipt):
+    if problems := chapter_slide_eval.semantic_eval_problems(
+            slides_path, selection_path, receipt, allow_published_policy=True):
         raise ValueError(f"Unit slides did not pass semantic Eval: {problems}")
     selection, slides = json.loads(selection_path.read_text()), json.loads(slides_path.read_text())
     unit_title = selection.get("subunit", {}).get("title", unit_id)
