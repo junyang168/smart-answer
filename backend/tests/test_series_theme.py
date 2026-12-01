@@ -37,13 +37,13 @@ def test_cards_hold_the_questions_and_only_the_top_level_conclusions(tmp_path):
     assert [q["id"] for q in u1["questions"]] == ["U01/Q1"] and u1["questions"][0]["state"] == "answered"
     assert [c["id"] for c in u1["conclusions"]] == ["U01/C1"]  # C2 supports C1, so it is not a conclusion
     assert claims["U01/C1"]["at"] == ["U01#2"] and sentences["U01#2"]["unit"] == "U01"
-    assert questions == {"U01/Q1": "U01"}
+    assert questions == {"U01/Q1": {"unit": "U01", "at": ["U01#1"]}}
 
 
 def _themes(**kw):
-    t = {"id": "T1", "question": {"statement": "這個約是什麼？", "source": "unit_question", "unit_question": "U01/Q1", "at": []},
-         "members": [{"unit": "U01", "part": "是宗主國的約", "claims": ["U01/C1"], "at": ["U01#2"]},
-                     {"unit": "U02", "part": "要赦罪", "claims": ["U02/C1"], "at": ["U02#2"]}]}
+    t = {"id": "T1", "question": {"statement": "這個約是什麼？", "source": "unit_question", "ref": "U01/Q1"},
+         "members": [{"unit": "U01", "part": "是宗主國的約", "claims": ["U01/C1"]},
+                     {"unit": "U02", "part": "要赦罪", "claims": ["U02/C1"]}]}
     t.update(kw)
     return {"themes": [t], "none_reason": ""}
 
@@ -56,9 +56,9 @@ def test_check_themes_accepts_a_question_he_asked_and_two_units(tmp_path):
 
 @pytest.mark.parametrize("change, message", [
     (lambda t: t["members"].pop(), "two or more"),
-    (lambda t: t["question"].update(unit_question="U03/Q9"), "not a question of one"),
+    (lambda t: t["question"].update(ref="U03/Q9"), "not a question of one"),
+    (lambda t: t["question"].update(source="his_words", ref="U03/C1"), "not in one of its member units"),
     (lambda t: t["members"][1].update(claims=["U01/C1"]), "not that unit's"),
-    (lambda t: t["members"][1].update(at=["U01#2"]), "another unit"),
     (lambda t: t["members"][0].update(unit="U09"), "two or more"),
 ])
 def test_check_themes_rejects_what_it_should(tmp_path, change, message):
@@ -80,7 +80,7 @@ def test_run_adds_a_member_drops_a_wrong_one_and_lists_units_without_theme(tmp_p
     replies = {
         "themes": _themes(),
         "members": {"decisions": [{"unit": "U03", "theme": "T1", "member": True, "part": "香膏與約", "claims": ["U03/C1"],
-                                   "at": ["U03#4"], "reason": ""}]},
+                                   "reason": ""}]},
         "check": {"items": [{"theme": "T1", "unit": "U01", "verdict": "holds", "detail": "a"},
                             {"theme": "T1", "unit": "U02", "verdict": "weak", "detail": "b"},
                             {"theme": "T1", "unit": "U03", "verdict": "wrong", "detail": "只是同一個詞"}]},
@@ -101,4 +101,5 @@ def test_run_adds_a_member_drops_a_wrong_one_and_lists_units_without_theme(tmp_p
     assert [m["unit"] for m in theme["members"]] == ["U01", "U02"]  # U03 was added, then judged wrong and dropped
     assert {m["unit"]: m["verdict"] for m in theme["members"]} == {"U01": "holds", "U02": "weak"}
     assert result["units_without_theme"] == ["U03"] and out["themes"][0]["units"] == ["U01", "U02"]
+    assert theme["question"]["at"] == ["U01#1"] and theme["members"][0]["at"] == ["U01#2"]  # the program wrote them
     assert [u["unit"] for u in asked["members"]["units"]] == ["U03"]  # only the unit that is not yet a member is asked
