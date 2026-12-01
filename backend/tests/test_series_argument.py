@@ -152,3 +152,18 @@ def test_edge_key_ignores_attribution_but_not_reason():
          "attribution": "explicit"}
     assert v.edge_key(e) == v.edge_key({**e, "attribution": "editorial", "at": ["U01#1", "U01#2"]})
     assert v.edge_key(e) != v.edge_key({**e, "reason": "other"})
+
+
+def test_a_claim_cannot_be_both_an_answer_and_a_refutation():
+    import pytest
+    from backend.pipeline.series_argument import check_refutations
+    sentences = {"U09#1": {"source_id": "L2", "unit": "U09", "text": "x"}}
+    claims = {"U09/C001": {"unit": "U09", "statement": "s", "at": ["U09#1"]}}
+    positions = {"U09/N2": {"unit": "U09"}}
+    question = {"parts": [{"id": "P1", "statement": "q"}]}
+    r = {"refutations": [{"id": "R1", "positions": ["U09/N2"], "existing_claim": "U09/C001", "statement": "s",
+                          "at": ["U09#1"], "supports": "P1", "reason": "r", "attribution": "editorial"}]}
+    check_refutations(r, question, sentences, claims, positions)
+    with pytest.raises(ValueError, match="one series node only"):
+        check_refutations(r, question, sentences, claims, positions,
+                          {"answers": [{"part": "P1", "existing_claim": "U09/C001"}]})

@@ -165,13 +165,13 @@ def test_run_drops_a_theme_that_is_one_story_across_a_unit_cut(tmp_path, monkeyp
     assert result["units_without_theme"] == ["U01", "U02", "U03"]
 
 
-def test_theme_question_takes_parts_from_the_theme():
-    from backend.pipeline.series_argument import theme_question
-    theme = {"question": {"statement": "big", "source": "unit_question", "ref": "U10/N1", "at": ["U10#3"]},
-             "parts": [{"question": {"statement": "a"}}, {"question": {"statement": "b"}}]}
-    q, s = theme_question(theme, {"U10#3": {"text": "x"}, "U01#1": {"text": "y"}})
-    assert q["statement"] == "big" and q["at"] == ["U10#3"] and q["existing_claim"] == ""
-    assert q["parts"] == [{"id": "P1", "statement": "a"}, {"id": "P2", "statement": "b"}]
-    assert list(s) == ["U10#3"]
-    q, _ = theme_question({**theme, "parts": []}, {"U10#3": {"text": "x"}})
-    assert q["parts"] == [{"id": "P1", "statement": "big"}]
+def test_theme_question_keeps_his_question_and_given_parts():
+    import pytest
+    from backend.pipeline.series_argument import check_parts, theme_question
+    theme = {"question": {"statement": "big", "source": "unit_question", "ref": "U10/N1", "at": ["U10#3"]}}
+    parts = [{"id": "P1", "statement": "a"}, {"id": "P2", "statement": "b"}]
+    q, s = theme_question(theme, {"U10#3": {"text": "x"}, "U01#1": {"text": "y"}}, parts)
+    assert q["statement"] == "big" and q["at"] == ["U10#3"] and q["parts"] == parts and list(s) == ["U10#3"]
+    check_parts({"parts": parts})
+    with pytest.raises(ValueError):
+        check_parts({"parts": [{"id": "P2", "statement": "b"}]})
