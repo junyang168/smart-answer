@@ -156,3 +156,27 @@ def test_a_summary_over_branches_is_read_where_he_draws_it_together():
     assert route["summarizes_branches"] and set(route["source_slides"].values()) == {"S0005", "S0007"}
     bound = A.bind_points([route], slides, [{"id": "argument-1", "point_sentences": ["S0001", "S0005", "S0007"]}])
     assert bound[0]["writer_points"] == ["S0005", "S0007"]
+
+
+def test_a_unit_argument_may_spread_over_distant_slides():
+    """U11: five slides of Aramaic evidence before the conclusion are one argument."""
+    from backend.pipeline import chapter_slide_arguments as A
+
+    source = [{"id": f"S{i:04d}", "text": f"句{i}。"} for i in range(1, 9)]
+    slides = [{"first": f"S{i:04d}", "last": f"S{i + 1:04d}", "title": "t",
+               "points": [{"sentence": f"S{i:04d}", "text": "p"}]} for i in (1, 3, 5, 7)]
+    plan = [{"conclusion": "c", "conclusion_sentence": "S0008", "inference": "i", "reason": "r",
+             "source_sentences": ["S0001", "S0008"]}]
+    for scope, ok in (("subunit", True), ("chapter", False)):
+        context = {"claims": [], "scope": scope, A.PLAN_KEY: plan}
+        [route] = A.review_requirements(context, source, slides)
+        bindings = [{"id": "argument-1", "point_sentences": ["S0001", "S0007"]}]
+        if ok:
+            assert A.bind_points([route], slides, bindings)[0]["writer_points"] == ["S0001", "S0007"]
+        else:
+            try:
+                A.bind_points([route], slides, bindings)
+            except ValueError as error:
+                assert "adjacent" in str(error)
+            else:
+                raise AssertionError("a chapter-level inference must stay on adjacent slides")
