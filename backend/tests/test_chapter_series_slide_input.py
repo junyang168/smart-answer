@@ -198,3 +198,25 @@ def test_a_story_that_supports_a_point_may_be_only_listened_to():
     slide = {"first": "S0001", "last": "S0002", "title": "t", "points": [{"sentence": "S0001", "text": "前言"}]}
     assert argument_alignment(context("supports"), [slide]) == []
     assert argument_alignment(context("illustrates"), [slide]) != []
+
+
+def test_a_question_is_presented_by_its_answers_support_and_the_view_they_refute():
+    """U15: Q ← C005 ← C010 → N18; the slide's points are on N18 and N19, three steps from Q."""
+    from backend.pipeline.chapter_slide_claims import argument_alignment
+
+    def step(sid, kind, source, anchor):
+        return {"evidence_step_id": sid, "step_type": kind, "source_node_id": source, "statement": "s",
+                "anchors": [{"fragment_id": "x", "quote": "q。", "sentences": [anchor]}]}
+
+    claims = [
+        {"claim_id": "Q1", "kind": "question", "statement": "為什麼用比喻？", "stated": "S0002", "parent": None,
+         "evidence_steps": [step("e1", "answers", "C5", "S0002")]},
+        {"claim_id": "C5", "kind": "claim", "statement": "答", "stated": "S0009", "parent": None,
+         "evidence_steps": [step("e2", "supports", "C10", "S0009")]},
+        {"claim_id": "C10", "kind": "claim", "statement": "支持", "stated": "S0010", "parent": None,
+         "evidence_steps": []},
+        {"claim_id": "N18", "kind": "position", "statement": "誤解", "stated": "S0003", "parent": None,
+         "evidence_steps": [step("e3", "refutes", "C10", "S0003")]}]
+    slide = {"first": "S0001", "last": "S0004", "title": "t",
+             "points": [{"sentence": "S0003", "text": "有人誤解", "source": "N18"}]}
+    assert argument_alignment({"scope": "subunit", "claims": claims}, [slide]) == []

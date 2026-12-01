@@ -433,6 +433,7 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
     # (U03: 「人子連枕頭之處也沒有，跟隨前要算清代價」 named C002 while he told the scribe, N1).
     # So for these outlines a point on the node, a directly linked node, or a link between
     # them presents it.
+    kinds = {claim["claim_id"]: claim.get("kind") for claim in context.get("claims", [])}
     near: dict[str, set] = {}
     for claim in context.get("claims", []):
         for step in claim["evidence_steps"]:
@@ -465,6 +466,13 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
         related = {rid} | entry["claims"] | {r for cid in entry["claims"] for r in steps_of.get(cid, ())}
         if near:
             nodes = entry["claims"] | ({rid} if rid in near else set())
+            # A question is presented by whatever a slide says about its answers and their support
+            # or the view they refute (U15: Q001 ← C005 ← C010 → N18, the misreading), up to
+            # three steps out.
+            reach = {node for node in nodes if kinds.get(node) == "question"}
+            for _ in range(3):
+                reach |= {other for node in reach for other in near.get(node, ()) if other in near}
+            nodes |= reach
             nodes |= {step["source_node_id"] for claim in context["claims"] for step in claim["evidence_steps"]
                       if step.get("evidence_step_id") == rid and step.get("source_node_id")}
             linked = set().union(*(near.get(node, set()) for node in nodes)) if nodes else set()
