@@ -243,7 +243,11 @@ def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
         scripture = properties["scriptures"]["items"]
         scripture["properties"].pop("sentence")
         scripture["required"].remove("sentence")
-    if claim_context.get("argument_cases"):
+    # The cap goes only where parallel examples are shown item by item (U02); elsewhere the writer
+    # must split a slide instead of writing eleven points (U10). A unit slide holds six.
+    if claim_context.get("scope") == "subunit":
+        schema["properties"]["slides"]["items"]["properties"]["points"]["maxItems"] = SUBUNIT_MOST_POINTS
+    if any(case.get("listed") for case in claim_context.get("argument_cases") or []):
         # A listed slide may hold one point per thing he says (#921); the program sets its limit.
         schema["properties"]["slides"]["items"]["properties"]["points"].pop("maxItems", None)
     if "diagram_spans" in claim_context:
