@@ -64,6 +64,7 @@ def test_subunit_writer_and_eval_check_step_coverage_before_the_summary():
     coverage = ev.semantic_packet(record, selection)["criteria"]["coverage"]
     assert chapter_slides.SUBUNIT_SEQUENCE_COVERAGE_RULE in system
     assert chapter_slides.SUBUNIT_SEQUENCE_COVERAGE_RULE in coverage
+    assert "先從 Claim 及其證據步驟" in coverage
     assert "後面的項目或總結才首次出現，coverage 不通過" in coverage
     assert "省略重述、旁枝例子和不影響理解的細節" in coverage
 

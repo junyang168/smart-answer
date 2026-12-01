@@ -241,7 +241,7 @@ _PUBLISHED_SUBUNIT_COVERAGE_V1 = (
 SUBUNIT_COVERAGE = (
     _PUBLISHED_SUBUNIT_COVERAGE_V1 + chapter_slide_arguments.EXPLICIT_PREMISE_RULE + ILLUSTRATION_COVERAGE
     + chapter_slides.SUBUNIT_SEQUENCE_COVERAGE_RULE
-    + "從原文找出這類順序後，逐項比對當時已顯示的標題和要點（要點的 sentence 為實際顯示位置）。"
+    + "按 Claim 所列且有本單元原文支持的各項，逐項比對當時已顯示的標題和要點（要點的 sentence 為實際顯示位置）。"
       "若該項直到後面的項目或總結才首次出現，coverage 不通過，指出它開始的原文句和實際顯示的句。"
       "同張文字在片尾都找得到，不能據此通過。只核對已存在要點的出現位置另由定時處理。"
 )
