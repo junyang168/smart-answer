@@ -8,28 +8,29 @@ const base = process.env.WANG_EVAL_URL || 'http://localhost:3822';
 const dir = path.join(__dirname, '../private');
 
 (async () => {
- const { renderStudyDemo, loadStudyPassages } = await import('../private/scripture-study/render.mjs');
+ const { renderScriptureStudy, loadStudyPassages } = await import('../private/scripture-study/render.mjs');
  const passages = await loadStudyPassages(dir);
  const chapter = Number(process.argv[2] || 5);
  const chapterPassages = passages.filter(p=>p.chapter===chapter);
  const verseCount = {5:48, 6:34, 7:29}[chapter];
  assert.deepEqual(chapterPassages.flatMap(p=>Object.keys(p.text).map(Number)),
   Array.from({length:verseCount},(_,i)=>i+1));
- const fixture = await renderStudyDemo(dir);
+ const fixture = await renderScriptureStudy(dir);
  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE, args:['--autoplay-policy=no-user-gesture-required']});
  try {
   const page = await browser.newPage({viewport:{width:Number(process.env.WANG_EVAL_WIDTH || 390),height:844}});
   assert.equal((await page.request.get(base+'/demos/scripture-study.html')).status(),404);
+  assert.equal((await page.request.get(base+'/resources/scripture-study')).status(),404);
   await page.route('**/__study-fixture__', route => route.fulfill({contentType:'text/html',body:fixture}));
   await page.goto(base+'/__study-fixture__#books');
   await page.getByRole('button',{name:`第 ${chapter} 章`, exact:true}).click();
   const indexes = new Map();
   for (const passage of chapterPassages) {
-   await page.getByRole('button',{name:new RegExp('^'+chapter+':'+passage.first_verse+'–')}).click();
+   await page.getByRole('button',{name:new RegExp('^'+chapter+':'+passage.first_verse+'(?:–|\\s)')}).click();
    await page.locator('#sp-reading h1').filter({hasText:passage.title}).waitFor();
    assert.equal(await page.locator('#sp-reading details').count(),passage.entries.length);
    assert.equal(await page.locator('#sp-reading aside details').count(),passage.entries.filter(e=>e.extension_of).length);
-   assert.equal(await page.locator('#sp-reading p sup').count(),passage.last_verse-passage.first_verse+1);
+   assert.equal(await page.locator('#sp-reading .verse sup').count(),passage.last_verse-passage.first_verse+1);
    for (const ref of passage.related || []) {
     await page.locator('#sp-reading a.passage').filter({hasText:ref.title}).click();
     assert.ok(await page.locator('#entry-'+ref.id).evaluate(d=>d.open));
@@ -51,7 +52,7 @@ const dir = path.join(__dirname, '../private');
     console.log('checking', entry.id);
     const summary = card.locator(':scope > summary');
     if (!(await card.evaluate(e=>e.open))) await summary.click();
-    const link = card.locator(':scope > a');
+    const link = card.locator(':scope > .entry-body > a.listen');
     const [listen] = await Promise.all([page.waitForEvent('popup'),link.click()]);
     try {
      const section = index.sections.find(s=>s.passage===entry.section);

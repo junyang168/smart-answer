@@ -2,16 +2,16 @@ import { BookOpen, FilePenLine, Library, MessagesSquare } from 'lucide-react';
 import { getServerSession } from 'next-auth';
 import ResourceCard from '@/app/components/resources/ResourceCard';
 import { authConfig } from '@/app/utils/auth';
-import { canUseSermonEditing, canViewStudyDemo } from '@/app/utils/roles';
+import { canUseSermonEditing, canViewScriptureStudy } from '@/app/utils/roles';
 
 const resourceCardsData = [
   {
     icon: BookOpen,
     title: '查經資料',
-    description: '查找經文的研讀資料',
-    link: '/demos/scripture-study.html',
+    description: '按經文閱讀，聆聽對應的釋經原聲與同步投影片。',
+    link: '/resources/scripture-study',
     linkLabel: '選擇經文',
-    visibleTo: canViewStudyDemo,
+    visibleTo: canViewScriptureStudy,
   },
   {
     icon: Library,
