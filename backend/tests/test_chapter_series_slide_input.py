@@ -152,4 +152,4 @@ def test_a_summary_over_branches_is_read_where_he_draws_it_together():
     [route] = A.review_requirements(context, source, slides)
     assert route["summarizes_branches"] and set(route["source_slides"].values()) == {"S0005", "S0007"}
     bound = A.bind_points([route], slides, [{"id": "argument-1", "point_sentences": ["S0001", "S0005", "S0007"]}])
-    assert bound["argument-1"] == ["S0005", "S0007"]
+    assert bound[0]["writer_points"] == ["S0005", "S0007"]
