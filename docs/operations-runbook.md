@@ -94,6 +94,26 @@ leaving a deployment that works until the next reboot. Deploying an already
 active, healthy commit also refreshes the saved state without restarting the
 frontend.
 
+### Wang listening slide previews
+
+Stage a saved, passing slide candidate from the active release. The existing
+chapter playback plan must identify the lecture and Sub-unit.
+
+```bash
+backend/.venv/bin/python -m backend.pipeline.chapter_subunit_publish \
+  PASSAGE SUB_UNIT SLIDES_JSON SELECTION_JSON EVAL_JSON --preview
+```
+
+Open the returned `href` in the editor account. The chapter picker reads the
+staged previews, and the preview uses the same listening player as the public
+chapter. The server stores the preview outside the public web directory at
+`realpath(DATA_BASE_DIR)/../../wang-slide-previews`.
+
+Use `--apply --preview-version VERSION` with the same files to publish the
+version that was reviewed. The publisher compares the current playback
+projection and file hashes to the saved version before switching the public
+pointer. A request without either mode remains a dry run.
+
 ### Wang article publication identity
 
 The manual publish and unpublish buttons fail closed unless both the frontend

@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -52,12 +53,19 @@ def _check_projection(data_root, passage, plan, sub_id, bundle):
                 + chapter_listening_eval.diagram_index_problems(displayed))
     if problems:
         raise ValueError(f'Sub-unit playback alignment failed: {problems}')
+    return {**after, 'sections': target, 'sermons': []}
 
 
 def publish(data_root: Path, passage: str, sub_id: str, slides: Path, selection: Path,
-            receipt: Path, *, apply=False):
-    if apply:
+            receipt: Path, *, apply=False, preview=False, preview_version=None):
+    if apply and preview:
+        raise ValueError('Choose preview or publication')
+    if preview_version and (not apply or not re.fullmatch(r'[a-f0-9]{64}', preview_version)):
+        raise ValueError('A preview version requires explicit publication')
+    if apply or preview:
         _check_production_release(data_root)
+    if not re.fullmatch(r'[a-z0-9]+-\d+-\d+-\d+', passage):
+        raise ValueError('Unknown listening chapter')
     plan_path = chapter_subunit_slides.plan_path(data_root, passage)
     before = plan_path.read_bytes()
     plan = json.loads(before)
@@ -84,7 +92,9 @@ def publish(data_root: Path, passage: str, sub_id: str, slides: Path, selection:
         record = {'bundle': bundle_id, 'lecture': lecture, 'source_revision': source_revision, 'files': hashes}
 
         if not apply:
-            _check_projection(data_root, passage, plan, sub_id, bundle)
+            index = _check_projection(data_root, passage, plan, sub_id, bundle)
+            if preview:
+                return _stage_preview(data_root, plan_path, before, passage, sub, record, index)
             return {'status': 'ready', 'sub_unit': sub_id, **record}
 
         pointer.parent.mkdir(parents=True, exist_ok=True)
@@ -92,7 +102,13 @@ def publish(data_root: Path, passage: str, sub_id: str, slides: Path, selection:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if plan_path.read_bytes() != before:
                 raise ValueError('Listening plan changed while publishing')
-            _check_projection(data_root, passage, plan, sub_id, bundle)
+            index = _check_projection(data_root, passage, plan, sub_id, bundle)
+            if preview_version:
+                snapshot = _preview_snapshot(passage, sub, record, index)
+                stored = preview_root(data_root) / f'{preview_version}.json'
+                if (digest(snapshot) != preview_version or not stored.is_file()
+                        or json.loads(stored.read_text()) != {**snapshot, 'version': preview_version}):
+                    raise ValueError('Publication differs from the saved preview')
             installed = chapter_listening_units.bundle_directory(plan_path.parent, bundle_id)
             installed.parent.mkdir(parents=True, exist_ok=True)
             if not installed.exists():
@@ -117,6 +133,34 @@ def publish(data_root: Path, passage: str, sub_id: str, slides: Path, selection:
         return {'status': 'published', 'sub_unit': sub_id, **record}
 
 
+def preview_root(data_root: Path) -> Path:
+    return data_root.resolve().parents[1] / 'wang-slide-previews'
+
+
+def _preview_snapshot(passage, sub, record, index):
+    from backend.api.scripture import format_chinese_reference
+
+    return {'bundle': record['bundle'], 'chapter': passage, 'chapter_label': format_chinese_reference(passage),
+            'sub_unit': sub['id'], 'title': sub['title'], 'source': index['source'],
+            'files': record['files'], 'playback': index}
+
+
+def _stage_preview(data_root, plan_path, before, passage, sub, record, index):
+    root = preview_root(data_root)
+    root.mkdir(mode=0o750, parents=True, exist_ok=True)
+    snapshot = _preview_snapshot(passage, sub, record, index)
+    version = digest(snapshot)
+    with tempfile.TemporaryDirectory(prefix='.preview-', dir=root) as directory:
+        staged = Path(directory) / 'preview.json'
+        staged.write_text(json.dumps({**snapshot, 'version': version}, ensure_ascii=False))
+        if plan_path.read_bytes() != before:
+            raise ValueError('Listening plan changed while preparing preview')
+        _check_production_release(data_root)
+        os.replace(staged, root / f'{version}.json')
+    return {'status': 'preview', 'sub_unit': sub['id'], **record, 'version': version,
+            'href': f'/admin/wang/slide-previews?chapter={passage}&version={version}'}
+
+
 def main():
     from backend.api.config import DATA_BASE_PATH
 
@@ -127,10 +171,14 @@ def main():
     parser.add_argument('selection', type=Path)
     parser.add_argument('receipt', type=Path)
     parser.add_argument('--data-dir', type=Path, default=Path(DATA_BASE_PATH))
-    parser.add_argument('--apply', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--apply', action='store_true')
+    mode.add_argument('--preview', action='store_true')
+    parser.add_argument('--preview-version')
     args = parser.parse_args()
     print(json.dumps(publish(args.data_dir, args.passage, args.sub_unit, args.slides,
-                             args.selection, args.receipt, apply=args.apply), ensure_ascii=False))
+                             args.selection, args.receipt, apply=args.apply, preview=args.preview,
+                             preview_version=args.preview_version), ensure_ascii=False))
 
 
 if __name__ == '__main__':
