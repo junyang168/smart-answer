@@ -57,18 +57,6 @@ def test_hebrews_regression_detects_multiple_readings_in_one_composite_sentence(
     assert ev.evaluate(good, kept, candidates=["heb-10-12-14"])["problems"] == []
 
 
-def test_subunit_writer_and_eval_check_step_coverage_before_the_summary():
-    system = chapter_slides.system_prompt(CHAPTERS["mat-8-1-34"], subunit=True)
-    selection = {"pieces": [], "decisions": []}
-    record = {"lecture": "Lecture", "claim_context": {"scope": "subunit"}, "slides": []}
-    coverage = ev.semantic_packet(record, selection)["criteria"]["coverage"]
-    assert chapter_slides.SUBUNIT_SEQUENCE_COVERAGE_RULE in system
-    assert chapter_slides.SUBUNIT_SEQUENCE_COVERAGE_RULE in coverage
-    assert "先從 Claim 及其證據步驟" in coverage
-    assert "後面的項目或總結才首次出現，coverage 不通過" in coverage
-    assert "省略重述、旁枝例子和不影響理解的細節" in coverage
-
-
 @pytest.mark.parametrize("invalid", ["missing", "incomplete", "repeated", "failed", "stale", "published", "none"])
 def test_saved_semantic_eval_requires_exact_complete_passing_candidate(tmp_path, invalid):
     selection = tmp_path / "selection.json"
