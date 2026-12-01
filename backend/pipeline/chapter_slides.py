@@ -202,6 +202,7 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
         prompt = (prompt.replace("- 每條寫 sentence，按他講的次序排，sentence 遞增。", "按論述順序排列要點。")
                   .replace("sentence 寫開始讀它的那一句；ref 寫", "每條只填 ref，由程式定位朗讀。ref 寫")
                   .replace("完整與同步必須同時成立：不得為了把答案延後顯示而刪掉", "保留完整論證，不刪掉"))
+        prompt += "\n經文概述若只和某一節共享主題或慣用短語，保留在要點。只有原話足以辨認讀的是那一節時，才填入 scriptures。"
         prompt += "\n\n" + SUBUNIT_LOCAL_DISTINCTION_RULE + "\n\n" + SUBUNIT_LOCAL_ANSWER_RULE
         prompt += "\n\n" + chapter_slide_arguments.EXPLICIT_PREMISE_RULE
         prompt += "同一句原文有完整對照時，可以合寫成一條要點，無須另加一條。"

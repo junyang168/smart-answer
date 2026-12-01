@@ -67,3 +67,21 @@ def test_structure_keeps_mission_and_response_on_one_slide_at_separate_anchors()
         assert c.check_cases([{**structure, "points": [combined]}], cases, source)
     assert c.check_cases([{**structure, "points": [mission]},
                           {"first": "S0117", "title": "門徒", "points": [response]}], cases, source)
+
+
+def test_three_healings_overview_is_visible_when_announced_and_stays_with_examples():
+    cases = c.cases_for("2012 NYSC 專題：馬太福音釋經（三）1")
+    source = [
+        {"id": "S0105", "text": "你看啊，八章一節到十七節，來提到三個耶穌治病的插曲。"},
+        {"id": "S0117", "text": "所以這裡提到耶穌醫治，這三個醫病的那個……那個……是經過選擇的。"},
+    ]
+    overview = {"sentence": "S0105", "text": "太 8:1–17 記載三件醫治事蹟"}
+    first_healing = {"sentence": "S0107", "text": "八章一至十七節記三次醫治，先潔淨痲瘋病人"}
+    slide = {"first": "S0101", "points": [overview, first_healing]}
+    assert c.check_cases([slide], cases, source, partial=True) == []
+    late = {**slide, "points": [first_healing]}
+    assert any("S0105 時畫面" in p for p in c.check_cases([late], cases, source, partial=True))
+    missing = {**slide, "points": []}
+    assert any("承重論證缺漏" in p for p in c.check_cases([missing], cases, source, partial=True))
+    split = [slide, {"first": "S0108", "points": []}]
+    assert any("不在同一張" in p for p in c.check_cases(split, cases, source, partial=True))
