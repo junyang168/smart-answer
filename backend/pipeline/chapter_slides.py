@@ -208,10 +208,6 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
                   .replace("要點（points，2 到 4 條", f"要點（points，2 到 {SUBUNIT_MOST_POINTS} 條")
                   .replace("二到四條要點", f"二到{SUBUNIT_MOST_POINTS}條要點"))
         prompt += "\n經文概述若只和某一節共享主題或慣用短語，保留在要點。只有原話足以辨認讀的是那一節時，才填入 scriptures。"
-        # Owner key U03 (2026-12-01): each reaction shows its story and the reaction; Opus
-        # found 「跟從耶穌，須先算清代價」 had lost that Jesus said it to the scribe.
-        prompt += ("\n經文人物說的話，寫出是誰對誰說。他講一件經文事件再講其中的反應或教訓時，"
-                   "事件本身（誰、做了什麼）有一條要點，在他講這件事時出現；反應或教訓另寫一條。")
         prompt += "\n\n" + SUBUNIT_LOCAL_DISTINCTION_RULE + "\n\n" + SUBUNIT_LOCAL_ANSWER_RULE
         prompt += "\n\n" + chapter_slide_arguments.EXPLICIT_PREMISE_RULE
         prompt += "同一句原文有完整對照時，可以合寫成一條要點，無須另加一條。"
