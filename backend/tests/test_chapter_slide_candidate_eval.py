@@ -405,7 +405,7 @@ def test_automatic_timing_respects_the_owners_saved_word_sequence(monkeypatch):
     source = [{"id": "S0001", "text": "門徒要發光。"}, {"id": "S0002", "text": "再談一次發光。"}]
     record = {"lecture": "Lecture", "slides": [{"first": "S0001", "last": "S0002", "title": "發光",
         "points": [{"sentence": "S0001", "text": "門徒要發光"}]}]}
-    monkeypatch.setattr(chapter_slide_cases, "cases_for", lambda _: [{
+    monkeypatch.setattr(chapter_slide_cases, "cases_for", lambda _, **__: [{
         "kind": "point", "source_text": source[0]["text"], "pattern": "發光", "why": "原聲開始時顯示"}])
     finding = {"slide": "S0001", "point": 0, "sentence": "S0001", "status": "early", "expected_sentence": "S0002"}
     assert ev._checked_point_adjustments(record, source, [finding]) == []
@@ -424,7 +424,7 @@ def test_confirmed_timing_does_not_block_an_independent_move(monkeypatch):
         {"first": "S0080", "last": "S0082", "title": "律法不落空", "points": [
             {"sentence": "S0082", "text": "律法卻不落空，如何理解？"}]},
     ]}
-    monkeypatch.setattr(chapter_slide_cases, "cases_for", lambda _: [{
+    monkeypatch.setattr(chapter_slide_cases, "cases_for", lambda _, **__: [{
         "kind": "point", "source_text": quote, "pattern": "舊約效用", "point_text": question,
         "why": "原聲開始提出問題時顯示"}])
     results = [

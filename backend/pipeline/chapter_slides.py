@@ -365,7 +365,7 @@ def user_prompt(lecture: str, decisions_record: dict[str, Any], claim_context: d
     if claim_context is not None and claim_context.get("schema_version") == "chapter-slide-outline-context.v1":
         from backend.pipeline.chapter_slide_cases import cases_for, resolve_cases
         source_lines = sentences(kept)
-        owner_cases = resolve_cases(cases_for(lecture), source_lines,
+        owner_cases = resolve_cases(cases_for(lecture, context=claim_context), source_lines,
                                     partial=subunit)
         source_by_id = {line['id']: line['text'] for line in source_lines}
         if subunit:
@@ -769,7 +769,7 @@ def checked(
     if claim_context is not None:
         from backend.pipeline.chapter_slide_cases import cases_for, resolve_cases
         try:
-            spans = [(c["from"], c["to"]) for c in resolve_cases(cases_for(claim_context.get("lecture", "")), sentences(kept),
+            spans = [(c["from"], c["to"]) for c in resolve_cases(cases_for(claim_context.get("lecture", ""), context=claim_context), sentences(kept),
                      partial=claim_context.get("scope") == "subunit") if c["kind"] == "one_slide"]
         except ValueError:
             spans = []  # check_cases reports the broken case below
@@ -804,7 +804,7 @@ def checked(
                 context=claim_context)["problems"]
             # 負責人指出過的問題（chapter_slide_cases.json），每次都查，不再回來。
             from backend.pipeline.chapter_slide_cases import cases_for, check_cases
-            cases = cases_for(claim_context.get("lecture", ""))
+            cases = cases_for(claim_context.get("lecture", ""), context=claim_context)
             if scripture_placements is not None:
                 cases = [case for case in cases if case["kind"] not in ("point", "not_before")]
             problems += check_cases(slides, cases, sentences(kept), partial=claim_context.get("scope") == "subunit")

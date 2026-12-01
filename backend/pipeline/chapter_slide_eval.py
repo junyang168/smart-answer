@@ -255,7 +255,7 @@ def semantic_packet(slide_record: dict, selection: dict) -> dict:
 
     source = chapter_slides.sentences(chapter_slides.kept_pieces(selection))
     context = slide_record.get("claim_context") or {}
-    rulings = resolve_cases(cases_for(slide_record["lecture"]), source, partial=context.get("scope") == "subunit")
+    rulings = resolve_cases(cases_for(slide_record["lecture"], context=context), source, partial=context.get("scope") == "subunit")
     slides = slide_record["slides"]
     if (timings := slide_record.get("diagram_timing")) is not None:
         # The reviewer sees the same diagrams and sentence anchors as the player.
@@ -535,7 +535,8 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
         if record.get("point_anchor_basis") == "evidence":
             from backend.pipeline.chapter_slide_cases import cases_for, check_cases
 
-            problems.extend(check_cases(placed, cases_for(record["lecture"]), source, partial=True))
+            problems.extend(check_cases(placed, cases_for(record["lecture"], context=record.get("claim_context")),
+                                          source, partial=True))
         for slide in placed:
             anchors = [point["sentence"] for point in slide.get("points", [])]
             if len(anchors) != len(set(anchors)):

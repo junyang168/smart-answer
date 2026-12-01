@@ -62,6 +62,33 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
     return selection, positions
 
 
+def list_cases(argument: dict, positions: dict) -> list[dict]:
+    """One slide per list he announces and then takes item by item (#921).
+
+    The argument records each item as an example node illustrating the node that
+    announces or sums up the list. Two or more such items make a list: from where he
+    first points to an item to where he finishes the last, the items stay on one slide
+    and appear in turn. Only sentences in this recording count."""
+    sentences, nodes = argument["sentences"], argument["nodes"]
+    items = {}
+    for edge in argument["edges"]:
+        if edge["relation"] == "illustrates" and nodes.get(edge["from_id"], {}).get("kind") == "example":
+            local = [i for i in edge["at"] if i in positions]
+            if local:
+                items.setdefault(edge["to_id"], []).append(local)
+    cases = []
+    for target, runs in items.items():
+        if len(runs) < 2:
+            continue
+        first, last = min(min(r) for r in runs), max(max(r) for r in runs)
+        cases.append({
+            "kind": "one_slide", "owner": "argument", "node": target,
+            "from_text": sentences[first - 1]["text"], "to_text": sentences[last - 1]["text"],
+            "why": f"他宣告的 {len(runs)} 項分項（{target}）留在同一張，隨原聲逐條顯示。",
+        })
+    return cases
+
+
 def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str | None = None) -> tuple[dict, dict]:
     """Return existing selection and outline inputs for one unit recording."""
     from backend.api.scripture import reference_slugs
@@ -133,6 +160,7 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
                 "reason": edge["reason"], "anchors": located,
             })
     context = {
+        "argument_cases": list_cases(argument, positions),
         "schema_version": OUTLINE_SCHEMA, "scope": "subunit", "passage": passage, "lecture": source_id,
         "decisions_sha256": hashlib.sha256(json.dumps(selection, ensure_ascii=False, indent=1).encode()).hexdigest(),
         "transcript_sha256": sha, "unit_argument_sha256": hashlib.sha256(saved).hexdigest(),

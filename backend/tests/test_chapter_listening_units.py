@@ -218,7 +218,7 @@ def test_owner_timing_corrects_unique_quote_and_keeps_all_other_owner_cases_enfo
     selection['lecture'] = 'test'
     cases = [{'kind': 'point', 'at': 'S0001', 'source_text': '乙。', 'pattern': '乙',
               'point_text': '乙', 'why': 'Follow the spoken sentence'}]
-    monkeypatch.setattr(chapter_slide_cases, 'cases_for', lambda lecture: cases)
+    monkeypatch.setattr(chapter_slide_cases, 'cases_for', lambda lecture, **_: cases)
     before = copy.deepcopy(record)
     derived, corrections = owner_timing(record, selection)
     assert derived['slides'][0]['points'][1]['sentence'] == 'S0002'

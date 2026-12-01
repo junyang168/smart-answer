@@ -20,8 +20,13 @@ from typing import Any
 CASES = Path(__file__).with_name("chapter_slide_cases.json")
 
 
-def cases_for(lecture: str, path: Path = CASES) -> list[dict[str, Any]]:
-    return json.loads(path.read_text(encoding="utf-8"))["lectures"].get(lecture, [])
+def cases_for(lecture: str, path: Path = CASES, context: dict | None = None) -> list[dict[str, Any]]:
+    """The owner's cases for a lecture, plus those a series unit's argument implies (#921).
+
+    A unit argument records each item of a list he announces as its own node; the slide
+    adapter turns such a list into a one_slide case, so the items stay where he announced them."""
+    cases = json.loads(path.read_text(encoding="utf-8"))["lectures"].get(lecture, [])
+    return cases + list((context or {}).get("argument_cases") or [])
 
 
 def diagrams_for_lecture(lecture: str, path: Path = CASES) -> list[dict[str, str]]:
@@ -92,19 +97,20 @@ def check_cases(slides: list[dict[str, Any]], cases: list[dict[str, Any]], sourc
     problems = []
     for case in cases:
         kind, why = case["kind"], case["why"]
+        said = "論證層所列分項" if case.get("owner") == "argument" else "負責人指出過"
         if kind == "no_title":
             bad = [s["title"] for s in slides if re.search(case["pattern"], s["title"])]
             if bad:
-                problems.append(f"負責人指出過：{why}（現在有「{bad[0]}」）")
+                problems.append(f"{said}：{why}（現在有「{bad[0]}」）")
         elif kind == "one_slide":
             if _on_screen(slides, case["from"]) is not _on_screen(slides, case["to"]):
-                problems.append(f"負責人指出過：{why}（{case['from']} 與 {case['to']} 不在同一張）")
+                problems.append(f"{said}：{why}（{case['from']} 與 {case['to']} 不在同一張）")
         elif kind == "point":
             slide = _on_screen(slides, case["at"])
             shown = [p for p in (slide or {}).get("points", []) if p["sentence"] <= case["at"]]
             if not shown or not re.search(case["pattern"], shown[-1]["text"]):
                 current = shown[-1]["text"] if shown else "（沒有要點）"
-                problems.append(f"負責人指出過：{why}（{case['at']} 時畫面是「{current}」）")
+                problems.append(f"{said}：{why}（{case['at']} 時畫面是「{current}」）")
         elif kind == "required_point":
             slide = _on_screen(slides, case["at"])
             points = (slide or {}).get("points", [])
@@ -114,14 +120,14 @@ def check_cases(slides: list[dict[str, Any]], cases: list[dict[str, Any]], sourc
             early = [(s["title"], p) for s in slides for p in s["points"]
                      if p["sentence"] < case["at"] and re.search(case["pattern"], p["text"])]
             if early:
-                problems.append(f"負責人指出過：{why}（「{early[0][1]['text']}」在 {early[0][1]['sentence']} 就出現）")
+                problems.append(f"{said}：{why}（「{early[0][1]['text']}」在 {early[0][1]['sentence']} 就出現）")
         elif kind == "note":
             slide = _on_screen(slides, case["at"]) or {}
             marked = {n.get("verse") for n in slide.get("inline_notes", [])
                       if n.get("span") == case["span"] and n["sentence"] <= case["at"]}
             missing = [v for v in case["verses"] if v not in marked]
             if missing:
-                problems.append(f"負責人指出過：{why}（第 {missing} 節沒有標出「{case['span']}」）")
+                problems.append(f"{said}：{why}（第 {missing} 節沒有標出「{case['span']}」）")
         else:
             raise ValueError(f"unknown slide case kind: {kind}")
     return problems

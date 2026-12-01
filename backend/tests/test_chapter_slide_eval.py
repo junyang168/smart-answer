@@ -365,7 +365,7 @@ def test_owner_display_anchor_is_independent_of_the_writers_evidence_sentence(mo
     slides = [{"first": "S0063", "last": "S0064", "title": "虛心受教",
                "points": [{"sentence": "S0063", "text": "溫柔包括虛心領教"}]}]
     record = {"lecture": "Lecture", "slides": slides, "point_anchor_basis": "evidence"}
-    monkeypatch.setattr(chapter_slide_cases, "cases_for", lambda _: [{
+    monkeypatch.setattr(chapter_slide_cases, "cases_for", lambda _, **__: [{
         "kind": "point", "source_text": source[1]["text"], "pattern": "虛心領教", "why": "已確認的播放位置"}])
     locks = timing.owner_locks(record, source)
     points = timing.evaluate_points(record | {"source": source},
