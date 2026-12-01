@@ -63,39 +63,62 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
 
 
 def list_cases(argument: dict, positions: dict) -> list[dict]:
-    """One slide per list he announces and then takes item by item (#921).
+    """Slide structure from the argument tree, not from rules for particular shapes.
 
-    The argument records each item as an example node illustrating the node that
-    announces or sums up the list. Two or more such items make a list: from where he
-    first points to an item to where he finishes the last, the items stay on one slide
-    and appear in turn. Only sentences in this recording count."""
+    A node's children are the nodes linked to it (its reasons, examples, background,
+    answers). Owner 2026-12-01: 「一個論點連同它直接的理由、例子、背景放一張；底下還有
+    內容的各自另起一張」. So:
+    - two or more children with nothing under them stay on one slide (U02: three healings);
+    - children with their own sub-argument are left to the writer to put on their own
+      slides (U03: three reactions, each with its story and explanation);
+    - wherever two or more branches leave a node, each branch's first sentence changes the
+      screen (U02: the centurion at S0008; U03: the storm at 13:43, Gadara at 14:54).
+    Only sentences in this recording count."""
     sentences, nodes = argument["sentences"], argument["nodes"]
-    items = {}
+    children: dict[str, list] = {}
     for edge in argument["edges"]:
-        item = nodes.get(edge["from_id"], {})
-        if edge["relation"] == "illustrates" and item.get("kind") == "example":
-            local = [i for i in edge["at"] if i in positions]
-            starts = [i for i in item.get("at", []) if i in positions]
-            if local and starts:
-                items.setdefault(edge["to_id"], []).append((edge["from_id"], local, min(starts)))
-    cases = []
-    for target, runs in items.items():
-        if len(runs) < 2:
+        if edge["from_id"] != edge["to_id"] and edge["from_id"] in nodes and edge["to_id"] in nodes:
+            children.setdefault(edge["to_id"], []).append(edge)
+
+    def local(values):
+        return [i for i in values if i in positions]
+
+    def start(node, seen=None):
+        seen = seen if seen is not None else set()
+        if node in seen:
+            return None
+        seen.add(node)
+        found = local(nodes[node].get("at", []))
+        for edge in children.get(node, []):
+            if (sub := start(edge["from_id"], seen)) is not None:
+                found.append(sub)
+        return min(found) if found else None
+
+    cases, starts = [], set()
+    for parent, edges in children.items():
+        kids = {}
+        for edge in edges:
+            if (begin := start(edge["from_id"])) is not None:
+                kids.setdefault(edge["from_id"], (begin, local(edge["at"]) or [begin]))
+        if len(kids) < 2:
             continue
-        first = min(min(local) for _, local, _ in runs)
-        last = max(max(local) for _, local, _ in runs)
-        cases.append({
-            "kind": "one_slide", "owner": "argument", "node": target,
-            "from_text": sentences[first - 1]["text"], "to_text": sentences[last - 1]["text"],
-            "why": f"他宣告的 {len(runs)} 項分項（{target}）留在同一張，隨原聲逐條顯示。",
-        })
-        # Each item shows when he starts it (U02: the centurion's point waited 47 s for
-        # his comparison because the writer merged the two).
-        for node, _, start in sorted(runs, key=lambda run: run[2]):
+        leaves = {kid: span for kid, span in kids.items() if kid not in children}
+        if len(leaves) >= 2:
+            first = min(min(span) for _, span in leaves.values())
+            last = max(max(span) for _, span in leaves.values())
             cases.append({
-                "kind": "item_start", "owner": "argument", "node": node,
-                "source_text": sentences[start - 1]["text"],
-                "why": f"分項 {node} 從這一句開始講，這一句要有一條要點交代它是甚麼；後面的說明另寫一條。",
+                "kind": "one_slide", "owner": "argument", "node": parent,
+                "from_text": sentences[first - 1]["text"], "to_text": sentences[last - 1]["text"],
+                "why": f"{parent} 底下的 {len(leaves)} 項各自沒有下層論證，留在同一張，隨原聲逐條顯示。",
+            })
+        for kid, (begin, _) in sorted(kids.items(), key=lambda item: item[1][0]):
+            if begin in starts:
+                continue
+            starts.add(begin)
+            cases.append({
+                "kind": "branch_start", "owner": "argument", "node": kid,
+                "source_text": sentences[begin - 1]["text"],
+                "why": f"{parent} 的一支論證（{kid}）從這一句開始，畫面要在這時換張或出現新的要點。",
             })
     return cases
 

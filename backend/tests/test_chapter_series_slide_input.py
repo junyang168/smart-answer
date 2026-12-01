@@ -95,13 +95,18 @@ def test_an_announced_list_becomes_one_slide_case():
     case, *starts = list_cases(argument, positions)
     assert (case["kind"], case["from_text"], case["to_text"]) == ("one_slide", "三件事。", "都是選的。")
     assert [(c["kind"], c["source_text"]) for c in starts] == [
-        ("item_start", "第一件。"), ("item_start", "第二件。"), ("item_start", "第三件。")]
+        ("branch_start", "第一件。"), ("branch_start", "第二件。"),
+        ("branch_start", "第三件。"), ("branch_start", "都是選的。")]
     source = [{"id": positions[i], "text": s["text"]} for i, s in enumerate(sentences, 1)]
     split = [{"first": "S0001", "title": "甲", "points": []}, {"first": "S0003", "title": "乙", "points": []}]
     assert any(p.startswith("論證層所列分項") for p in check_cases(split, [case], source))
     assert check_cases([split[0]], [case], source) == []
-    # A single example is not a list.
+    # A single child is not a branching.
     assert list_cases({**argument, "edges": edges[:1]}, positions) == []
+    # A child with its own sub-argument is not held on its parent's slide.
+    deep = {**argument, "edges": edges + [{"from_id": "N4", "to_id": "N2", "relation": "supports", "at": [5]}]}
+    assert all(c["kind"] != "one_slide" or c["node"] != "C1" or "第二件" not in c["from_text"]
+               for c in list_cases(deep, positions))
 
 
 def test_a_point_on_an_illustration_link_presents_the_item():
@@ -119,13 +124,15 @@ def test_a_point_on_an_illustration_link_presents_the_item():
     assert argument_alignment(context, [slide]) == []
 
 
-def test_a_listed_item_needs_a_point_where_he_starts_it():
-    """U02: 「第二例：百夫長…下屬聽令」 at S0013 while he starts the centurion at S0008."""
+def test_the_screen_changes_when_a_branch_starts():
+    """U02: the centurion at S0008 (6:20) had no new point until S0013 (7:07)."""
     from backend.pipeline.chapter_slide_cases import check_cases
 
-    case = {"kind": "item_start", "owner": "argument", "source_text": "第二段，百夫長。", "why": "分項 N2"}
-    source = [{"id": "S0008", "text": "第二段，百夫長。"}, {"id": "S0013", "text": "部下聽令。"}]
-    late = [{"first": "S0005", "title": "三例", "points": [{"sentence": "S0013", "text": "第二例：百夫長；下屬聽令"}]}]
-    assert check_cases(late, [case], source) == ["論證層所列分項：分項 N2（S0008 沒有要點，下一條在 S0013）"]
-    split = [{**late[0], "points": [{"sentence": "S0008", "text": "第二例：百夫長"}, late[0]["points"][0]]}]
-    assert check_cases(split, [case], source) == []
+    case = {"kind": "branch_start", "owner": "argument", "source_text": "第二段，百夫長。", "why": "N2"}
+    source = [{"id": "S0008", "text": "第二段，百夫長。", "start": 380.5},
+              {"id": "S0009", "text": "耶穌說好。", "start": 390.0},
+              {"id": "S0013", "text": "部下聽令。", "start": 427.9}]
+    late = [{"first": "S0005", "title": "三例", "points": [{"sentence": "S0013", "text": "百夫長；下屬聽令"}]}]
+    assert check_cases(late, [case], source) == ["論證層所列分項：N2（S0008 畫面沒有變化，下一次變化在 S0013，晚 47 秒）"]
+    near = [{**late[0], "points": [{"sentence": "S0009", "text": "百夫長求醫"}, late[0]["points"][0]]}]
+    assert check_cases(near, [case], source) == []
