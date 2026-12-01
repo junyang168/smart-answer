@@ -454,7 +454,9 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
             nodes |= {step["source_node_id"] for claim in context["claims"] for step in claim["evidence_steps"]
                       if step.get("evidence_step_id") == rid and step.get("source_node_id")}
             linked = set().union(*(near.get(node, set()) for node in nodes)) if nodes else set()
-            related |= linked | {r for node in linked for r in steps_of.get(node, ())}
+            # A question and its answer present each other: a point on the answer's own link
+            # (U05: edge-7, N7 supports C001) also presents the question N7 answers (N6).
+            related |= linked | {r for node in linked for r in set(steps_of.get(node, ())) | near.get(node, set())}
         if readings.get(rid):
             shown = [parse_reference(item["slug"]) for item in slide.get("scriptures", [])]
             if all(any(chapter_slides.scripture_covers(ref, wanted) for ref in shown)
