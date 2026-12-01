@@ -90,7 +90,8 @@ def timing_corrections(slides, cases, source_sentences):
     return corrections
 
 
-def check_cases(slides: list[dict[str, Any]], cases: list[dict[str, Any]], source_sentences=None, *, partial=False) -> list[str]:
+def check_cases(slides: list[dict[str, Any]], cases: list[dict[str, Any]], source_sentences=None, *, partial=False,
+                notes: list[str] | None = None) -> list[str]:
     try:
         cases = resolve_cases(cases, source_sentences, partial=partial)
     except ValueError as error:
@@ -109,7 +110,10 @@ def check_cases(slides: list[dict[str, Any]], cases: list[dict[str, Any]], sourc
                 problems.append(f"{said}：{why}（{case['from']} 與 {case['to']} 不在同一張）")
         elif kind == "branch_start":
             # The screen changes when he starts a branch: a new slide or a new point
-            # within 15 seconds (the owner's tolerance in the U03 key).
+            # within 15 seconds. The owner's U03 key reports the delay in seconds; it does
+            # not reject the outline (owner 2026-12-01), so it goes to notes, never problems.
+            if notes is None:
+                continue
             begin = timing.get(case["at"])
             changes = [s["first"] for s in slides] + [p["sentence"] for s in slides for p in s.get("points", [])]
             if not any(sid == case["at"] or (begin is not None and sid in timing
@@ -117,7 +121,7 @@ def check_cases(slides: list[dict[str, Any]], cases: list[dict[str, Any]], sourc
                 later = sorted(sid for sid in changes if sid > case["at"])
                 gap = (f"，下一次變化在 {later[0]}" + (f"，晚 {timing[later[0]] - begin:.0f} 秒"
                        if begin is not None and later[0] in timing else "")) if later else ""
-                problems.append(f"{said}：{why}（{case['at']} 畫面沒有變化{gap}）")
+                notes.append(f"{said}：{why}（{case['at']} 畫面沒有變化{gap}）")
         elif kind == "point":
             slide = _on_screen(slides, case["at"])
             shown = [p for p in (slide or {}).get("points", []) if p["sentence"] <= case["at"]]

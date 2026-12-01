@@ -133,9 +133,12 @@ def test_the_screen_changes_when_a_branch_starts():
               {"id": "S0009", "text": "耶穌說好。", "start": 390.0},
               {"id": "S0013", "text": "部下聽令。", "start": 427.9}]
     late = [{"first": "S0005", "title": "三例", "points": [{"sentence": "S0013", "text": "百夫長；下屬聽令"}]}]
-    assert check_cases(late, [case], source) == ["論證層所列分項：N2（S0008 畫面沒有變化，下一次變化在 S0013，晚 47 秒）"]
+    notes = []
+    assert check_cases(late, [case], source, notes=notes) == []  # reported, never a rejection
+    assert notes == ["論證層所列分項：N2（S0008 畫面沒有變化，下一次變化在 S0013，晚 47 秒）"]
     near = [{**late[0], "points": [{"sentence": "S0009", "text": "百夫長求醫"}, late[0]["points"][0]]}]
-    assert check_cases(near, [case], source) == []
+    notes = []
+    assert check_cases(near, [case], source, notes=notes) == [] and notes == []
 
 
 def test_a_summary_over_branches_is_read_where_he_draws_it_together():

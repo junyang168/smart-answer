@@ -150,7 +150,20 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
     problems = chapter_slide_eval.semantic_eval_problems(slides_path, selection_path, receipt)
     if problems:
         return {"sub_unit": sub_id, "status": "unresolved", "rounds": 0, "problems": problems}
-    return {"sub_unit": sub_id, "status": "passed", "rounds": 0, "receipt": str(receipt)}
+    return {"sub_unit": sub_id, "status": "passed", "rounds": 0, "receipt": str(receipt),
+            **({"timing_notes": notes} if (notes := branch_timing_notes(slides_path, selection_path)) else {})}
+
+
+def branch_timing_notes(slides_path: Path, selection_path: Path) -> list[str]:
+    """Where a branch of his argument starts and the screen waits more than 15 seconds."""
+    from backend.pipeline.chapter_slide_cases import cases_for, check_cases
+
+    record = json.loads(slides_path.read_text())
+    lines = chapter_slides.sentences(chapter_slides.kept_pieces(json.loads(selection_path.read_text())))
+    notes: list[str] = []
+    check_cases(record["slides"], cases_for(record["lecture"], context=record.get("claim_context")),
+                lines, partial=True, notes=notes)
+    return notes
 
 
 def stage(out: Path, data_root: Path, passage: str) -> str:
