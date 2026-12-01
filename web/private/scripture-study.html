@@ -44,7 +44,7 @@ const books='創世記 出埃及記 利未記 民數記 申命記 約書亞記 �
 const abbr='創 出 利 民 申 書 士 得 撒上 撒下 王上 王下 代上 代下 拉 尼 斯 伯 詩 箴 傳 歌 賽 耶 哀 結 但 何 珥 摩 俄 拿 彌 鴻 哈 番 該 亞 瑪 太 可 路 約 徒 羅 林前 林後 加 弗 腓 西 帖前 帖後 提前 提後 多 門 來 雅 彼前 彼後 約一 約二 約三 猶 啟'.split(' ');
 const traditional='創記數約書亞師紀歷詩傳賽結彌鴻該瑪馬羅後門來猶啟錄',simple='创记数约书亚师纪历诗传赛结弥鸿该玛马罗后门来犹启录';
 const norm=t=>Array.from(t.normalize('NFKC').replace(/\s/g,'')).map(c=>simple.includes(c)?traditional[simple.indexOf(c)]:c).join('');
-const mat='馬太福音', chapters={6:['6:8–7:11　主教導的禱告與生活'],7:['7:12–29　登山寶訓的結語']};
+const mat='馬太福音';
 function add(parent,tag,value,cls){const n=document.createElement(tag);n.textContent=value;if(cls)n.className=cls;parent.append(n);return n}
 function btn(parent,label,fn){const b=add(parent,'button',label);b.type='button';b.onclick=fn;return b}
 const counts=[50,40,27,36,34,24,21,4,31,24,22,25,29,36,10,13,10,42,150,31,12,8,66,52,5,48,12,14,3,9,1,4,7,3,3,3,2,14,4,28,16,24,21,28,16,16,13,6,6,4,4,5,3,6,4,3,1,13,5,5,3,5,1,1,1,22];
@@ -53,7 +53,7 @@ const preparation=['約翰福音','羅馬書','哥林多前書','哥林多後書
 let current=39, pageNumber=0;
 const unit=i=>i===18?'篇':'章';
 function numbers(i){
- if(i===39)return [...new Set([...Object.keys(chapters).map(Number),...passages.map(p=>p.chapter)])].sort((a,b)=>a-b);
+ if(i===39)return [...new Set(passages.map(p=>p.chapter))].sort((a,b)=>a-b);
  if(mode.value==='current')return [];
  if(i===42)return [1,3,15];
  if(i===18)return mode.value==='dense'?Array.from({length:150},(_,n)=>n+1):[23,51,119];
@@ -124,9 +124,9 @@ function renderReading(passage) {
   add(card, 'blockquote', row.intro);
   const duration = (row.segments || [[row.at, row.end]]).reduce((sum, [start, end]) => sum + end - start, 0);
   const link = add(card, 'a', '▶ 播放講解 · 約 '+Math.max(1,Math.round(duration/60))+' 分');
-  const url = new URL('/resources/wang-repository/books/mat/'+passage.chapter+'/listen', document.baseURI);
+  const url = new URL('/resources/wang-repository/books/mat/'+row.audio_chapter+'/listen', document.baseURI);
   url.search = new URLSearchParams({source:'紐約靈命進深會', section:row.section, recording:row.recording,
-   at:String(row.at), end:String(row.end), indexVersion:passage.index_version}).toString();
+   at:String(row.at), end:String(row.end), indexVersion:row.index_version}).toString();
   if (row.segments) url.searchParams.set('segments', JSON.stringify(row.segments));
   link.href = url.href;
   link.target = '_blank';
@@ -152,7 +152,7 @@ function renderReading(passage) {
  if (!passage.entries.length) add(body, 'p', '本經段目前沒有獨立的原聲講解。');
  for (const ref of passage.related || []) {
   const link = add(body,'a','相關講解 · '+ref.title,'passage');
-  link.href = '#'+ref.slug+'/39/'+passage.chapter+'/entry-'+ref.id;
+  link.href = '#'+ref.slug+'/39/'+(ref.chapter ?? passage.chapter)+'/entry-'+ref.id;
  }
 }
 function route(){
@@ -163,6 +163,7 @@ function route(){
  if(!reader&&!chapter){search();return}
  current=i;pageNumber=n;
  if(reader){
+  el('from-reader').textContent = '← 馬太福音 第 '+n+' 章';
   renderReading(reader);
   const target = scenario?.startsWith('entry-') && document.getElementById(scenario);
   if(target){for(let d=target;d;d=d.parentElement?.closest('details'))d.open=true;target.scrollIntoView()}
@@ -170,7 +171,7 @@ function route(){
  }
  el('title').textContent=books[i]+' 第 '+n+' '+unit(i);const list=el('sections');list.replaceChildren();
  if(i!==39){add(list,'p','模擬章節，供選章測試。');return}
- const chapterRows = [...(chapters[n] || [])];
+ const chapterRows = [];
  for (const passage of passages.filter(p=>p.chapter===n)) {
   const ref = n+':'+passage.first_verse+'–'+passage.last_verse;
   if (!chapterRows.some(item=>item.split('　')[0]===ref)) chapterRows.push(ref+'　'+passage.title);
