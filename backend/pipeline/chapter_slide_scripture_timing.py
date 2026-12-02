@@ -81,7 +81,7 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
                             "若跨句引用，可以讀相鄰句。只報章節、一般轉述、繼續同一處或誦讀另一節均不算開始。",
             "criteria": {"start": "開始讀這一處經文", "other": "沒有開始讀這一處", "uncertain": "不能確定"}}
         for slug in sorted(pending) for sid in source
-        if (not explicit[sid] or slug in explicit[sid]) and
+        if (not explicit[sid] or slug in explicit[sid] or any(_same_chapter(slug, ref) for ref in explicit[sid])) and
            (not matches[sid] or any(_related(slug, ref) or _same_chapter(slug, ref) for ref in matches[sid]))
     }
     answers = {}
