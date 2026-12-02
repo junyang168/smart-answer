@@ -154,6 +154,7 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
             last = max(max(span) for _, span in leaves.values())
             cases.append({
                 "kind": "one_slide", "owner": "argument", "node": parent,
+                "from": positions[first], "to": positions[last],
                 "from_text": sentences[first - 1]["text"], "to_text": sentences[last - 1]["text"],
                 **({"listed": True} if len(set(leaves) & examples) >= 2 else {}),
                 "why": f"{parent} 底下的 {len(leaves)} 項各自沒有下層論證，留在同一張，隨原聲逐條顯示。",
@@ -169,6 +170,7 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
             starts.add(begin)
             cases.append({
                 "kind": "branch_start", "owner": "argument", "node": kid,
+                "at": positions[begin],
                 "source_text": sentences[begin - 1]["text"],
                 "why": f"{parent} 的一支論證（{kid}）從這一句開始，畫面要在這時換張或出現新的要點。",
             })
