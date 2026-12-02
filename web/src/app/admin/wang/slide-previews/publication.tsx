@@ -8,7 +8,7 @@ import { redirect } from "next/navigation";
 import { authConfig } from "@/app/utils/auth";
 
 type Unit = { id: string; published: string | null; passage: string;
-  choices: { chapter: string; version: string; title: string }[] };
+  choices: { chapter: string; version: string; title: string; study_ready: boolean; study_input: string | null; study_pending: boolean }[] };
 type Series = { id: string; title: string; units: Unit[] };
 const route = "/admin/wang/slide-previews";
 export const canPublish = (role: unknown) => role === "admin" || role === "editor";
@@ -48,14 +48,16 @@ export async function Publication({ version }: { version?: string }) {
     const choices = units.map(u => version ? u.choices.find(c => c.version === version) :
       u.choices.length === 1 ? u.choices[0] : u.choices.find(c => c.version === u.published));
     const complete = choices.every(c => !!c);
-    const current = complete && units.every((u, i) => u.published === choices[i]?.version);
+    const current = complete && units.every((u, i) => u.published === choices[i]?.version && !choices[i]?.study_pending);
     const request = JSON.stringify({ series: group.id, whole: !version,
       selected: Object.fromEntries(units.map((u, i) => [u.id, choices[i]?.version])),
-      previous: Object.fromEntries(units.map(u => [u.id, u.published])) });
+      previous: Object.fromEntries(units.map(u => [u.id, u.published])),
+      study: Object.fromEntries(units.map((u, i) => [u.id, choices[i]?.study_input ?? null])) });
     return <details key={group.id} className={version ? "ml-auto rounded border bg-white px-3 py-1.5 text-sm" : "rounded-lg border bg-white p-4"}>
       <summary className="cursor-pointer font-semibold">{version ? "" : group.title + " · " + units.length + " 個單元 · "}{current ? "已發布" : "發布設定"}</summary>
       <ul className="my-3 space-y-1">{units.map((u, i) => <li key={u.id}>
         {u.passage} · {choices[i]?.title ?? "請從單元預覽選擇發布版本"}
+        {choices[i]?.study_ready && <span className="ml-2 text-green-800">{choices[i]?.study_pending ? "查經資料已備妥" : "查經資料已發布"}</span>}
         {u.published && choices[i]?.version === u.published && <Link className="ml-2 underline"
           href={publicChapter(choices[i]!.chapter)}>查看公開章頁</Link>}
       </li>)}</ul>

@@ -68,3 +68,51 @@ def test_public_chapter_can_be_opened_from_the_release_without_a_catalog_sermon(
     assert row["chapter"] == 8 and row["page"]["published_slides"]
     detail, = repository.chapter([], "mat", 8, [])["sources"]
     assert detail["name"] == source and detail["page"]["title"] == "三次醫治"
+
+
+def test_reviewed_study_and_listening_share_one_catalog_switch(tmp_path, monkeypatch):
+    from backend.pipeline import scripture_study_publish as study
+
+    data = tmp_path / "web/data"
+    spec = data / "unit_argument_series/series/segmentation.json"
+    spec.parent.mkdir(parents=True)
+    spec.write_text(json.dumps({"series": "三", "sources": [{"lecture": "L1", "source_id": "lecture"}],
+                                "units": [{"unit_id": "U01", "passage": "太8", "ranges": ["L1-S1"]}]}))
+    root = pub.preview_root(data)
+    root.mkdir()
+    row = {"source_id": "lecture", "transcript_id": "lecture", "slides": [{"at": 2, "title": "解經"}],
+           "media_url": "audio", "stretches": [{"start": 2, "end": 4}],
+           "transcript": [{"at": 2, "end": 4, "text": "原句"}]}
+    obj = {"sub_unit": "U01", "title": "解經", "source": "紐約靈命進深會", "chapter": "mat-8-1-34",
+           "files": {"semantic-eval": "ok"}, "playback": {"selection_preview": True, "sections": [{"sermons": [row]}]}}
+    version = pub.digest(obj)
+    (root / (version + ".json")).write_text(json.dumps({**obj, "version": version}))
+    monkeypatch.setattr(pub, "reviewed_media", lambda *_: None)
+    monkeypatch.setattr(study, "chapter", lambda *_: {str(n): "經文" for n in range(1, 35)})
+    graph = {"change_set_id": "rev", "sentences": [{"source_id": "lecture", "text": "原句", "sentence_id": "1"}],
+             "nodes": {"C1": {"at": [1]}}}
+    monkeypatch.setattr(study, "_read_unit_from_db", lambda *_: graph)
+    selection = {"series": "series", "unit": "U01", "book": "MAT", "chapter": 8,
+                 "audio_passage": obj["chapter"], "first_verse": 1, "last_verse": 34,
+                 "title": obj["title"], "slug": "mat-8", "unit_revision": "rev", "index_version": version,
+                 "entries": [{"id": "topic", "title": "一題", "intro": "", "verses": [1, 1], "nodes": ["C1"],
+                              "positions": [1, 1], "section": "mat-8-1-34-series-U01", "extension_of": ""}]}
+    staged = study.study_path(data, "series", version)
+    study.write_json(staged, {**selection, "unit_revision": "old"})
+    args = (data, "series", {"U01": version})
+    with pytest.raises(ValueError, match="another source version"):
+        pub.promote(*args, whole=True, previous={}, apply=True)
+    assert pub.catalog(data) == {}
+    study.write_json(staged, selection)
+    with pytest.raises(ValueError, match="查經審閱版本已變更"):
+        pub.promote(*args, whole=True, previous={}, expected_study={"U01": None}, apply=True)
+    assert pub.catalog(data) == {}
+    assert pub.inventory(data)[0]["units"][0]["choices"][0]["study_pending"] is True
+    pub.promote(*args, whole=True, previous={}, apply=True)
+    record = pub.catalog(data)["series"]["U01"]
+    saved = json.loads((root / "published" / "study" / (record["study"] + ".json")).read_text())
+    compiled, = saved["entries"]
+    index = pub.chapter_playback(data, obj["chapter"], pub.chapter_entries(obj["chapter"], pub.catalog(data)))
+    assert compiled["section"] == index["sections"][0]["passage"]
+    assert saved["index_version"] == index["sections"][0]["study_version"]
+    assert pub.inventory(data)[0]["units"][0]["choices"][0]["study_pending"] is False
