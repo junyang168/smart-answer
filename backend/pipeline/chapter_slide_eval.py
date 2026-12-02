@@ -31,6 +31,14 @@ READING_SHARE = 0.7
 SHOWN_SHARE = 0.5
 _ORIGINAL_SCRIPT = re.compile(r"[Ͱ-Ͽἀ-῿֐-׿]")
 _GRAMMAR_WORDS = re.compile(r"原文|希臘文|希伯來文|時態|現在式|將來式|未來式|過去式|不定過去")
+# A language name alone is background, not a note to show (owner 2026-12-01, U11: 「只懂希臘文的人
+# 不會這樣講」 argues from the Aramaic setting). He is explaining the original only when the
+# sentence also talks about a word, its meaning or its grammar, or names a tense.
+_LANGUAGE = r"(?:原文|希臘文|希伯來文|亞蘭文)"
+_ABOUT_WORDS = r"(?:字|詞|意思|意義|文法|語法|動詞|名詞|語態)"
+_EXPLAINS_ORIGINAL = re.compile(
+    rf"時態|現在式|將來式|未來式|過去式|不定過去|{_LANGUAGE}[^。？！]{{0,8}}{_ABOUT_WORDS}"
+    rf"|{_ABOUT_WORDS}[^。？！]{{0,8}}{_LANGUAGE}")
 
 
 def _bigrams(text: str) -> set[str]:
@@ -124,7 +132,7 @@ def evaluate(
                 missing.add(best[0])
         for slug in sorted(missing):
             problems.append(f"{slide['title']}（{line['id']}）: 他在念 {slug}，畫面沒有顯示這節經文")
-        if _ORIGINAL_SCRIPT.search(line["text"]) or _GRAMMAR_WORDS.search(line["text"]):
+        if _ORIGINAL_SCRIPT.search(line["text"]) or _EXPLAINS_ORIGINAL.search(line["text"]):
             notes = [n for n in slide.get("inline_notes", []) if n.get("original") or n.get("explanation")]
             mentioned = any(_ORIGINAL_SCRIPT.search(p["text"]) or _GRAMMAR_WORDS.search(p["text"])
                             or "原" in p["text"] for p in slide["points"])
@@ -269,7 +277,9 @@ def semantic_packet(slide_record: dict, selection: dict) -> dict:
     inferences = chapter_slide_arguments.apply_adjacent_repeats(
         inferences, slides, slide_record.get(chapter_slide_arguments.CONFIRMED_REPEATS_KEY))
     if chapter_slide_arguments.BINDINGS_KEY in slide_record:
-        inferences = chapter_slide_arguments.bind_points(inferences, slides, slide_record[chapter_slide_arguments.BINDINGS_KEY])
+        inferences = chapter_slide_arguments.bind_points(
+            inferences, slides, slide_record[chapter_slide_arguments.BINDINGS_KEY],
+            spread_ok=(context or {}).get("scope") == "subunit")
     if chapter_slide_point_timing.PLAN_KEY in slide_record:
         plan = chapter_slide_point_timing.verified_plan(slide_record, source)
         moves = {row["from"]: row["to"] for row in plan["adjustments"]}
@@ -286,7 +296,14 @@ def semantic_packet(slide_record: dict, selection: dict) -> dict:
             + "簡寫時要保留原來的對象和適用範圍。故事裏對某個人說的話，若成品去掉對象寫成普遍訓誡，"
               "或把它升成標題讓人誤認為是教授在這裏的教導，須按忠實不通過。核對原話有沒有把它普遍化。"
               "省掉可省的細節不會放寬忠實度。"
+              "生活類比、個人經歷和順口帶過的數字，只要成品沒有改變它在論證中的作用，細節不精確、"
+              "沒寫出人物或數字來源都不算錯，不要為它要求補上對象、數字或範圍。"
+              "要點若壓縮成只剩關鍵詞、單獨看不出誰對誰做了什麼或推論缺了連接（如「定罪死讀」），"
+              "讀者可能誤解，須指出並說明該怎麼補全。"
               "口語若省略主語、對象或範圍，核對成品有沒有把不明確的指涉寫成定論。"
+              "只有在這個指涉的不同讀法會讓讀者支持或反駁的判斷不同時才算錯；"
+              "兩種讀法都合理、成品採其中一種而他的論點不變的，不算（U05 的「你們根本不懂禁食」"
+              "是對發問的猶太人說的，寫成「猶太人不懂禁食」不改變他的判斷）。"
               "說明哪一句及哪個詞的範圍不清，不用別段代替本張原話，也不要求作者改成相反的定論。"
               "保留本張明確說到的解釋或限制，可以通過；未覆蓋的確定內容另由完整度檢查。")
     required_points = [{"slide_containing_sentence": case["at"], "requirement": case["why"]}
@@ -309,6 +326,44 @@ def semantic_packet(slide_record: dict, selection: dict) -> dict:
         ],
         "slides": slides,
     }
+
+
+WINDOW_SLIDES = 8
+WINDOW_NOTE = ("這次只驗收 slides 裡列出的投影片。context_slides 是前後或被論證引用的其他張，"
+               "只供對照前後文，不要為它們給任何判定。")
+
+
+def review_windows(packet: dict, size: int = WINDOW_SLIDES) -> list[dict]:
+    """Split a long unit into consecutive review windows (U15 lecture 2: 436 sentences, ~25 slides).
+
+    Each window judges its own slides. The neighbouring slides and any slide a planned inference
+    cites are shown for reference only. A unit of `size` slides or fewer stays one review."""
+    slides = packet["slides"]
+    if len(slides) <= size:
+        return []
+    by_first = {slide["first"]: slide for slide in slides}
+    windows = []
+    for start in range(0, len(slides), size):
+        window = slides[start:start + size]
+        firsts = {slide["first"] for slide in window}
+        routes = [route for route in packet.get("argument_requirements", []) if route["conclusion_slide"] in firsts]
+        cited = {first for route in routes for first in route.get("source_slides", {}).values()}
+        reference = [slide for slide in slides
+                     if slide["first"] not in firsts
+                     and (slide in slides[max(start - 1, 0):start] or slide in slides[start + size:start + size + 1]
+                          or slide["first"] in cited)]
+        shown = [*window, *reference]
+        low, high = min(s["first"] for s in shown), max(s["last"] for s in shown)
+        needed = {sid for route in routes for sid in route.get("source_sentences", [])}
+        windows.append({
+            **{key: value for key, value in packet.items()
+               if key not in ("argument_requirements", "source", "slides")},
+            **({"argument_requirements": routes} if routes else {}),
+            "source": [line for line in packet["source"] if low <= line["id"] <= high or line["id"] in needed],
+            "slides": window,
+            "context_slides": reference,
+        })
+    return windows
 
 
 def semantic_slide_sha256(slide_path: Path) -> str:
@@ -337,6 +392,8 @@ def _checked_point_adjustments(record, source, points):
 
 def _model_checks(raw):
     """Recover the review decisions from the saved provider response."""
+    if "windows" in raw:
+        return [row for window in raw["windows"] for row in _model_checks(window)]
     if "stdout" in raw:
         envelope = json.loads(raw["stdout"])
         if envelope.get("is_error"):
@@ -354,6 +411,11 @@ def _model_checks(raw):
     return checks
 
 
+#: A point shown less than this many seconds before he says it is reported, not rejected
+#: (owner 2026-12-01: U15 lecture 2, 14 s early). The point-timing evidence keeps the seconds.
+EARLY_TOLERANCE = 20.0
+
+
 def _assemble_checks(slides, checks, timing):
     if timing is None:
         return checks
@@ -361,6 +423,7 @@ def _assemble_checks(slides, checks, timing):
                 for slide in slides for i, point in enumerate(slide.get("points", []))}
     seen = set()
     failures = {}
+    reminders = {}
     corrected = {(row["slide"], row["point"])
                  for key in ("adjustments", "owner_locks") for row in timing.get(key, [])}
     for point in timing["points"]:
@@ -370,7 +433,11 @@ def _assemble_checks(slides, checks, timing):
                 or not isinstance(point["evidence"], str) or not point["evidence"].strip()):
             raise ValueError("Invalid point timing evidence")
         seen.add(key)
-        if point["status"] != "correct" and key not in corrected:
+        mild = (point["status"] == "early" and key not in corrected
+                and abs(point.get("delta_seconds") or EARLY_TOLERANCE) < EARLY_TOLERANCE)
+        if mild:
+            reminders.setdefault(point["slide"], []).append("提醒（不退回）：" + point["evidence"])
+        elif point["status"] != "correct" and key not in corrected:
             failures.setdefault(point["slide"], []).append(point["evidence"])
     if seen != set(expected):
         raise ValueError("Point timing evidence does not cover every point")
@@ -385,7 +452,8 @@ def _assemble_checks(slides, checks, timing):
         ]
     return checks + [
         {"slide": slide["first"], "criterion": "timing", "passed": slide["first"] not in failures,
-         "evidence": "\n".join(failures.get(slide["first"], [])) or "逐條要點時間核對通過。"}
+         "evidence": "\n".join(failures.get(slide["first"], []) + reminders.get(slide["first"], []))
+                     or "逐條要點時間核對通過。"}
         for slide in slides
     ]
 
@@ -491,6 +559,13 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
                     allowed_packets.add(_raw_sha256({**packet, "criteria": criteria}))
             if timing != plan or run.get("packet_sha256") not in allowed_packets:
                 return ["Semantic Eval does not match the frozen timing or review packet"]
+            if "window_packets" in run:
+                # The windows are derived from the frozen packet; recompute them, never trust the receipt.
+                matched = next(p for p in ([packet] + ([{**packet, "criteria": criteria}] if allow_published_policy
+                                                         and context.get("scope") == "subunit" else []))
+                               if _raw_sha256(p) == run["packet_sha256"])
+                if run["window_packets"] != [_raw_sha256(w) for w in review_windows(matched)]:
+                    return ["Semantic Eval windows do not match the frozen review packet"]
         except (OSError, ValueError, KeyError, TypeError):
             return ["Missing or invalid frozen point timing evidence"]
     elif "point_timing_adjustments" in record or (timing is not None and "adjustments" in timing):
@@ -509,7 +584,9 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
             inferences = chapter_slide_arguments.apply_adjacent_repeats(
                 inferences, record["slides"], record.get(chapter_slide_arguments.CONFIRMED_REPEATS_KEY))
             if chapter_slide_arguments.BINDINGS_KEY in record:
-                chapter_slide_arguments.bind_points(inferences, record["slides"], record[chapter_slide_arguments.BINDINGS_KEY])
+                chapter_slide_arguments.bind_points(
+                    inferences, record["slides"], record[chapter_slide_arguments.BINDINGS_KEY],
+                    spread_ok=(context or {}).get("scope") == "subunit")
             expected.update((route["conclusion_slide"], route["id"]) for route in inferences)
         except (OSError, ValueError, TypeError, KeyError):
             return ["Missing or invalid source-bound argument requirements"]
@@ -539,7 +616,8 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
                                           source, partial=True))
         for slide in placed:
             anchors = [point["sentence"] for point in slide.get("points", [])]
-            if len(anchors) != len(set(anchors)):
+            # Two points on one sentence is reported by the runner (timing_notes), not rejected.
+            if len(anchors) != len(set(anchors)) and context.get("scope") != "subunit":
                 problems.append(f"{slide['first']} timing: 有兩條要點綁在同一句，須核對是否該合成完整的一條。")
     return problems
 
@@ -625,23 +703,51 @@ def run_semantic_eval(slide_path: Path, selection_path: Path, receipt_path: Path
                                    spend_root=opus_api_spend_root.resolve())
     else:
         client = chapter_client(model)
-    prompt = json.dumps(packet, ensure_ascii=False)
-    if opus_api_spend_root is not None:
-        from backend.pipeline.chapter_slide_claims import digest
+    windows = review_windows(packet) if subunit else []
+    if windows:
+        # A long unit is reviewed window by window: each call judges only its own slides.
+        from backend.pipeline.chapter_slide_claims import RecordedClient, digest
 
-        request = {"model": model, "system": system, "user": prompt, "schema": schema}
-        client.call_artifacts = receipt_path.with_suffix(".reviewer-api") / digest(request) / "transport"
-        answer = client.generate_json(system, prompt, schema)
-    elif subunit:
-        # Reuse the exact recorded review when receipt writing was interrupted.
-        from backend.pipeline.chapter_slide_claims import RecordedClient
-
-        answer = RecordedClient(client, receipt_path.with_suffix(".reviewer"), once=True).generate_json(
-            system, prompt, schema)
+        answers, raws = [], []
+        for number, window in enumerate(windows, 1):
+            window_row = json.loads(json.dumps(row))
+            window_row["properties"]["slide"]["enum"] = [slide["first"] for slide in window["slides"]]
+            window_row["properties"]["criterion"]["enum"] = [
+                *packet["criteria"], *(route["id"] for route in window.get("argument_requirements", []))]
+            window_schema = {"type": "object", "additionalProperties": False, "required": ["checks"],
+                             "properties": {"checks": {"type": "array", "items": window_row}}}
+            window_system = (SEMANTIC_SYSTEM + ("\n" + ARGUMENT_REVIEW_SYSTEM if window.get("argument_requirements") else "")
+                             + "\n" + WINDOW_NOTE)
+            window_prompt = json.dumps(window, ensure_ascii=False)
+            if opus_api_spend_root is not None:
+                request = {"model": model, "system": window_system, "user": window_prompt, "schema": window_schema}
+                client.call_artifacts = receipt_path.with_suffix(".reviewer-api") / digest(request) / "transport"
+                answer = client.generate_json(window_system, window_prompt, window_schema)
+            else:
+                answer = RecordedClient(client, receipt_path.with_suffix(".reviewer") / f"window-{number}",
+                                        once=True).generate_json(window_system, window_prompt, window_schema)
+            answers.append(answer)
+            raws.append(getattr(client, "last_raw_response", None) or answer)
+        raw = {"windows": raws}
+        checks = [check for answer in answers for check in answer["checks"]]
     else:
-        answer = client.generate_json(system, prompt, schema)
-    raw = getattr(client, "last_raw_response", None) or answer
-    checks = answer["checks"]
+        prompt = json.dumps(packet, ensure_ascii=False)
+        if opus_api_spend_root is not None:
+            from backend.pipeline.chapter_slide_claims import digest
+
+            request = {"model": model, "system": system, "user": prompt, "schema": schema}
+            client.call_artifacts = receipt_path.with_suffix(".reviewer-api") / digest(request) / "transport"
+            answer = client.generate_json(system, prompt, schema)
+        elif subunit:
+            # Reuse the exact recorded review when receipt writing was interrupted.
+            from backend.pipeline.chapter_slide_claims import RecordedClient
+
+            answer = RecordedClient(client, receipt_path.with_suffix(".reviewer"), once=True).generate_json(
+                system, prompt, schema)
+        else:
+            answer = client.generate_json(system, prompt, schema)
+        raw = getattr(client, "last_raw_response", None) or answer
+        checks = answer["checks"]
     timing = {}
     if subunit:
         if any(check["criterion"] == "timing" for check in checks):
@@ -656,6 +762,8 @@ def run_semantic_eval(slide_path: Path, selection_path: Path, receipt_path: Path
     if subunit:
         receipt["run"]["packet_sha256"] = _raw_sha256(packet)
         receipt["run"]["criteria"] = packet["criteria"]
+        if windows:
+            receipt["run"]["window_packets"] = [_raw_sha256(window) for window in windows]
     if opus_api_spend_root is not None:
         receipt["run"].update(backend=client.backend, usage=raw.get("usage"))
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=receipt_path.parent, delete=False) as tmp:

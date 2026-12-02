@@ -34,6 +34,8 @@ claims 用來辨認這些關係；以 source 為準。找出教授怎樣用一�
 也留意論證層只記了例子、但教授接著說出用途的情形。重述只留一次，例子的非必要細節不用列。
 {EXPLICIT_PREMISE_RULE}
 觀眾的話可作他所回應的問題或立場，不可當成教授自己的主張。
+教授對對方或聽眾的評語（例如「你們只是死念聖經，根本不會念」），若沒有另外給經文或推理，不是承重推論，不要列入；
+這和論證層一致：只評論、不給經文或推理的批評，不建節點。
 每條寫清 reason、inference（理由如何支持結論）及 conclusion，並列出最少的原文句號。
 conclusion_sentence 是實際支持結論的原文句，不是提問或引介句；
 source_sentences 可包括理由、關係和結論所在的多句。缺乏本子單元原文支持就省略。
@@ -58,9 +60,20 @@ def _content_lines(source: list[dict]) -> list[dict]:
 
 
 def validate(routes: list[dict], source: list[dict]) -> list[dict]:
-    source_ids = {line["id"] for line in _content_lines(source)}
+    lines = _content_lines(source)
+    source_ids = {line["id"] for line in lines}
     if not isinstance(routes, list):
         raise ValueError("Argument plan must contain a list of inferences")
+    # The planner sometimes writes the conclusion sentence itself where its ID belongs (U13).
+    # An exact, unique match to one source line is the same sentence; the plan is internal data.
+    by_text: dict[str, list[str]] = {}
+    for line in lines:
+        by_text.setdefault(line["text"], []).append(line["id"])
+    routes = [({**route, "conclusion_sentence": by_text[route["conclusion_sentence"]][0]}
+               if isinstance(route, dict) and isinstance(route.get("conclusion_sentence"), str)
+               and route["conclusion_sentence"] not in source_ids
+               and len(by_text.get(route["conclusion_sentence"], [])) == 1 else route)
+              for route in routes]
     validated = []
     seen = set()
     for index, route in enumerate(routes, 1):
@@ -243,8 +256,13 @@ def binding_schema(routes: list[dict]) -> dict:
     }}
 
 
-def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dict], *, recover_repeats=False) -> list[dict]:
-    """Check that every inference maps to existing points in its source slides."""
+def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dict], *, recover_repeats=False,
+                spread_ok=False) -> list[dict]:
+    """Check that every inference maps to existing points in its source slides.
+
+    A unit is one continuous argument; its premises may sit on slides far apart (U11: five slides
+    of Aramaic evidence before the conclusion), so `spread_ok` drops the adjacent-slides rule.
+    The points must still exist on the slides they cite and reach the conclusion's slide."""
     points = {point["sentence"]: slide["first"] for slide in slides for point in slide["points"]}
     order = {slide["first"]: i for i, slide in enumerate(slides)}
     expected = {route["id"]: route for route in requirements}
@@ -274,7 +292,7 @@ def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dic
                 or not any(points[sid] == route["conclusion_slide"] for sid in anchors)):
             raise ValueError(f"{route_id} must cite existing points in its source slides, including its conclusion slide")
         bound_order = [order[points[sid]] for sid in anchors]
-        if max(bound_order) - min(bound_order) > 1:
+        if max(bound_order) - min(bound_order) > 1 and not spread_ok:
             local_repeats = {points[sid] for sid in anchors if sid in route.get("repeated_evidence_points", [])}
             if not recover_repeats or len(local_repeats) != 1:
                 raise ValueError(f"{route_id} must be readable on one slide or two adjacent slides")

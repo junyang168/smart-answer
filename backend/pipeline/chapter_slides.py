@@ -205,9 +205,22 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
                   .replace("sentence 寫開始讀它的那一句；ref 寫", "每條只填 ref，由程式定位朗讀。ref 寫")
                   .replace("完整與同步必須同時成立：不得為了把答案延後顯示而刪掉", "保留完整論證，不刪掉")
                   # Owner 2026-12-01: 「多一兩個 bullet 沒問題，只要是同一主題」.
+                  .replace("每條不超過 28 字", f"每條盡量在 30 字內，最長不超過 {SUBUNIT_MOST_POINT_CHARS} 字")
                   .replace("要點（points，2 到 4 條", f"要點（points，2 到 {SUBUNIT_MOST_POINTS} 條")
                   .replace("二到四條要點", f"二到{SUBUNIT_MOST_POINTS}條要點"))
         prompt += "\n經文概述若只和某一節共享主題或慣用短語，保留在要點。只有原話足以辨認讀的是那一節時，才填入 scriptures。"
+        # Owner 2026-12-01: points were squeezed into fragments nobody can read (U12: 「定罪死讀」).
+        prompt += ("\n要點要簡短，大多數在 30 字內。但壓縮不能到讀者看不懂：每條單獨看，誰、做了什麼或下了什麼判斷、"
+                   "必要的原因都要在，不要壓成只剩關鍵詞的片段"
+                   "（例如「定罪死讀」應寫成「指控者據條文定罪門徒，是死讀經」）。"
+                   "只有不寫長一點就讀不懂的那幾條，才寫到上限。不要為了寫成完整長句而把每一條都拉長，"
+                   "也不要因此增加要點的條數或投影片的張數。")
+        # Owner 2026-12-01 (U12): a sigh or remark that bears none of the argument stays off the slide.
+        prompt += ("\n教授的一句感慨或評語（例如對指控者說「你們只是死念聖經」），沒有另給經文或推理、"
+                   "沒有承重他的論證的，不必出現在投影片上；不要把它併進別的要點，也不要為它加字。")
+        # Owner 2026-12-01: 「生活应用简略提提就行了」 (醫病大會、巧克力與一百美元).
+        prompt += ("\n教授舉的生活類比、個人經歷、順口帶過的統計數字，只用一條簡短要點交代它在論證裡證明什麼，"
+                   "不必保存數字、地點、人物等細節，也不要為它寫好幾條。")
         prompt += "\n\n" + SUBUNIT_LOCAL_DISTINCTION_RULE + "\n\n" + SUBUNIT_LOCAL_ANSWER_RULE
         prompt += "\n\n" + chapter_slide_arguments.EXPLICIT_PREMISE_RULE
         prompt += "同一句原文有完整對照時，可以合寫成一條要點，無須另加一條。"
@@ -223,7 +236,12 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
 
 #: 程序核對不通過時，把問題交回模型改的次數上限。
 REPAIRS = 2
+#: Program-check repairs of a unit slide answer (not a review round).
+SUBUNIT_REPAIRS = 1
 MOST_POINT_CHARS = 40
+#: A unit slide point may run to a line and a half: U12 needed about 70 characters to say who was
+#: not wrong and who misread (owner 2026-12-01: compress, but keep it understandable).
+SUBUNIT_MOST_POINT_CHARS = 60
 
 
 def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
@@ -243,7 +261,11 @@ def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
         scripture = properties["scriptures"]["items"]
         scripture["properties"].pop("sentence")
         scripture["required"].remove("sentence")
-    if claim_context.get("argument_cases"):
+    # The cap goes only where parallel examples are shown item by item (U02); elsewhere the writer
+    # must split a slide instead of writing eleven points (U10). A unit slide holds six.
+    if claim_context.get("scope") == "subunit":
+        schema["properties"]["slides"]["items"]["properties"]["points"]["maxItems"] = SUBUNIT_MOST_POINTS
+    if any(case.get("listed") for case in claim_context.get("argument_cases") or []):
         # A listed slide may hold one point per thing he says (#921); the program sets its limit.
         schema["properties"]["slides"]["items"]["properties"]["points"].pop("maxItems", None)
     if "diagram_spans" in claim_context:
@@ -554,6 +576,22 @@ def _earlier_term_introduction(
     return None
 
 
+def parse_unit_verses(text: str, chapter: Chapter, chapters: tuple[int, ...]) -> list[str] | None:
+    """Verse labels of a series unit that spans chapters (U16: 太13:53–58, 太14, 太15:21–28);
+    each label must fall in one of the unit's own chapters."""
+    book = chapter_material.verse_range(chapter.passage)[0]
+    out: list[str] = []
+    for match in chapter_exposition._VERSE.finditer(str(text or "")):
+        first_chapter, first, second_chapter, last = match.groups()
+        if second_chapter and second_chapter != first_chapter:
+            return None
+        start, end = int(first), int(last) if last else int(first)
+        if end < start or int(first_chapter) not in chapters:
+            return None
+        out.append(f"{book}-{int(first_chapter)}-{start}" + (f"-{end}" if end != start else ""))
+    return out or None
+
+
 def parse_slide_verses(text: str, chapter: Chapter) -> list[str] | None:
     if not chapter.slide_scope:
         return chapter_exposition.parse_verses(text, chapter)
@@ -581,6 +619,8 @@ def check(
     one_slide: list[tuple[str, str]] = (),
     list_spans: list[tuple[str, str]] = (),
     most_points: int = MOST_POINTS,
+    most_chars: int = MOST_POINT_CHARS,
+    unit_chapters: tuple[int, ...] = (),
     check_term_timing: bool = True,
     diagram_spans: tuple = (),
     verified_scriptures: tuple = (),
@@ -637,8 +677,8 @@ def check(
                 continue
             # A point is one short line. 510 published points are all ≤ 25 characters; a
             # 2026-11-18 answer carried pasted junk after the point (「新加坡總統府文件…🦉…」).
-            if len(text) > MOST_POINT_CHARS or "\n" in text or re.search(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", text):
-                problems.append(f"{title}: 要點「{text[:30]}…」不是一行短句（最多 {MOST_POINT_CHARS} 字、不換行、無表情符號）")
+            if len(text) > most_chars or "\n" in text or re.search(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", text):
+                problems.append(f"{title}: 要點「{text[:30]}…」不是一行短句（最多 {most_chars} 字、不換行、無表情符號）")
                 continue
             point = {"sentence": item["sentence"], "text": text}
             if str(item.get("source") or "").strip():
@@ -668,7 +708,9 @@ def check(
         if len(points) < FEWEST_POINTS or len(counted) > limit:
             problems.append(f"{title}: 要點 {len(points)} 條")
         verse_field = str(slide.get("verses") or "")
-        verses = [] if allow_no_chapter_verses and not verse_field.strip() else parse_slide_verses(verse_field, chapter)
+        verses = ([] if allow_no_chapter_verses and not verse_field.strip()
+                  else parse_unit_verses(verse_field, chapter, unit_chapters) if unit_chapters
+                  else parse_slide_verses(verse_field, chapter))
         if verses is None:
             problems.append(f"{title}: 經節讀不出來或不在這一章（{slide.get('verses')}）")
         scriptures = []
@@ -802,6 +844,9 @@ def checked(
     if (claim_context or {}).get("scope") == "subunit":
         options["check_term_timing"] = False
         options["most_points"] = SUBUNIT_MOST_POINTS
+        options["most_chars"] = SUBUNIT_MOST_POINT_CHARS
+        if claim_context.get("unit_chapters"):
+            options["unit_chapters"] = tuple(claim_context["unit_chapters"])
         options["allow_no_chapter_verses"] = True
         if (claim_context or {}).get("diagram_spans"):
             options["diagram_spans"] = claim_context["diagram_spans"]
@@ -984,6 +1029,7 @@ def decide(
     client: Any,
     force: bool = False,
     claim_context: dict[str, Any] | None = None,
+    revision: str | None = None,
 ) -> dict[str, Any]:
     decisions_path = chapter_exposition.record_path(data_base_dir, chapter.passage, lecture)
     if not decisions_path.exists():
@@ -999,13 +1045,16 @@ def decide(
         from backend.pipeline.chapter_slide_claims import validate_context
         validate_context(claim_context, chapter.passage, lecture, decisions_record,
                          decisions_sha(data_base_dir, chapter.passage, lecture))
-    prompt = user_prompt(lecture, decisions_record, claim_context)
+    prompt = user_prompt(lecture, decisions_record, claim_context) + (revision or "")
     schema = response_schema(claim_context)
     system = system_prompt(chapter, lecture, subunit=(claim_context or {}).get("scope") == "subunit")
     response = client.generate_json(system, prompt, schema)
     result = save(chapter, lecture, data_base_dir, response, prompt, kept, getattr(client, "model", ""), claim_context)
     # 程序核對不通過：把問題和上一份交回模型改，最多 REPAIRS 次。改的是同一份，不換提示詞。
-    repair_limit = REPAIRS if claim_context is not None and claim_context.get("scope") != "subunit" else 0
+    # A unit gets one repair of a program-check failure (U15: an inline note anchored to the wrong
+    # sentence stopped a revision); the reviewer is not called again for it.
+    repair_limit = (SUBUNIT_REPAIRS if (claim_context or {}).get("scope") == "subunit" else REPAIRS) \
+        if claim_context is not None else 0
     for _ in range(repair_limit):
         if result["status"] != "rejected":
             break
@@ -1113,7 +1162,8 @@ def save(
                 source = sentences(kept)
                 requirements = chapter_slide_arguments.review_requirements(claim_context, source, slides)
                 try:
-                    bound = chapter_slide_arguments.bind_points(requirements, slides, record[key], recover_repeats=True)
+                    bound = chapter_slide_arguments.bind_points(requirements, slides, record[key], recover_repeats=True,
+                                                                  spread_ok=claim_context.get("scope") == "subunit")
                 except ValueError:
                     if claim_context.get("scope") != "subunit" or not isinstance(record[key], list):
                         raise
@@ -1127,7 +1177,8 @@ def save(
                     if not repeats:
                         raise
                     requirements = chapter_slide_arguments.apply_adjacent_repeats(requirements, slides, repeats)
-                    bound = chapter_slide_arguments.bind_points(requirements, slides, record[key], recover_repeats=True)
+                    bound = chapter_slide_arguments.bind_points(requirements, slides, record[key], recover_repeats=True,
+                                                                  spread_ok=claim_context.get("scope") == "subunit")
                     record[chapter_slide_arguments.CONFIRMED_REPEATS_KEY] = repeats
                 point_sentences = {route["id"]: route["writer_points"] for route in bound}
                 normalized = [{**row, "point_sentences": point_sentences[row["id"]]} for row in record[key]]

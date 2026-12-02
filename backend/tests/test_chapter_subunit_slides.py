@@ -103,7 +103,7 @@ def test_matthew_seven_requires_both_sides_of_the_contrast_and_the_missing_infer
     assert len(resolve_cases(rules, source[:1], partial=True)) == 2
 
 
-def test_subunit_writer_stops_at_first_program_rejection(tmp_path, monkeypatch):
+def test_subunit_writer_gets_one_repair_of_a_program_rejection_then_stops(tmp_path, monkeypatch):
     import json
     from backend.pipeline import chapter_exposition
     from backend.tests.test_chapter_slides import CHAPTER
@@ -127,7 +127,8 @@ def test_subunit_writer_stops_at_first_program_rejection(tmp_path, monkeypatch):
     writer = Writer()
     assert chapter_slides.decide(CHAPTER, "L1", data_base_dir=tmp_path, client=writer,
                                  claim_context=context)["status"] == "rejected"
-    assert writer.calls == 1
+    # One repair of a program-check failure (no review is involved), then it stops.
+    assert writer.calls == 1 + chapter_slides.SUBUNIT_REPAIRS
 
 
 def test_same_one_shot_request_can_replay_but_cannot_dispatch_again(tmp_path):
@@ -171,7 +172,7 @@ def test_subunit_semantic_rejection_is_reported_once(tmp_path, monkeypatch, use_
     out = tmp_path / "run"
     monkeypatch.setitem(sub.CHAPTERS, CHAPTER.passage, CHAPTER)
     monkeypatch.setattr(chapter_slide_claims, "compile_instance_context", lambda *a, **kw: {})
-    monkeypatch.setattr(sub, "_client", lambda *a: object())
+    monkeypatch.setattr(sub, "_client", lambda *a, **k: object())
     calls = []
 
     def plan_arguments(context, source, client):
@@ -280,3 +281,51 @@ def test_subunit_writer_does_not_promote_untagged_backchannels_to_answers():
     assert "若說話者未標明或附和的對象不清" in prompt
     assert "不能作教授確認前一句問題的依據" in prompt
     assert "保留聽眾的問句，再寫有明確歸屬的回答" in prompt
+
+
+def test_a_stopped_unit_gets_one_revision_request_with_its_own_answer_and_the_findings(tmp_path, monkeypatch):
+    """U15 lecture 2: three findings on a 436-sentence deck; revise it once instead of rewriting it."""
+    import pytest
+
+    from backend.pipeline import chapter_slide_eval, chapter_subunit_slides
+
+    (tmp_path / "calls" / "abc").mkdir(parents=True)
+    (tmp_path / "calls" / "abc" / "answer.json").write_text('{"slides": [{"title": "甲"}]}')
+    for folder in ("chapter_slides", "chapter_exposition"):
+        (tmp_path / "data" / folder / "mat-13-1-58").mkdir(parents=True)
+        (tmp_path / "data" / folder / "mat-13-1-58" / "L.json").write_text("{}")
+    monkeypatch.setattr(chapter_slide_eval, "semantic_eval_problems",
+                        lambda *args, **kwargs: ["S0363 scripture: S0391 該標 mrk-4-23"])
+    text = chapter_subunit_slides.revision_request(tmp_path, "mat-13-1-58")
+    assert '"title": "甲"' in text and "S0391 該標 mrk-4-23" in text and "只改這些意見指出的地方" in text
+    monkeypatch.setattr(chapter_slide_eval, "semantic_eval_problems", lambda *args, **kwargs: [])
+    with pytest.raises(ValueError):
+        chapter_subunit_slides.revision_request(tmp_path, "mat-13-1-58")
+
+
+def test_a_one_shot_directory_holds_the_writer_and_its_one_repair(tmp_path):
+    """U15 lecture 3: a revision stopped on an inline note anchored to the wrong sentence."""
+    import pytest
+
+    from backend.pipeline.chapter_slide_claims import RecordedClient
+
+    class Stub:
+        model = "stub"
+        calls = 0
+
+        def generate_json(self, system, prompt, schema):
+            Stub.calls += 1
+            return {"n": prompt}
+
+    client = RecordedClient(Stub(), tmp_path, once=True, allowed=2)
+    assert client.generate_json("s", "writer", {}) == {"n": "writer"}
+    assert client.generate_json("s", "repair", {}) == {"n": "repair"}
+    assert client.generate_json("s", "writer", {}) == {"n": "writer"}  # replay, no new call
+    assert Stub.calls == 2
+    with pytest.raises(ValueError):
+        client.generate_json("s", "a third request", {})
+    # The default stays one request.
+    strict = RecordedClient(Stub(), tmp_path / "strict", once=True)
+    strict.generate_json("s", "writer", {})
+    with pytest.raises(ValueError):
+        strict.generate_json("s", "repair", {})

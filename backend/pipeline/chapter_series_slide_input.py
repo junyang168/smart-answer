@@ -12,7 +12,7 @@ from pathlib import Path
 from backend.pipeline.source_projection import project_script
 
 
-def _compile_recording(rows, projection, source_id, passage, unit_id, title, source_sha, verses):
+def _compile_recording(rows, projection, source_id, passage, unit_id, title, source_sha, verses, corrections=None):
     pieces = []
     positions = {}
     previous = (0, 0)
@@ -23,6 +23,10 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
             raise ValueError(f"Unknown or unordered paragraph: {source_id}/{paragraph}")
         raw = projection.spoken_rows[index - 1]
         start, end = raw.get("start_time"), raw.get("end_time")
+        if (fix := (corrections or {}).get(paragraph)):
+            if fix["was_end_time"] != end:
+                raise ValueError(f"Time correction does not match the source: {source_id}/{paragraph}")
+            end = fix["end_time"]
         if not all(isinstance(t, (int, float)) and math.isfinite(t) for t in (start, end)) or not 0 <= start < end:
             raise ValueError(f"Missing source timing: {source_id}/{paragraph}")
         text = raw["text"]
@@ -60,6 +64,44 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
                       for p in pieces],
     }
     return selection, positions
+
+
+def unit_chapters(passage: str, first_segment_verses: list[str]) -> list[int]:
+    """Chapters of the unit's own book named in its passage (「太13:53–58；太14；太15:21–28；可1」
+    → 13, 14, 15). Other books are labelled through scriptures, not the slide's verse field."""
+    from backend.api.scripture import reference_slugs
+
+    book = first_segment_verses[0].split("-")[0]
+    parts = passage.replace("–", "-").split("；")
+    name = re.match(r"\D+", parts[0].strip())
+    chapters: set[int] = set()
+    for part in parts:
+        for slug in reference_slugs(part) or []:
+            if slug.split("-")[0] == book:
+                chapters.add(int(slug.split("-")[1]))
+        # A bare chapter of the same book (「太14」) names the whole chapter.
+        if name and (bare := re.fullmatch(rf"{re.escape(name.group())}\s*(\d+)", part.strip())):
+            chapters.add(int(bare[1]))
+    return sorted(chapters)
+
+
+def time_corrections(series_dir: Path, source_id: str) -> dict:
+    """Owner-ruled paragraph end times, kept beside the series and never written into the source.
+
+    `time-corrections.json`: {"corrections": [{"source_id", "paragraph", "was_end_time", "end_time",
+    "ruling"}]}. A correction applies only while the source still has `was_end_time`, and may only
+    move an end earlier, to or after the paragraph's own start."""
+    path = series_dir / "time-corrections.json"
+    if not path.is_file():
+        return {}
+    found = {}
+    for row in json.loads(path.read_text())["corrections"]:
+        if row["source_id"] != source_id:
+            continue
+        if not isinstance(row.get("ruling"), str) or not row["ruling"].strip() or row["end_time"] >= row["was_end_time"]:
+            raise ValueError(f"Invalid time correction: {source_id}/{row.get('paragraph')}")
+        found[row["paragraph"]] = row
+    return found
 
 
 def list_cases(argument: dict, positions: dict) -> list[dict]:
@@ -178,6 +220,7 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
         raise ValueError(f"No spoken material: {source_id}")
     selection, positions = _compile_recording(
         spoken, projection, source_id, passage, unit_id, unit["title"], sha, verses,
+        corrections=time_corrections(series_dir, source_id),
     )
 
     def anchors(at):
@@ -205,6 +248,13 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
             })
     context = {
         "argument_cases": list_cases(argument, positions),
+        **({"unit_chapters": chapters} if len(chapters := unit_chapters(unit["passage"], verses)) > 1 else {}),
+        # A unit that spans several recordings is cut at each recording's edge: a node whose text
+        # sits in another lecture is not in this lecture's claims. Keep the whole unit's links
+        # (node IDs only) so a question can still reach the points that answer it (U15).
+        # Lists, not tuples: the saved context is compared with a fresh compile after a JSON round trip.
+        **({} if single_recording else {"argument_links": [list(pair) for pair in sorted(
+            {tuple(sorted((e["from_id"], e["to_id"]))) for e in argument["edges"]})]}),
         "schema_version": OUTLINE_SCHEMA, "scope": "subunit", "passage": passage, "lecture": source_id,
         "decisions_sha256": hashlib.sha256(json.dumps(selection, ensure_ascii=False, indent=1).encode()).hexdigest(),
         "transcript_sha256": sha, "unit_argument_sha256": hashlib.sha256(saved).hexdigest(),

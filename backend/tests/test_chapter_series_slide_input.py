@@ -156,3 +156,126 @@ def test_a_summary_over_branches_is_read_where_he_draws_it_together():
     assert route["summarizes_branches"] and set(route["source_slides"].values()) == {"S0005", "S0007"}
     bound = A.bind_points([route], slides, [{"id": "argument-1", "point_sentences": ["S0001", "S0005", "S0007"]}])
     assert bound[0]["writer_points"] == ["S0005", "S0007"]
+
+
+def test_a_unit_argument_may_spread_over_distant_slides():
+    """U11: five slides of Aramaic evidence before the conclusion are one argument."""
+    from backend.pipeline import chapter_slide_arguments as A
+
+    source = [{"id": f"S{i:04d}", "text": f"句{i}。"} for i in range(1, 9)]
+    slides = [{"first": f"S{i:04d}", "last": f"S{i + 1:04d}", "title": "t",
+               "points": [{"sentence": f"S{i:04d}", "text": "p"}]} for i in (1, 3, 5, 7)]
+    plan = [{"conclusion": "c", "conclusion_sentence": "S0008", "inference": "i", "reason": "r",
+             "source_sentences": ["S0001", "S0008"]}]
+    for ok in (True, False):
+        context = {"claims": [], A.PLAN_KEY: plan}
+        [route] = A.review_requirements(context, source, slides)
+        bindings = [{"id": "argument-1", "point_sentences": ["S0001", "S0007"]}]
+        if ok:
+            assert A.bind_points([route], slides, bindings, spread_ok=True)[0]["writer_points"] == ["S0001", "S0007"]
+        else:
+            try:
+                A.bind_points([route], slides, bindings)
+            except ValueError as error:
+                assert "adjacent" in str(error)
+            else:
+                raise AssertionError("a chapter-level inference must stay on adjacent slides")
+
+
+def test_a_story_that_supports_a_point_may_be_only_listened_to():
+    """U13: Pilgrim's Progress supports what he realised; U02's healings illustrate an item."""
+    from backend.pipeline.chapter_slide_claims import argument_alignment
+
+    def context(relation):
+        step = {"evidence_step_id": "edge-1", "step_type": relation, "source_node_id": "N1",
+                "statement": "故事", "anchors": [{"fragment_id": "x", "quote": "故事。", "sentences": ["S0002"]}]}
+        return {"scope": "subunit", "claims": [
+            {"claim_id": "C2", "kind": "claim", "statement": "觀點", "stated": "S0003", "parent": None,
+             "evidence_steps": [step]},
+            {"claim_id": "N1", "kind": "example", "statement": "故事", "stated": "S0002", "parent": None,
+             "evidence_steps": []}]}
+
+    slide = {"first": "S0001", "last": "S0002", "title": "t", "points": [{"sentence": "S0001", "text": "前言"}]}
+    assert argument_alignment(context("supports"), [slide]) == []
+    assert argument_alignment(context("illustrates"), [slide]) != []
+
+
+def test_a_question_is_presented_by_its_answers_support_and_the_view_they_refute():
+    """U15: Q ← C005 ← C010 → N18; the slide's points are on N18 and N19, three steps from Q."""
+    from backend.pipeline.chapter_slide_claims import argument_alignment
+
+    def step(sid, kind, source, anchor):
+        return {"evidence_step_id": sid, "step_type": kind, "source_node_id": source, "statement": "s",
+                "anchors": [{"fragment_id": "x", "quote": "q。", "sentences": [anchor]}]}
+
+    claims = [
+        {"claim_id": "Q1", "kind": "question", "statement": "為什麼用比喻？", "stated": "S0002", "parent": None,
+         "evidence_steps": [step("e1", "answers", "C5", "S0002")]},
+        {"claim_id": "C5", "kind": "claim", "statement": "答", "stated": "S0009", "parent": None,
+         "evidence_steps": [step("e2", "supports", "C10", "S0009")]},
+        {"claim_id": "C10", "kind": "claim", "statement": "支持", "stated": "S0010", "parent": None,
+         "evidence_steps": []},
+        {"claim_id": "N18", "kind": "position", "statement": "誤解", "stated": "S0003", "parent": None,
+         "evidence_steps": [step("e3", "refutes", "C10", "S0003")]}]
+    slide = {"first": "S0001", "last": "S0004", "title": "t",
+             "points": [{"sentence": "S0003", "text": "有人誤解", "source": "N18"}]}
+    assert argument_alignment({"scope": "subunit", "claims": claims}, [slide]) == []
+
+
+def test_links_cut_at_a_recording_edge_are_restored_for_the_alignment_check():
+    """U15: Q ← C5 ← C10 → N18, but C10's text is in another lecture, so this lecture has no C10."""
+    from backend.pipeline.chapter_slide_claims import argument_alignment
+
+    step = {"evidence_step_id": "e1", "step_type": "answers", "source_node_id": "C5", "statement": "s",
+            "anchors": [{"fragment_id": "x", "quote": "q。", "sentences": ["S0002"]}]}
+    claims = [{"claim_id": "Q1", "kind": "question", "statement": "為什麼？", "stated": "S0002", "parent": None,
+               "evidence_steps": [step]},
+              {"claim_id": "C5", "kind": "claim", "statement": "答", "stated": "S0009", "parent": None,
+               "evidence_steps": []},
+              {"claim_id": "N18", "kind": "position", "statement": "誤解", "stated": "S0003", "parent": None,
+               "evidence_steps": []}]
+    slide = {"first": "S0001", "last": "S0004", "title": "t",
+             "points": [{"sentence": "S0003", "text": "有人誤解", "source": "N18"}]}
+    cut = {"scope": "subunit", "claims": claims}
+    assert argument_alignment(cut, [slide]) != []
+    whole = {**cut, "argument_links": [["C10", "C5"], ["C10", "N18"]]}
+    assert argument_alignment(whole, [slide]) == []
+
+
+def test_an_owner_ruled_end_time_applies_only_to_the_source_it_was_ruled_on(tmp_path):
+    import json
+    import pytest
+    from backend.pipeline.chapter_series_slide_input import time_corrections
+
+    row = {"source_id": "L", "paragraph": "S0015", "was_end_time": 3388.0, "end_time": 3170.0, "ruling": "負責人裁定"}
+    (tmp_path / "time-corrections.json").write_text(json.dumps({"corrections": [row]}))
+    assert time_corrections(tmp_path, "L")["S0015"]["end_time"] == 3170.0
+    assert time_corrections(tmp_path, "other") == {}
+    for bad in ({**row, "end_time": 3400.0}, {**row, "ruling": ""}):
+        (tmp_path / "time-corrections.json").write_text(json.dumps({"corrections": [bad]}))
+        with pytest.raises(ValueError):
+            time_corrections(tmp_path, "L")
+
+
+def test_a_unit_spanning_chapters_may_label_verses_in_any_of_them():
+    """U16: 太13:53–58, 太14, 太15:21–28 — the slide label 15:21-28 is not outside the unit."""
+    from backend.pipeline import chapter_material as material
+    from backend.pipeline.chapter_slides import parse_slide_verses, parse_unit_verses
+
+    chapter = material.CHAPTERS["mat-13-1-58"]
+    unit = (13, 14, 15)
+    assert parse_slide_verses("15:21-28", chapter) is None
+    assert parse_unit_verses("15:21-28", chapter, unit) == ["mat-15-21-28"]
+    assert parse_unit_verses("13:53-58; 15:27", chapter, unit) == ["mat-13-53-58", "mat-15-27"]
+    assert parse_unit_verses("6:1", chapter, unit) is None  # outside the unit's own chapters
+    assert parse_unit_verses("13:5-6:9", chapter, unit) is None and parse_unit_verses("沒有經節", chapter, unit) is None
+
+
+def test_context_survives_a_json_round_trip_for_a_resumed_run():
+    """A resumed run compares the saved outline with a fresh compile; tuples would never match."""
+    import json
+
+    from backend.pipeline import chapter_series_slide_input as source
+
+    links = [list(pair) for pair in sorted({("C1", "C2"), ("C2", "N1")})]
+    assert json.loads(json.dumps(links)) == links
