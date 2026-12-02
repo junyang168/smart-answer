@@ -135,8 +135,11 @@ def test_changed_inputs_during_generation_are_not_published(ready):
 
 def test_queued_and_held_current_cases_block_ready_but_old_history_does_not(ready):
     agent,ppt,day,now,calls=ready
+    agent.repository.services[day].scripture_readers = []
+    agent.repository.workers['讀經甲'] = SundayWorker(name='讀經甲', preferredRoles=['讀經經文'])
     msg=ChatMessage(message_id='pending',group_id='222@g.us',sender_id='sender',sent_at=now,text='更正待確認')
     agent.store.receive(msg);ppt.tick(now);assert not calls
+    assert agent.repository.services[day].scripture_readers == ['讀經甲']
     agent.execute_request(msg,Extraction(questions=['請補充？']))
     ppt.tick(now);assert not calls
     with agent.store.db() as db:db.execute("UPDATE messages SET status='done' WHERE id='pending'")
@@ -188,8 +191,8 @@ def test_auto_readers_rotate_and_avoid_same_day_roles_and_absences(agent):
     assert agent.repository.services['2026-11-15'].scripture_readers==['讀經甲']
 
 
-@pytest.mark.parametrize("video", [False, True])
-def test_real_generator_runs_before_download_and_admin_notification(ready,monkeypatch,tmp_path,video):
+@pytest.mark.parametrize("video,manual", [(False, False), (True, False), (False, True)])
+def test_real_generator_runs_before_download_and_admin_notification(ready,monkeypatch,tmp_path,video,manual):
     from backend.api import service
     from pptx.util import Inches
     agent,ppt,day,now,calls=ready
@@ -208,6 +211,14 @@ def test_real_generator_runs_before_download_and_admin_notification(ready,monkey
     monkeypatch.setattr(service,'SUNDAY_WORSHIP_DIR',tmp_path/'worship')
     sections=[{'display':'馬太福音20:28','book':'馬太福音','verses':[{'chapter':20,'verse':28,'text':'測試經文內容'}]}]
     monkeypatch.setattr(service,'_fetch_scripture_sections',lambda refs:sections)
+    if manual:
+        agent.repository.services[day].scripture_readers = []
+        agent.repository.workers['讀經甲'] = SundayWorker(name='讀經甲', preferredRoles=['讀經經文'])
+        output = service.generate_sunday_service_ppt(day, output_path=tmp_path/'manual.pptx')
+        assert len(Presentation(output).slides)
+        assert agent.repository.services[day].scripture_readers == ['讀經甲']
+        assert not notices(agent)
+        return
     ppt.generator=lambda target,output_path:service.generate_sunday_service_ppt(target,output_path=output_path,require_complete=True)
     ppt.tick(now)
     version=agent.store.get('ppt_readiness')['version']
