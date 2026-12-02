@@ -30,7 +30,7 @@ export type MatthewNavigation = {
 
 const seriesDetails: Record<string, { title: string; format: string; description: string }> = {
   nysc: {
-    title: "紐約靈命進深會马太福音释经",
+    title: "馬太福音釋經講道",
     format: "教授原聲",
     description: "以講道方式講解馬太福音，穿插生活實例和現場問答。",
   },
