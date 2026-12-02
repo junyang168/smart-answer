@@ -409,6 +409,28 @@ def test_short_reading_reduces_existing_automatic_assignments_to_one_reader(agen
     assert agent.store.get(key)['after'] == saved.scripture_readers
 
 
+def test_sixteen_verses_replace_two_automatic_readers_with_three(agent):
+    from backend.api.service import _prepare_scripture_sections
+
+    day = '2026-12-06'
+    scripture = ['act-3-1-16']
+    previous = ['甲', '乙']
+    for name in ['甲', '乙', '丙']:
+        agent.repository.workers[name] = SundayWorker(name=name, preferredRoles=['讀經經文'])
+    agent.repository.services[day] = SundayServiceEntry(date=day, scripture=scripture, scriptureReaders=previous)
+    agent.store.put('auto_scriptureReaders:' + day, {'status': 'applied', 'after': previous, 'scripture': scripture})
+
+    assign_readers(agent.repository, agent.store, [day])
+    saved = agent.repository.services[day]
+    assert len(saved.scripture_readers) == 3
+    section = {'book': '使徒行傳', 'verses': [
+        {'chapter': 3, 'verse': verse, 'text': '經文'} for verse in range(1, 17)
+    ]}
+    _, summary, assigned = _prepare_scripture_sections([section], saved.scripture_readers)
+    assert assigned == saved.scripture_readers
+    assert [row['label'] for row in summary] == ['使徒行傳 3:1-6', '使徒行傳 3:7-11', '使徒行傳 3:12-16']
+
+
 def test_long_passage_repairs_legacy_single_reader_with_bounded_reader_groups(agent):
     from backend.api.service import _prepare_scripture_sections
     from backend.sunday_assistant.role_assignment import required_reader_count
