@@ -742,3 +742,21 @@ backend/.venv/bin/python -m backend.pipeline.chapter_series_slide_preview PASSAG
 (`realpath(DATA_BASE_DIR)/../../wang-slide-previews`), so the unit appears on
 `/admin/wang/slide-previews` for an editor account. It publishes nothing and changes no
 listening pointer, plan or bundle. Playback alignment problems are returned, not hidden.
+
+### Before changing the wording of the slide reviewer
+
+A published deck is re-validated every time its chapter page is requested. A receipt written before
+`run.criteria` was stored is judged against the wording it was written under. Changing the faithfulness
+wording on 2026-12-01 made 太5 and 太6 answer 409 (「單元材料已變更」) until the old wording was kept
+(`_PUBLISHED_SUBUNIT_FAITHFULNESS_V1`). After any change to `SEMANTIC_CRITERIA` or the unit wording in
+`semantic_packet`, run this against the production data root, and expect `OK` for each chapter:
+
+```bash
+backend/.venv/bin/python - <<'PY'
+from pathlib import Path
+from backend.api.config import DATA_BASE_PATH
+from backend.pipeline import chapter_listening_units as units
+for p in ("mat-5-1-48", "mat-6-1-34", "mat-7-1-29"):
+    print(p, len(units.build(Path(DATA_BASE_PATH), p)["sections"]), "sections")
+PY
+```

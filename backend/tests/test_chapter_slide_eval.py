@@ -454,3 +454,34 @@ def test_a_sentence_that_starts_one_verse_is_still_asked_about_the_next_verse_of
 
     assert _same_chapter("mat-13-13", "mat-13-15")
     assert not _same_chapter("mat-13-13", "mat-14-15") and not _same_chapter("mat-13-13", "mrk-13-15")
+
+
+def test_a_receipt_keeps_validating_after_the_faithfulness_wording_changes():
+    """2026-12-02: editing the unit faithfulness wording made published 太5 and 太6 return 409,
+    because their receipts did not store the criteria they were judged under."""
+    from backend.pipeline import chapter_slide_eval as ev
+
+    packet = {"criteria": dict(ev.SEMANTIC_CRITERIA), "slides": [], "source": []}
+    packet["criteria"]["coverage"] = ev.SUBUNIT_COVERAGE
+    older = {**packet, "criteria": {**packet["criteria"],
+             "faithfulness": ev.SEMANTIC_CRITERIA["faithfulness"] + ev._PUBLISHED_SUBUNIT_FAITHFULNESS_V1}}
+    # The wording used before 2026-12-01 is kept, and differs from today's.
+    assert older["criteria"]["faithfulness"] != ev.SEMANTIC_CRITERIA["faithfulness"] + ev._PUBLISHED_SUBUNIT_FAITHFULNESS_V1 + "x"
+    assert "生活類比" not in ev._PUBLISHED_SUBUNIT_FAITHFULNESS_V1
+    assert "口語若省略主語、對象或範圍" in ev._PUBLISHED_SUBUNIT_FAITHFULNESS_V1
+
+
+def test_a_series_input_is_proved_from_the_published_transcript():
+    from backend.pipeline.chapter_listening_units import series_rows_sha256
+
+    rows = [{"text": "第一段。", "start_time": 0.0, "end_time": 10.0},
+            {"text": "第二段。", "start_time": 12.0, "end_time": 30.0}]
+    plain = series_rows_sha256(rows, ["S0001", "S0002"], {})
+    assert plain == series_rows_sha256(rows, ["S0002", "S0001"], {})
+    fixed = series_rows_sha256(rows, ["S0002"], {"S0002": {"was_end_time": 30.0, "end_time": 25.0}})
+    assert fixed != series_rows_sha256(rows, ["S0002"], {})
+    import pytest
+    with pytest.raises(ValueError):  # the published transcript changed: the ruling no longer applies
+        series_rows_sha256(rows, ["S0002"], {"S0002": {"was_end_time": 99.0, "end_time": 25.0}})
+    with pytest.raises(ValueError):
+        series_rows_sha256(rows, ["S0009"], {})
