@@ -589,8 +589,12 @@ def orchestrate(
             if not all_passed or not ordered_dirs:
                 continue
             as_ch = u["as_chapter"] if u["as_chapter"] != u["passage"] else None
-            staged = stager(resolved_data_dir, u["passage"], uid, ordered_dirs, as_chapter=as_ch)
-            u_state["preview"] = staged
+            try:
+                staged = stager(resolved_data_dir, u["passage"], uid, ordered_dirs, as_chapter=as_ch)
+            except Exception as exc:  # noqa: BLE001
+                u_state["preview"] = {"status": "stage_blocked", "error": str(exc)}
+            else:
+                u_state["preview"] = staged
 
     save_state_locked()
     report_path = out_root / "report.md"
