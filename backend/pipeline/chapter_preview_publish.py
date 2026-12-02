@@ -95,6 +95,8 @@ def promote(data, series, selected, *, whole, previous, expected_study=None, app
         records = catalog(data)
         entries = records.setdefault(series, {})
         media = {}
+        pending_studies = {}
+        study_chapters = {}
         for uid, version in selected.items():
             unit = units[uid]
             choice = next((c for c in unit["choices"] if c["version"] == version), None)
@@ -117,7 +119,7 @@ def promote(data, series, selected, *, whole, previous, expected_study=None, app
                     expected = media[title]
                     if expected != (row["media_url"] if row.get("audio_revision") else None):
                         raise ValueError("錄音版本已變更，請更新預覽")
-            from backend.pipeline.scripture_study_publish import compile_preview, study_path, write_json
+            from backend.pipeline.scripture_study_publish import compile_preview, require_chapter_sections, study_path, write_json
 
             prior = entries.get(uid, {})
             entries[uid] = {key: choice[key] for key in ("version", "chapter", "title")}
@@ -131,8 +133,9 @@ def promote(data, series, selected, *, whole, previous, expected_study=None, app
                 study = compile_preview(data, series, version, reviewed=reviewed)
                 entries[uid]["study_input"] = study_input
                 key = digest(study)
-                if apply:
-                    write_json(dest / "study" / (key + ".json"), study)
+                pending_studies[key] = study
+                chapter_key = (study["book"], study["chapter"], study["audio_passage"])
+                study_chapters[chapter_key] = study["text"]
                 entries[uid]["study"] = key
             elif prior.get("version") == version and "study" in prior:
                 entries[uid].update(study=prior["study"], study_input=prior["study_input"])
@@ -141,7 +144,11 @@ def promote(data, series, selected, *, whole, previous, expected_study=None, app
                 if not target.exists():
                     os.link(root / target.name, target)
                 snapshot(target)
+        if study_chapters:
+            require_chapter_sections(dest, records, [(*key, text) for key, text in study_chapters.items()], pending_studies)
         if apply:
+            for key, study in pending_studies.items():
+                write_json(dest / "study" / (key + ".json"), study)
             with tempfile.TemporaryDirectory(dir=dest) as tmp:
                 staged = Path(tmp) / "catalog.json"
                 staged.write_text(json.dumps(records, ensure_ascii=False))
