@@ -328,6 +328,44 @@ def semantic_packet(slide_record: dict, selection: dict) -> dict:
     }
 
 
+WINDOW_SLIDES = 8
+WINDOW_NOTE = ("這次只驗收 slides 裡列出的投影片。context_slides 是前後或被論證引用的其他張，"
+               "只供對照前後文，不要為它們給任何判定。")
+
+
+def review_windows(packet: dict, size: int = WINDOW_SLIDES) -> list[dict]:
+    """Split a long unit into consecutive review windows (U15 lecture 2: 436 sentences, ~25 slides).
+
+    Each window judges its own slides. The neighbouring slides and any slide a planned inference
+    cites are shown for reference only. A unit of `size` slides or fewer stays one review."""
+    slides = packet["slides"]
+    if len(slides) <= size:
+        return []
+    by_first = {slide["first"]: slide for slide in slides}
+    windows = []
+    for start in range(0, len(slides), size):
+        window = slides[start:start + size]
+        firsts = {slide["first"] for slide in window}
+        routes = [route for route in packet.get("argument_requirements", []) if route["conclusion_slide"] in firsts]
+        cited = {first for route in routes for first in route.get("source_slides", {}).values()}
+        reference = [slide for slide in slides
+                     if slide["first"] not in firsts
+                     and (slide in slides[max(start - 1, 0):start] or slide in slides[start + size:start + size + 1]
+                          or slide["first"] in cited)]
+        shown = [*window, *reference]
+        low, high = min(s["first"] for s in shown), max(s["last"] for s in shown)
+        needed = {sid for route in routes for sid in route.get("source_sentences", [])}
+        windows.append({
+            **{key: value for key, value in packet.items()
+               if key not in ("argument_requirements", "source", "slides")},
+            **({"argument_requirements": routes} if routes else {}),
+            "source": [line for line in packet["source"] if low <= line["id"] <= high or line["id"] in needed],
+            "slides": window,
+            "context_slides": reference,
+        })
+    return windows
+
+
 def semantic_slide_sha256(slide_path: Path) -> str:
     return _semantic_record_sha256(json.loads(slide_path.read_text()))
 
@@ -354,6 +392,8 @@ def _checked_point_adjustments(record, source, points):
 
 def _model_checks(raw):
     """Recover the review decisions from the saved provider response."""
+    if "windows" in raw:
+        return [row for window in raw["windows"] for row in _model_checks(window)]
     if "stdout" in raw:
         envelope = json.loads(raw["stdout"])
         if envelope.get("is_error"):
@@ -508,6 +548,13 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
                     allowed_packets.add(_raw_sha256({**packet, "criteria": criteria}))
             if timing != plan or run.get("packet_sha256") not in allowed_packets:
                 return ["Semantic Eval does not match the frozen timing or review packet"]
+            if "window_packets" in run:
+                # The windows are derived from the frozen packet; recompute them, never trust the receipt.
+                matched = next(p for p in ([packet] + ([{**packet, "criteria": criteria}] if allow_published_policy
+                                                         and context.get("scope") == "subunit" else []))
+                               if _raw_sha256(p) == run["packet_sha256"])
+                if run["window_packets"] != [_raw_sha256(w) for w in review_windows(matched)]:
+                    return ["Semantic Eval windows do not match the frozen review packet"]
         except (OSError, ValueError, KeyError, TypeError):
             return ["Missing or invalid frozen point timing evidence"]
     elif "point_timing_adjustments" in record or (timing is not None and "adjustments" in timing):
@@ -644,23 +691,51 @@ def run_semantic_eval(slide_path: Path, selection_path: Path, receipt_path: Path
                                    spend_root=opus_api_spend_root.resolve())
     else:
         client = chapter_client(model)
-    prompt = json.dumps(packet, ensure_ascii=False)
-    if opus_api_spend_root is not None:
-        from backend.pipeline.chapter_slide_claims import digest
+    windows = review_windows(packet) if subunit else []
+    if windows:
+        # A long unit is reviewed window by window: each call judges only its own slides.
+        from backend.pipeline.chapter_slide_claims import RecordedClient, digest
 
-        request = {"model": model, "system": system, "user": prompt, "schema": schema}
-        client.call_artifacts = receipt_path.with_suffix(".reviewer-api") / digest(request) / "transport"
-        answer = client.generate_json(system, prompt, schema)
-    elif subunit:
-        # Reuse the exact recorded review when receipt writing was interrupted.
-        from backend.pipeline.chapter_slide_claims import RecordedClient
-
-        answer = RecordedClient(client, receipt_path.with_suffix(".reviewer"), once=True).generate_json(
-            system, prompt, schema)
+        answers, raws = [], []
+        for number, window in enumerate(windows, 1):
+            window_row = json.loads(json.dumps(row))
+            window_row["properties"]["slide"]["enum"] = [slide["first"] for slide in window["slides"]]
+            window_row["properties"]["criterion"]["enum"] = [
+                *packet["criteria"], *(route["id"] for route in window.get("argument_requirements", []))]
+            window_schema = {"type": "object", "additionalProperties": False, "required": ["checks"],
+                             "properties": {"checks": {"type": "array", "items": window_row}}}
+            window_system = (SEMANTIC_SYSTEM + ("\n" + ARGUMENT_REVIEW_SYSTEM if window.get("argument_requirements") else "")
+                             + "\n" + WINDOW_NOTE)
+            window_prompt = json.dumps(window, ensure_ascii=False)
+            if opus_api_spend_root is not None:
+                request = {"model": model, "system": window_system, "user": window_prompt, "schema": window_schema}
+                client.call_artifacts = receipt_path.with_suffix(".reviewer-api") / digest(request) / "transport"
+                answer = client.generate_json(window_system, window_prompt, window_schema)
+            else:
+                answer = RecordedClient(client, receipt_path.with_suffix(".reviewer") / f"window-{number}",
+                                        once=True).generate_json(window_system, window_prompt, window_schema)
+            answers.append(answer)
+            raws.append(getattr(client, "last_raw_response", None) or answer)
+        raw = {"windows": raws}
+        checks = [check for answer in answers for check in answer["checks"]]
     else:
-        answer = client.generate_json(system, prompt, schema)
-    raw = getattr(client, "last_raw_response", None) or answer
-    checks = answer["checks"]
+        prompt = json.dumps(packet, ensure_ascii=False)
+        if opus_api_spend_root is not None:
+            from backend.pipeline.chapter_slide_claims import digest
+
+            request = {"model": model, "system": system, "user": prompt, "schema": schema}
+            client.call_artifacts = receipt_path.with_suffix(".reviewer-api") / digest(request) / "transport"
+            answer = client.generate_json(system, prompt, schema)
+        elif subunit:
+            # Reuse the exact recorded review when receipt writing was interrupted.
+            from backend.pipeline.chapter_slide_claims import RecordedClient
+
+            answer = RecordedClient(client, receipt_path.with_suffix(".reviewer"), once=True).generate_json(
+                system, prompt, schema)
+        else:
+            answer = client.generate_json(system, prompt, schema)
+        raw = getattr(client, "last_raw_response", None) or answer
+        checks = answer["checks"]
     timing = {}
     if subunit:
         if any(check["criterion"] == "timing" for check in checks):
@@ -675,6 +750,8 @@ def run_semantic_eval(slide_path: Path, selection_path: Path, receipt_path: Path
     if subunit:
         receipt["run"]["packet_sha256"] = _raw_sha256(packet)
         receipt["run"]["criteria"] = packet["criteria"]
+        if windows:
+            receipt["run"]["window_packets"] = [_raw_sha256(window) for window in windows]
     if opus_api_spend_root is not None:
         receipt["run"].update(backend=client.backend, usage=raw.get("usage"))
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=receipt_path.parent, delete=False) as tmp:

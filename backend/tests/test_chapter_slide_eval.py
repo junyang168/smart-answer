@@ -390,3 +390,30 @@ def test_a_language_name_alone_is_background_not_an_original_note():
         assert not explains.search(text)
     for text in ("這個字在希臘文的意思是赦免。", "希臘文的動詞是現在式。", "這是不定過去式"):
         assert explains.search(text)
+
+
+def test_a_long_unit_is_reviewed_in_windows_and_a_short_one_is_not():
+    """U15 lecture 2 (about 25 slides) was reviewed in one call and the findings changed every run."""
+    from backend.pipeline.chapter_slide_eval import WINDOW_SLIDES, review_windows
+
+    def packet(count, routes=()):
+        slides = [{"first": f"S{i * 10 + 1:04d}", "last": f"S{i * 10 + 10:04d}", "title": f"t{i}", "points": []}
+                  for i in range(count)]
+        return {"criteria": {"faithfulness": "f"}, "slides": slides,
+                "source": [{"id": f"S{n:04d}", "text": "x"} for n in range(1, count * 10 + 1)],
+                "argument_requirements": list(routes), "claims": []}
+
+    assert review_windows(packet(WINDOW_SLIDES)) == []
+    route = {"id": "argument-1", "conclusion_slide": "S0171", "source_slides": {"S0005": "S0001", "S0175": "S0171"},
+             "source_sentences": ["S0005", "S0175"]}
+    windows = review_windows(packet(20, [route]))
+    assert [len(w["slides"]) for w in windows] == [8, 8, 4]
+    assert [w["slides"][0]["first"] for w in windows] == ["S0001", "S0081", "S0161"]
+    last = windows[2]
+    assert [r["id"] for r in last["argument_requirements"]] == ["argument-1"]
+    assert "argument_requirements" not in windows[0]
+    # The slide the inference cites, and the neighbour, are shown for reference only.
+    assert "S0001" in {s["first"] for s in last["context_slides"]}
+    assert "S0151" in {s["first"] for s in last["context_slides"]}
+    assert {line["id"] for line in last["source"]} >= {"S0005", "S0175", "S0161"}
+    assert all(s["first"] not in {w["first"] for w in last["slides"]} for s in last["context_slides"])
