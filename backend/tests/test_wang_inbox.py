@@ -50,6 +50,21 @@ def test_no_runs_and_no_manifests_is_an_empty_list(tmp_path):
     assert wang_inbox.final_reviews(tmp_path / "missing") == []
 
 
+def test_inbox_pauses_only_cvp_disputes_and_discloses_the_gap(monkeypatch):
+    def slow_cvp_read():
+        raise AssertionError("The paused CVP query must not run on the inbox")
+
+    monkeypatch.setattr(wang_inbox, "viewpoint_disputes", slow_cvp_read)
+    monkeypatch.setattr(wang_inbox, "final_reviews", lambda: [{"kind": "final_review", "at": "2026-12-01"}])
+    monkeypatch.setattr(wang_inbox, "essay_stops", lambda: [{"kind": "essay_decisions", "at": "2026-12-02"}])
+    monkeypatch.setattr(wang_inbox, "legacy_viewpoint_exceptions", lambda: [{"kind": "legacy_viewpoint_exception", "at": None}])
+    result = wang_inbox.inbox()
+    assert result["cvp_disputes_paused"] is True
+    assert [item["kind"] for item in result["items"]] == [
+        "essay_decisions", "final_review", "legacy_viewpoint_exception",
+    ]
+
+
 def test_a_review_report_follows_an_owner_round_back_to_its_first_review(tmp_path):
     from backend.api.draft_first_review_report import review_report
 

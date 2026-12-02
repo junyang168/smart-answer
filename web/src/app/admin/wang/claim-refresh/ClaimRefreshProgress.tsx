@@ -120,12 +120,12 @@ export function ClaimRefreshProgress() {
           <p className="text-sm font-semibold text-slate-500">{item.source_title}</p><h3 className="mt-2 whitespace-pre-wrap font-bold leading-7 text-slate-950">{item.question}</h3>
           {item.citations.map((c, i) => <blockquote key={i} className="mt-3 whitespace-pre-wrap border-l-4 border-indigo-200 bg-indigo-50/50 px-4 py-3 leading-7 text-slate-800">{c.exact_quote}<footer className="mt-1 text-xs text-slate-500">原文段落 {c.paragraph_key}</footer></blockquote>)}
           <details className="mt-3 text-sm text-slate-600"><summary className="cursor-pointer font-semibold">查看審閱依據</summary><p className="mt-2 whitespace-pre-wrap leading-7">{item.reason}</p></details>
-          <Link href={item.href} className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-indigo-700">對照完整原文<ExternalLink className="h-4 w-4" /></Link>
+          <Link prefetch={false} href={item.href} className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-indigo-700">對照完整原文<ExternalLink className="h-4 w-4" /></Link>
         </article>)}</div>}
       </section>
 
       <section className="space-y-3"><h2 className="text-lg font-black text-slate-950">各篇進度</h2>{run.sources.map(source => <article key={source.id} className="rounded-2xl border border-slate-200 bg-white p-5">
-        <div className="flex flex-wrap justify-between gap-3"><Link href={source.href} className="font-bold leading-7 text-slate-950 hover:text-indigo-700">{source.title}</Link><span className="font-bold tabular-nums text-slate-700">{source.processed}／{source.total} 條已處理</span></div>
+        <div className="flex flex-wrap justify-between gap-3"><Link prefetch={false} href={source.href} className="font-bold leading-7 text-slate-950 hover:text-indigo-700">{source.title}</Link><span className="font-bold tabular-nums text-slate-700">{source.processed}／{source.total} 條已處理</span></div>
         <div className="mt-3 flex flex-wrap gap-2">{source.groups.map(g => <span key={g.id} title={`${g.label}：${labels[g.state] || g.state}`} className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${tone(error && g.state === "running" ? "pending" : g.state)}`}>第 {g.id} 組 · {g.processed}/{g.total} · {error && g.state === "running" ? "待核實" : labels[g.state]}</span>)}</div>
         <p className="mt-3 text-sm text-slate-600">{source.verification.passed ? `最近資格核驗：${source.verification.count} 條通過（${when(source.verification.at)}）` : "資格：待整篇最終核驗"}</p>
         {source.verification.passed && <p className="mt-1 text-xs text-slate-400">這是所列時間的核驗結果；後續資料變動須重新核實相關項。</p>}

@@ -14,7 +14,7 @@ export default async function TopicEssayReviewsPage() {
   const payload = await fetchTopicEssayReviews();
   return (
     <main>
-      <Link href="/admin/wang/operations/articles" className="inline-flex items-center gap-2 text-sm font-semibold text-indigo-700 hover:underline">
+      <Link prefetch={false} href="/admin/wang/operations/articles" className="inline-flex items-center gap-2 text-sm font-semibold text-indigo-700 hover:underline">
         <ArrowLeft className="h-4 w-4" />返回写文章总表
       </Link>
       <header className="mt-4 overflow-hidden rounded-3xl bg-slate-950 px-6 py-7 text-white sm:px-9">
@@ -72,7 +72,7 @@ export default async function TopicEssayReviewsPage() {
             </div>
             <p className="mt-5 break-all font-mono text-[11px] leading-5 text-slate-400">Manuscript SHA · {review.manuscript_sha256}</p>
             {review.integrity_status === "verified" ? (
-              <Link href={review.href} className="mt-5 inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-800">
+              <Link prefetch={false} href={review.href} className="mt-5 inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-800">
                 <FileSearch className="h-4 w-4" />打开审稿页
               </Link>
             ) : (

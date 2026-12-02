@@ -88,7 +88,7 @@ export default async function SlidePreviews({ searchParams }: {
               <p className="text-sm text-stone-600">{unit.source} · {unit.sub_unit} · 版本 {unit.version.slice(0, 8)}</p>
               <h2 className="font-semibold">{unit.title}</h2>
             </div>
-            <Link className="inline-flex min-h-11 items-center rounded-md bg-amber-900 px-4 font-semibold text-white"
+            <Link prefetch={false} className="inline-flex min-h-11 items-center rounded-md bg-amber-900 px-4 font-semibold text-white"
               href={`${route}?chapter=${encodeURIComponent(unit.chapter)}&version=${unit.version}`}>預覽投影片</Link>
           </li>
         ))}

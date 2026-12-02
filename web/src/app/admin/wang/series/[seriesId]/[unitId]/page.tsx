@@ -475,7 +475,7 @@ function UnitReviewView({ unit, reload }: { unit: UnitDetail; reload: () => void
       <div className="sticky top-0 z-20 -mx-4 border-b border-slate-200 bg-white/95 px-4 py-2 backdrop-blur">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <Link href={`/admin/wang/series/${encodeURIComponent(unit.series_id)}`} className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800">
+            <Link prefetch={false} href={`/admin/wang/series/${encodeURIComponent(unit.series_id)}`} className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800">
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{unit.series_title}
             </Link>
             <span className="text-slate-300">/</span>

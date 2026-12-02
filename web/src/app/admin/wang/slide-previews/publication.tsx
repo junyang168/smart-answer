@@ -58,7 +58,7 @@ export async function Publication({ version }: { version?: string }) {
       <ul className="my-3 space-y-1">{units.map((u, i) => <li key={u.id}>
         {u.passage} · {choices[i]?.title ?? "請從單元預覽選擇發布版本"}
         {choices[i]?.study_ready && <span className="ml-2 text-green-800">{choices[i]?.study_pending ? "查經資料已備妥" : "查經資料已發布"}</span>}
-        {u.published && choices[i]?.version === u.published && <Link className="ml-2 underline"
+        {u.published && choices[i]?.version === u.published && <Link prefetch={false} className="ml-2 underline"
           href={publicChapter(choices[i]!.chapter)}>查看公開章頁</Link>}
       </li>)}</ul>
       {complete && !current && <form action={publish.bind(null, request)}>
