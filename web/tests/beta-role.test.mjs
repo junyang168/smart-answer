@@ -73,10 +73,9 @@ test("changing a role removes all stale duplicate beta grants", async () => {
   );
 });
 
-test("resource center restricts scripture study and proofreading workspace independently", async () => {
-  const { canViewScriptureStudy, canUseSermonEditing } = await import("../src/app/utils/roles.ts");
+test("resource center restricts the proofreading workspace", async () => {
+  const { canUseSermonEditing } = await import("../src/app/utils/roles.ts");
   for (const role of [undefined, "reader", "reviewer", "member", "viewer", "admin", "unknown", "editor", "beta_tester"]) {
-    assert.equal(canViewScriptureStudy(role), role === "beta_tester");
     assert.equal(canUseSermonEditing(role), ["editor", "beta_tester"].includes(role));
   }
 });

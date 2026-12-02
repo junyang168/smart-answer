@@ -65,6 +65,16 @@ export async function renderScriptureStudy(directory) {
   const passages = await loadStudyPassages(directory);
   const html = await readFile(path.join(directory, "scripture-study.html"), "utf8");
   const marker = '<script id="study-passages" type="application/json">[]</script>';
-  const data = JSON.stringify(passages).replace(/</g, "\\u003c");
+  const publicPassages = passages.map(passage => ({
+    ...passage,
+    entries: passage.entries.map(({
+      id, title, intro, verses, context_reference, extension_of, source, unit_label,
+      section, recording, at, end, segments, index_version, audio_book, audio_chapter,
+    }) => ({
+      id, title, intro, verses, context_reference, extension_of, source, unit_label,
+      section, recording, at, end, segments, index_version, audio_book, audio_chapter,
+    })),
+  }));
+  const data = JSON.stringify(publicPassages).replace(/</g, "\\u003c");
   return html.replace(marker, () => '<script id="study-passages" type="application/json">' + data + "</script>");
 }
