@@ -129,16 +129,21 @@ class PptReady:
         config = self.store.settings()
         if not (config.enabled and config.auto_apply and config.auto_generate_ppt and config.admin_group):
             return
-        day = upcoming_sunday(now.astimezone(ZONE).date()).isoformat()
-        if self.pending(day) or not self.synced(now):
-            self.store.put('ppt_readiness', {'date': day, 'status': 'waiting', 'missing': ['等待消息處理／同步完成']})
-            self.cancel_queued()
-            return
+        sunday = upcoming_sunday(now.astimezone(ZONE).date())
+        days = [(sunday + timedelta(weeks=week)).isoformat() for week in range(3)]
+        day = days[0]
         try:
+            if self.pending(day) or not self.synced(now):
+                # Saved scripture is enough to schedule readers even when
+                # an open message still prevents publication.
+                assign_readers(self.agent.repository, self.store, days)
+                self.store.put('ppt_readiness', {'date': day, 'status': 'waiting', 'missing': ['等待消息處理／同步完成']})
+                self.cancel_queued()
+                return
             with sunday_data_lock():
-                maintain_skeletons(self.agent.repository, self.store, date.fromisoformat(day)-timedelta(days=1))
-                maintain_skeletons(self.agent.repository, self.store, date.fromisoformat(day))
-                assign_readers(self.agent.repository, self.store, [(date.fromisoformat(day)+timedelta(days=7*n)).isoformat() for n in range(3)])
+                maintain_skeletons(self.agent.repository, self.store, sunday-timedelta(days=1))
+                maintain_skeletons(self.agent.repository, self.store, sunday)
+                assign_readers(self.agent.repository, self.store, days)
                 version, missing = self.snapshot(day)
                 self.cancel_queued(day, version)
                 self.store.put('ppt_readiness', {'date': day, 'version': version, 'status': 'waiting' if missing else 'complete', 'missing': missing})
