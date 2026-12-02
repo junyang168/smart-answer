@@ -257,6 +257,17 @@ OWNER_RULES = [
 ]
 
 
+# The subunit faithfulness wording before 2026-12-01. A receipt written before criteria were stored in
+# the run (published chapters 5–6) is judged against the wording it was written under; changing the
+# current wording must not make those published decks fail (production returned 409 for 太5 and 太6).
+_PUBLISHED_SUBUNIT_FAITHFULNESS_V1 = (chapter_slide_arguments.BOUNDARY
+            + "簡寫時要保留原來的對象和適用範圍。故事裏對某個人說的話，若成品去掉對象寫成普遍訓誡，"
+              "或把它升成標題讓人誤認為是教授在這裏的教導，須按忠實不通過。核對原話有沒有把它普遍化。"
+              "省掉可省的細節不會放寬忠實度。"
+              "口語若省略主語、對象或範圍，核對成品有沒有把不明確的指涉寫成定論。"
+              "說明哪一句及哪個詞的範圍不清，不用別段代替本張原話，也不要求作者改成相反的定論。"
+              "保留本張明確說到的解釋或限制，可以通過；未覆蓋的確定內容另由完整度檢查。")
+
 def semantic_packet(slide_record: dict, selection: dict) -> dict:
     """Send the displayed slides, the exact source, the argument context and the owner's rulings together."""
     from backend.pipeline.chapter_slide_cases import cases_for, resolve_cases
@@ -547,23 +558,30 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
             source = chapter_slides.sentences(chapter_slides.kept_pieces(selection))
             plan = chapter_slide_point_timing.verified_plan(record, source)
             packet = semantic_packet(record, selection)
-            allowed_packets = {_raw_sha256(packet)}
+            variants = [packet]
             if allow_published_policy and context.get("scope") == "subunit":
                 # A policy wording change does not invalidate reviewed content.
                 # The rest of the packet and the raw verdicts still have to match.
-                criteria = run.get("criteria")
-                if criteria is None:
-                    criteria = {**packet["criteria"], "coverage": _PUBLISHED_SUBUNIT_COVERAGE_V1}
-                if (isinstance(criteria, dict) and criteria.keys() == packet["criteria"].keys()
-                        and all(isinstance(value, str) and value.strip() for value in criteria.values())):
-                    allowed_packets.add(_raw_sha256({**packet, "criteria": criteria}))
-            if timing != plan or run.get("packet_sha256") not in allowed_packets:
+                stored = run.get("criteria")
+                if stored is not None:
+                    options = [stored]
+                else:
+                    # Written before the criteria were stored in the run: judge it against the wording
+                    # it was written under (the 12-01 faithfulness wording changed; published decks
+                    # of 太5–6 must keep opening), with the older coverage wording as a last resort.
+                    faithfulness = (SEMANTIC_CRITERIA["faithfulness"] + _PUBLISHED_SUBUNIT_FAITHFULNESS_V1,
+                                    packet["criteria"]["faithfulness"])
+                    coverage = (packet["criteria"]["coverage"], _PUBLISHED_SUBUNIT_COVERAGE_V1)
+                    options = [{**packet["criteria"], "faithfulness": f, "coverage": c}
+                               for f in faithfulness for c in coverage]
+                variants += [{**packet, "criteria": criteria} for criteria in options
+                             if isinstance(criteria, dict) and criteria.keys() == packet["criteria"].keys()
+                             and all(isinstance(value, str) and value.strip() for value in criteria.values())]
+            if timing != plan or run.get("packet_sha256") not in {_raw_sha256(v) for v in variants}:
                 return ["Semantic Eval does not match the frozen timing or review packet"]
             if "window_packets" in run:
                 # The windows are derived from the frozen packet; recompute them, never trust the receipt.
-                matched = next(p for p in ([packet] + ([{**packet, "criteria": criteria}] if allow_published_policy
-                                                         and context.get("scope") == "subunit" else []))
-                               if _raw_sha256(p) == run["packet_sha256"])
+                matched = next(v for v in variants if _raw_sha256(v) == run["packet_sha256"])
                 if run["window_packets"] != [_raw_sha256(w) for w in review_windows(matched)]:
                     return ["Semantic Eval windows do not match the frozen review packet"]
         except (OSError, ValueError, KeyError, TypeError):
