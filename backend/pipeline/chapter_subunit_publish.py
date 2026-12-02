@@ -137,6 +137,30 @@ def preview_root(data_root: Path) -> Path:
     return data_root.resolve().parents[1] / 'wang-slide-previews'
 
 
+def supersede_older_previews(root: Path, *, chapter: str, sub_unit: str, source: str, keep_version: str) -> list[str]:
+    """Move older preview snapshots for the same (chapter, sub_unit, source) into root/superseded/."""
+    archive = root / 'superseded'
+    archived = []
+    for existing in sorted(root.glob('*.json')):
+        if existing.stem == keep_version:
+            continue
+        try:
+            payload = json.loads(existing.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if (payload.get('chapter') == chapter
+                and payload.get('sub_unit') == sub_unit
+                and payload.get('source') == source):
+            archive.mkdir(mode=0o750, exist_ok=True)
+            dest = archive / existing.name
+            if dest.exists() and dest.read_bytes() == existing.read_bytes():
+                existing.unlink()
+            else:
+                os.replace(existing, dest)
+            archived.append(existing.stem)
+    return archived
+
+
 def _preview_snapshot(passage, sub, record, index):
     from backend.api.scripture import format_chinese_reference
 
@@ -160,6 +184,7 @@ def _stage_preview(data_root, plan_path, before, passage, sub, record, index):
             raise ValueError('Listening plan changed while preparing preview')
         _check_production_release(data_root)
         os.replace(staged, root / f'{version}.json')
+    supersede_older_previews(root, chapter=passage, sub_unit=sub['id'], source=index['source'], keep_version=version)
     return {'status': 'preview', 'sub_unit': sub['id'], **record, 'version': version,
             'href': f'/admin/wang/slide-previews?chapter={passage}&version={version}'}
 
