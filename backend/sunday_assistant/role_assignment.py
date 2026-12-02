@@ -1,4 +1,4 @@
-"""Rotate eligible readers, at most four, each reading at most eight verses."""
+"""Rotate eligible readers, at most four, each reading at most seven verses."""
 from datetime import date, timedelta
 
 from backend.sunday_data_lock import sunday_data_lock

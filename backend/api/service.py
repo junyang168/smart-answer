@@ -1838,7 +1838,7 @@ def generate_sunday_service_ppt(date: str, *, output_path: Path | None = None, r
     if report_date:
         store = Store(Path(os.environ['DATA_BASE_DIR']) / 'sunday-assistant')
         skeletons = maintain_skeletons(repository, store, report_date.date())
-        if not require_complete and report_date.date() >= datetime.now(ZONE).date() and not service.scripture_readers:
+        if not require_complete and report_date.date() >= datetime.now(ZONE).date() and service.scripture:
             try:
                 assign_readers(repository, store, [service.date])
             except ValueError as exc:
