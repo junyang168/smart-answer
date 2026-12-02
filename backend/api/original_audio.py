@@ -54,6 +54,17 @@ def index(passage: str, source: str | None = None, units: bool = False, legacy: 
         result = build(data_root, passage, plan=plan) if held else build(data_root, passage)
         return result, held
 
+    entries = []
+    if unit_source and not legacy:
+        from backend.pipeline.chapter_preview_publish import catalog, chapter_entries, chapter_playback
+        entries = chapter_entries(passage, catalog(data_root))
+        if entries and (units or not has_unit_plan):
+            previous = None
+            if has_unit_plan:
+                selected, held = unit_index()
+                previous = chapter_listening_cuts.protect(selected, data_root, held_sources=held)
+            return chapter_playback(data_root, passage, entries, previous)
+
     if units:
         if not unit_source or not has_unit_plan:
             raise HTTPException(status_code=404, detail='這一章尚無單元預覽。')
@@ -81,4 +92,5 @@ def index(passage: str, source: str | None = None, units: bool = False, legacy: 
             found = compose(found, selected)
         except (ValueError, FileNotFoundError) as error:
             raise HTTPException(status_code=409, detail='單元材料已變更，須重新核對。') from error
-    return chapter_listening_cuts.protect(found, data_root, held_sources=held)
+    protected = chapter_listening_cuts.protect(found, data_root, held_sources=held)
+    return chapter_playback(data_root, passage, entries, protected) if entries else protected

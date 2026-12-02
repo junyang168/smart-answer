@@ -4,7 +4,7 @@ import Link from "next/link";
 import { mediaTime, sourceTime } from "./listeningClock";
 import { readBookmark, resumeClip } from "./listeningProgress";
 import { parentPassage, listeningTitle } from "./listeningUnits";
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 
 import ChapterSlide, { shouldShowSlideItem } from "./ChapterSlide";
 import ScriptureSlide from "./ScriptureSlide";
@@ -105,6 +105,7 @@ export default function ChapterListener({
   studySegments,
   unitPreview = false,
   reviewPreview,
+  reviewActions,
 }: {
   passage: string;
   title: string;
@@ -117,6 +118,7 @@ export default function ChapterListener({
   studyVersion?: string;
   studySegments?: string;
   unitPreview?: boolean;
+  reviewActions?: ReactNode;
   reviewPreview?: { version: string; index: ListeningIndex };
 }) {
   const [sections, setSections] = useState<Section[] | null>(null);
@@ -651,8 +653,9 @@ export default function ChapterListener({
               AI 朗讀
             </span>
           )}
-          {reviewPreview && <span className="ml-2 text-sm font-normal text-amber-800">待發布預覽</span>}
+          {reviewPreview && <span className="ml-2 text-sm font-normal text-amber-800">審閱預覽</span>}
         </h1>
+        {reviewActions}
         {unitNavigation && <p className="w-full text-sm font-semibold text-stone-700 lg:hidden">
           {listeningTitle(sections[section]?.unit_label)}
           {subUnitParts.length > 1 && <span className="block font-normal sm:ml-2 sm:inline">本小節{sections[section]?.continued ? "（續）" : ""} 合計 {minutes(subUnitParts.reduce((sum, part) => sum + sectionSeconds(part.index), 0))}，分 {subUnitParts.length} 段播放</span>}

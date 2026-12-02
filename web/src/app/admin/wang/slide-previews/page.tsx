@@ -6,6 +6,7 @@ import { notFound, redirect } from "next/navigation";
 import { authConfig } from "@/app/utils/auth";
 import { hasEditorAccess } from "@/app/utils/roles";
 import ChapterListener, { type ListeningIndex } from "@/app/resources/wang-repository/audio/ChapterListener";
+import { canPublish, Publication } from "./publication";
 import ChapterPicker from "./ChapterPicker";
 
 export const dynamic = "force-dynamic";
@@ -40,7 +41,7 @@ async function loadPreviews() {
 }
 
 export default async function SlidePreviews({ searchParams }: {
-  searchParams: Promise<{ chapter?: string; version?: string }>;
+  searchParams: Promise<{ chapter?: string; version?: string; result?: string }>;
 }) {
   const session = await getServerSession(authConfig);
   if (!session) redirect(`/api/auth/signin?callbackUrl=${encodeURIComponent(route)}`);
@@ -52,6 +53,7 @@ export default async function SlidePreviews({ searchParams }: {
   if (params.version) {
     if (!selected) notFound();
     return <ChapterListener
+      reviewActions={canPublish(session.user?.role) && <Publication version={selected.version} />}
       key={selected.version}
       passage={selected.chapter}
       title={selected.chapter_label}
@@ -72,6 +74,9 @@ export default async function SlidePreviews({ searchParams }: {
   return (
     <section className="mx-auto max-w-4xl space-y-5 px-3 sm:px-5">
       <h1 className="text-2xl font-semibold">單元投影片審閱</h1>
+      {params.result === "published" && <p role="status">已發布至公開聆聽頁。</p>}
+      {params.result === "failed" && <p role="alert">發布失敗，請核對目前的預覽版本與剪輯音檔。</p>}
+      {canPublish(session.user?.role) && <Publication />}
       {chapters.length > 1 && <ChapterPicker chapters={chapters} selected={chapter ?? ""} />}
       {chapters.length === 1 && <p className="text-stone-600">{chapters[0][1]}</p>}
       {!units.length && <p className="text-stone-600">目前沒有待發布的投影片預覽。</p>}

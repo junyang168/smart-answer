@@ -774,3 +774,9 @@ for p in ("mat-5-1-48", "mat-6-1-34", "mat-7-1-29"):
     print(p, len(units.build(Path(DATA_BASE_PATH), p)["sections"]), "sections")
 PY
 ```
+
+### Publish reviewed series slides
+
+In the Wang admin **投影片審閱** page, editors and administrators can open a unit preview and select **發布此單元**, or expand the series on the review list and select **發布整個系列到公開聆聽頁**. The series action requires a selected preview for every unit. When a unit has multiple candidate versions, open the intended preview to publish that version individually.
+
+Publication uses the saved preview, its Eval receipt and the reviewed recording revision. A stale version or changed edited recording stops the update. The public listener reads the immutable snapshots selected by the catalog under `wang-slide-previews/published/`. A series release switches the catalog in one operation. Deploying the application and publishing content are separate operations.
