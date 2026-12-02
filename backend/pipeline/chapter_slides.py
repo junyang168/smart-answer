@@ -153,7 +153,7 @@ INLINE_NOTE_RULES = """逐張找教授用來解經的原文字義、譯法、語
 _SUBUNIT_POINT_SOURCE_RULE = """每條要點寫一個完整、可理解的論旨，可以概括連續幾句，保留本張原文的條件與因果。
 - 每條填 evidence_sentence，標出同張支持要點內容的原文。它用來核對內容。顯示位置另由程式與 Jev 確定。
 - 只有分開呈現能讓聽眾更容易跟上時，才拆成多條。先保留承重內容，如空間不足可分張。
-- 交稿與修稿自檢：① 凡原文談及希臘文／原文／文法／時態的投影片，須有對應 inline_notes 或含原文／文法／時態說明的要點；② 凡 claim_source_ranges 命中的投影片，須至少有一條要點的 source 歸屬對應 claim_id；③ 若調整了要點或分張，必須同步更新 argument_points，確保每條推論引用的句號皆實際存在於對應來源張與結論張的 points 中。"""
+- 交稿與修稿自檢：① 凡原文談及希臘文／原文／文法／時態的投影片，須有對應 inline_notes 或含原文／文法／時態說明的要點；② 凡 claim_source_ranges 命中的投影片，須至少有一條要點的 source 歸屬對應 claim_id；③ argument_plan 裡每一條推論 ID 都必須完整列入 argument_points 不可遺漏，且若調整了要點或分張，必須同步更新 argument_points，確保每條推論引用的句號皆實際存在於對應來源張與結論張的 points 中。"""
 
 
 SUBUNIT_LOCAL_DISTINCTION_RULE = (

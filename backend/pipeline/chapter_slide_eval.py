@@ -41,8 +41,20 @@ _EXPLAINS_ORIGINAL = re.compile(
     rf"|{_ABOUT_WORDS}[^。？！]{{0,8}}{_LANGUAGE}")
 
 
+_S2T = None
+
+
+def _to_traditional(text: str) -> str:
+    global _S2T
+    if _S2T is None:
+        from opencc import OpenCC
+
+        _S2T = OpenCC("s2t")
+    return _S2T.convert(text)
+
+
 def _bigrams(text: str) -> set[str]:
-    han = "".join(re.findall(r"[㐀-鿿]", text))
+    han = "".join(re.findall(r"[㐀-鿿]", _to_traditional(text)))
     return {han[i:i + 2] for i in range(len(han) - 1)}
 
 
