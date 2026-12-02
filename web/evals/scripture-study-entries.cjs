@@ -12,7 +12,7 @@ const dir = path.join(__dirname, '../private');
  const passages = await loadStudyPassages(dir);
  const chapter = Number(process.argv[2] || 5);
  const chapterPassages = passages.filter(p=>p.chapter===chapter);
- const verseCount = {5:48, 6:34, 7:29}[chapter];
+ const verseCount = {5:48, 6:34, 7:29, 8:34}[chapter];
  assert.deepEqual(chapterPassages.flatMap(p=>Object.keys(p.text).map(Number)),
   Array.from({length:verseCount},(_,i)=>i+1));
  const fixture = await renderScriptureStudy(dir);
