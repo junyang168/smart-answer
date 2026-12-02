@@ -280,3 +280,23 @@ def test_subunit_writer_does_not_promote_untagged_backchannels_to_answers():
     assert "若說話者未標明或附和的對象不清" in prompt
     assert "不能作教授確認前一句問題的依據" in prompt
     assert "保留聽眾的問句，再寫有明確歸屬的回答" in prompt
+
+
+def test_a_stopped_unit_gets_one_revision_request_with_its_own_answer_and_the_findings(tmp_path, monkeypatch):
+    """U15 lecture 2: three findings on a 436-sentence deck; revise it once instead of rewriting it."""
+    import pytest
+
+    from backend.pipeline import chapter_slide_eval, chapter_subunit_slides
+
+    (tmp_path / "calls" / "abc").mkdir(parents=True)
+    (tmp_path / "calls" / "abc" / "answer.json").write_text('{"slides": [{"title": "甲"}]}')
+    for folder in ("chapter_slides", "chapter_exposition"):
+        (tmp_path / "data" / folder / "mat-13-1-58").mkdir(parents=True)
+        (tmp_path / "data" / folder / "mat-13-1-58" / "L.json").write_text("{}")
+    monkeypatch.setattr(chapter_slide_eval, "semantic_eval_problems",
+                        lambda *args, **kwargs: ["S0363 scripture: S0391 該標 mrk-4-23"])
+    text = chapter_subunit_slides.revision_request(tmp_path, "mat-13-1-58")
+    assert '"title": "甲"' in text and "S0391 該標 mrk-4-23" in text and "只改這些意見指出的地方" in text
+    monkeypatch.setattr(chapter_slide_eval, "semantic_eval_problems", lambda *args, **kwargs: [])
+    with pytest.raises(ValueError):
+        chapter_subunit_slides.revision_request(tmp_path, "mat-13-1-58")

@@ -77,8 +77,30 @@ def _client(model: str, calls: Path):
     return RecordedClient(chapter_exposition.chapter_client(model), calls, once=True)
 
 
+def revision_request(previous: Path, passage: str) -> str:
+    """The one revision round of a unit that the independent review stopped.
+
+    The writer gets its own answer and the review's findings and changes only what they name;
+    the original run directory, its receipt and its verdict stay as they are. The revision is
+    written and fully reviewed again in a new directory (one review per revision)."""
+    answers = sorted((previous / "calls").glob("*/answer.json"))
+    if len(answers) != 1:
+        raise ValueError("The previous run must hold exactly one recorded writer answer")
+    slides_path = next(p for p in sorted((previous / "data" / "chapter_slides" / passage).glob("*.json"))
+                       if p.name.count(".") == 1)
+    selection_path = previous / "data" / "chapter_exposition" / passage / slides_path.name
+    found = chapter_slide_eval.semantic_eval_problems(
+        slides_path, selection_path, previous / "round1.semantic-eval.json", allow_published_policy=True)
+    if not found:
+        raise ValueError("The previous run passed; there is nothing to revise")
+    return ("\n\n上一份投影片（JSON）：\n" + answers[0].read_text(encoding="utf-8")
+            + "\n\n獨立評審與程式核對指出下面的意見。請整份交回，只改這些意見指出的地方，其他照舊；"
+              "意見與原文不符時保留原樣：\n" + "\n".join(f"- {line}" for line in found))
+
+
 def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
-        opus_api_spend_root: Path | None = None, prepared: tuple[dict, dict] | None = None) -> dict:
+        opus_api_spend_root: Path | None = None, prepared: tuple[dict, dict] | None = None,
+        revise_from: Path | None = None) -> dict:
     """Generate and review one sub-unit's slides in `out`."""
     from backend.pipeline.chapter_slide_claims import compile_instance_context, validate_context
 
@@ -105,6 +127,12 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
         validate_context(prepared_context, passage, lecture, selection,
                          chapter_exposition.file_sha256(selection_path))
     context_path = out / "claims-context.json"
+    revision = None
+    if revise_from is not None:
+        # Same outline, plan and diagram spans as the run being revised; only the slides are rewritten.
+        revision = revision_request(revise_from, passage)
+        if not context_path.exists():
+            shutil.copy2(revise_from / "claims-context.json", context_path)
     slides_path = chapter_slides.record_path(data, passage, lecture)
     if context_path.exists():
         context = json.loads(context_path.read_text())
@@ -135,7 +163,8 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
         temp.replace(context_path)
     if not slides_path.exists():
         client = _client(SLIDE_MODEL, out / "calls")
-        made = chapter_slides.decide(chapter, lecture, data_base_dir=data, client=client, force=True, claim_context=context)
+        made = chapter_slides.decide(chapter, lecture, data_base_dir=data, client=client, force=True,
+                                     claim_context=context, revision=revision)
         if made["status"] != "saved":
             return {"sub_unit": sub_id, "status": "generation_rejected", "problems": made.get("problems")}
     transport = ".opus-api" if opus_api_spend_root is not None else ""
@@ -195,6 +224,8 @@ def main() -> int:
     parser.add_argument("--series-dir", type=Path, help="series argument directory for the supplied unit ID")
     parser.add_argument("--recording", help="source ID when the series unit spans multiple recordings")
     parser.add_argument("--opus-api-spend-root", type=Path, help="Use the billed Opus API for Eval")
+    parser.add_argument("--revise-from", type=Path,
+                        help="the --out of a run the review stopped: write its one revision here")
     args = parser.parse_args()
     from backend.api.config import DATA_BASE_PATH
     data_root = args.data_dir or Path(DATA_BASE_PATH)
@@ -204,7 +235,7 @@ def main() -> int:
 
         prepared = compile_unit(args.series_dir, args.sub_unit, args.passage, source_id=args.recording)
         result = run(data_root, args.passage, args.sub_unit, args.out, prepared=prepared,
-                     opus_api_spend_root=args.opus_api_spend_root)
+                     opus_api_spend_root=args.opus_api_spend_root, revise_from=args.revise_from)
     else:
         import psycopg
         from backend.pipeline.argument_review import database_url

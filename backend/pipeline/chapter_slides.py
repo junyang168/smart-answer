@@ -1027,6 +1027,7 @@ def decide(
     client: Any,
     force: bool = False,
     claim_context: dict[str, Any] | None = None,
+    revision: str | None = None,
 ) -> dict[str, Any]:
     decisions_path = chapter_exposition.record_path(data_base_dir, chapter.passage, lecture)
     if not decisions_path.exists():
@@ -1042,7 +1043,7 @@ def decide(
         from backend.pipeline.chapter_slide_claims import validate_context
         validate_context(claim_context, chapter.passage, lecture, decisions_record,
                          decisions_sha(data_base_dir, chapter.passage, lecture))
-    prompt = user_prompt(lecture, decisions_record, claim_context)
+    prompt = user_prompt(lecture, decisions_record, claim_context) + (revision or "")
     schema = response_schema(claim_context)
     system = system_prompt(chapter, lecture, subunit=(claim_context or {}).get("scope") == "subunit")
     response = client.generate_json(system, prompt, schema)
