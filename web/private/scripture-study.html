@@ -164,9 +164,10 @@ button{cursor:pointer}
  function renderEntry(parent, row, passage) {
   const card = add(parent, 'details');
   card.id = 'entry-' + row.id;
-  add(card, 'summary', (row.extension_of ? '延伸 · ' : '') + row.title);
+  add(card, 'summary', (row.context_reference ? '脈絡 · ' : row.extension_of ? '延伸 · ' : '') + row.title);
   const body = add(card, 'div', '', 'entry-body');
-  add(body, 'small', passage.book.name + ' ' + range(passage.chapter, ...row.verses) + ' · ' + row.source);
+  const reference = row.context_reference ?? passage.book.name + ' ' + range(passage.chapter, ...row.verses);
+  add(body, 'small', reference + ' · ' + row.source);
   if (row.intro) add(body, 'p', row.intro);
   const seconds = (row.segments || [[row.at, row.end]]).reduce((sum, [start, end]) => sum + end - start, 0);
   const link = add(body, 'a', '▶ 播放講解 · 約 ' + Math.max(1, Math.round(seconds / 60)) + ' 分', 'listen');
