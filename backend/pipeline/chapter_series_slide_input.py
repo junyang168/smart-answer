@@ -175,6 +175,38 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
     return cases
 
 
+_CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _cn_int(token: str) -> int:
+    if token == "十":
+        return 10
+    if "十" in token:
+        left, right = token.split("十", 1)
+        tens = _CN_DIGITS[left] if left else 1
+        ones = _CN_DIGITS[right] if right else 0
+        return tens * 10 + ones
+    val = 0
+    for ch in token:
+        val = val * 10 + _CN_DIGITS[ch]
+    return val
+
+
+def _normalize_passage_numerals(text: str) -> str:
+    """Convert Chinese chapter numerals like '太十六1–4' -> '太16:1-4' for reference_slugs."""
+    text = text.replace("–", "-").replace("—", "-")
+    text = re.sub(
+        r"([零〇一二三四五六七八九十]+)\s*章?\s*(\d+)",
+        lambda m: f"{_cn_int(m.group(1))}:{m.group(2)}",
+        text,
+    )
+    return re.sub(
+        r"([零〇一二三四五六七八九十]+)章",
+        lambda m: str(_cn_int(m.group(1))),
+        text,
+    )
+
+
 def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str | None = None) -> tuple[dict, dict]:
     """Return existing selection and outline inputs for one unit recording."""
     from backend.api.scripture import reference_slugs
@@ -186,9 +218,13 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
     unit = next((item for item in segmentation["units"] if item["unit_id"] == unit_id), None)
     if unit is None:
         raise ValueError(f"Unknown unit: {unit_id}")
-    verses = reference_slugs(unit["passage"].split("；", 1)[0].replace("–", "-"))
+    normalized_first = _normalize_passage_numerals(unit["passage"].split("；", 1)[0])
+    verses = reference_slugs(normalized_first)
     if not verses:
-        raise ValueError(f"Unrecognized unit passage: {unit['passage']}")
+        if passage and re.fullmatch(r"[a-z0-9]+-\d+-\d+-\d+", passage):
+            verses = [passage]
+        else:
+            raise ValueError(f"Unrecognized unit passage: {unit['passage']}")
     saved = (series_dir / "units" / unit_id / "unit-argument.json").read_bytes()
     argument = json.loads(saved)
     sources = {row["source_id"]: row for row in segmentation["sources"]}

@@ -48,7 +48,7 @@ def _chapter_for_passage(passage_text: str) -> str:
     """Resolve default chapter key in ``CHAPTERS`` from a unit's Chinese passage string."""
     from backend.api.scripture import reference_slugs
 
-    first_part = passage_text.split("；", 1)[0].replace("–", "-")
+    first_part = slide_input._normalize_passage_numerals(passage_text.split("；", 1)[0])
     slugs = reference_slugs(first_part) or []
     if not slugs:
         raise ValueError(f"Cannot resolve chapter from passage: {passage_text!r}")
