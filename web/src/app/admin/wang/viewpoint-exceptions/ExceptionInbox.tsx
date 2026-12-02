@@ -52,7 +52,7 @@ export function ExceptionInbox() {
   if (!queue) return <p className="flex items-center gap-2 py-10 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />载入唯一人工例外队列…</p>;
   return (
     <main className="space-y-5 pb-10">
-      <Link href="/admin/wang/viewpoints" className="inline-flex items-center gap-2 text-sm font-bold text-slate-600 hover:text-indigo-700"><ArrowLeft className="h-4 w-4" />返回观点主数据</Link>
+      <Link prefetch={false} href="/admin/wang/viewpoints" className="inline-flex items-center gap-2 text-sm font-bold text-slate-600 hover:text-indigo-700"><ArrowLeft className="h-4 w-4" />返回观点主数据</Link>
       <header className="rounded-3xl bg-slate-950 px-6 py-7 text-white sm:px-9"><div className="flex flex-wrap items-start justify-between gap-5"><div><p className="text-sm font-bold text-amber-300">Single-editor workflow</p><h1 className="mt-2 text-3xl font-black">观点例外收件箱</h1><p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">这里只出现自动门无法决定的 identity bundle；普通候选和低风险系统核准不会制造人工 backlog。</p></div><span className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-sm"><ShieldCheck className="h-4 w-4 text-emerald-300" />第一版只读</span></div></header>
       <AsOfStrip asOf={queue.as_of} projectionSha={queue.projection_sha256} />
       {queue.data.total === 0 ? <div className="rounded-2xl border border-slate-200 bg-white px-5 py-14 text-center"><ShieldCheck className="mx-auto h-7 w-7 text-emerald-600" /><p className="mt-3 font-black text-slate-900">没有需要人工判断的观点例外</p><p className="mt-1 text-sm text-slate-500">这不代表尚未运行的候选已被处理；请以 ResolutionLedger 的 unprocessed/deferred 状态为准。</p></div> : (

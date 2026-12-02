@@ -38,7 +38,7 @@ export default function WangRunsPage() {
         {areas.map((area) => {
           const Icon = area.icon;
           return (
-            <Link key={area.href} href={area.href}
+            <Link key={area.href} href={area.href} prefetch={false}
               className="group rounded-2xl border border-slate-200 bg-white p-4 transition hover:border-indigo-300 hover:shadow-sm">
               <div className="flex items-center gap-2 text-slate-900">
                 <Icon className="h-4 w-4 text-slate-400 group-hover:text-indigo-600" />

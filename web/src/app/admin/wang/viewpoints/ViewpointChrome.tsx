@@ -38,7 +38,7 @@ export function WorkbenchHeader({ exceptions = 0 }: { exceptions?: number }) {
           <span className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-sm text-slate-200">
             <ShieldCheck className="h-4 w-4 text-emerald-300" />只读
           </span>
-          <Link href="/admin/wang/viewpoint-exceptions" className="inline-flex items-center gap-2 rounded-xl bg-amber-300 px-3 py-2 text-sm font-bold text-slate-950 hover:bg-amber-200">
+          <Link prefetch={false} href="/admin/wang/viewpoint-exceptions" className="inline-flex items-center gap-2 rounded-xl bg-amber-300 px-3 py-2 text-sm font-bold text-slate-950 hover:bg-amber-200">
             <AlertTriangle className="h-4 w-4" />例外 {exceptions}
           </Link>
         </div>

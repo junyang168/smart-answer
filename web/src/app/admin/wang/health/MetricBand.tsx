@@ -73,7 +73,7 @@ export function MetricBand({ metric }: { metric: Metric }) {
       )}
 
       {metric.owner_href && (
-        <Link href={metric.owner_href} className="font-mono text-[0.72rem] text-indigo-700 hover:underline">
+        <Link prefetch={false} href={metric.owner_href} className="font-mono text-[0.72rem] text-indigo-700 hover:underline">
           明細在「{metric.owner}」→
         </Link>
       )}

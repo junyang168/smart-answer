@@ -36,7 +36,7 @@ export default function SeriesListPage() {
       <ul className="mt-6 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
         {items?.map((s) => (
           <li key={s.id}>
-            <Link href={`/admin/wang/series/${encodeURIComponent(s.id)}`} className="block px-4 py-4 hover:bg-slate-50">
+            <Link prefetch={false} href={`/admin/wang/series/${encodeURIComponent(s.id)}`} className="block px-4 py-4 hover:bg-slate-50">
               <div className="flex items-center justify-between gap-3">
                 <span className="font-semibold text-slate-900">{s.title}</span>
                 <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">

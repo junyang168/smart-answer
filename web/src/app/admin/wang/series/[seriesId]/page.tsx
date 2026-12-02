@@ -81,7 +81,7 @@ function HisWords({ words }: { words: Words[] }) {
 function ClaimLink({ seriesId, claimRef, unitNo }: { seriesId: string; claimRef: string; unitNo: Record<string, number> }) {
   const [unit, local] = claimRef.split("/");
   return (
-    <Link
+    <Link prefetch={false}
       href={`/admin/wang/series/${encodeURIComponent(seriesId)}/${encodeURIComponent(unit)}?node=${encodeURIComponent(local)}`}
       className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-200"
     >
@@ -218,7 +218,7 @@ export default function SeriesDetailPage() {
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-6 pb-20">
-      <Link href="/admin/wang/series" className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+      <Link prefetch={false} href="/admin/wang/series" className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />所有系列
       </Link>
       <h1 className="mt-2 text-2xl font-bold text-slate-900">{series.title}</h1>
@@ -301,7 +301,7 @@ export default function SeriesDetailPage() {
           return (
             <li key={u.unit_id}>
               {u.ready ? (
-                <Link href={`/admin/wang/series/${encodeURIComponent(series.id)}/${encodeURIComponent(u.unit_id)}`} className="block hover:bg-slate-50">
+                <Link prefetch={false} href={`/admin/wang/series/${encodeURIComponent(series.id)}/${encodeURIComponent(u.unit_id)}`} className="block hover:bg-slate-50">
                   {content}
                 </Link>
               ) : (

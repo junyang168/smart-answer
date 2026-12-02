@@ -150,7 +150,7 @@ export function StructureExplorer() {
   const { items, total } = envelope.data;
   return (
     <div className="space-y-5">
-      <Link href="/admin/wang/viewpoints" className="inline-flex items-center gap-2 text-sm font-bold text-slate-600 hover:text-indigo-700">
+      <Link prefetch={false} href="/admin/wang/viewpoints" className="inline-flex items-center gap-2 text-sm font-bold text-slate-600 hover:text-indigo-700">
         <ArrowLeft className="h-4 w-4" />返回观点主数据
       </Link>
 
@@ -202,7 +202,7 @@ export function StructureExplorer() {
                         </span>
                         <span className="min-w-0 flex-1 text-sm font-semibold leading-6 text-slate-900">
                           {item.viewpoint_id ? (
-                            <Link href={`/admin/wang/viewpoints/${item.viewpoint_id}`} className="hover:text-indigo-700 hover:underline">
+                            <Link prefetch={false} href={`/admin/wang/viewpoints/${item.viewpoint_id}`} className="hover:text-indigo-700 hover:underline">
                               {item.core_proposition ?? item.viewpoint_revision_id}
                             </Link>
                           ) : (

@@ -42,10 +42,10 @@ export default async function ArticleOverviewPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2 text-sm font-semibold">
-          <Link href="/admin/wang/operations/articles/reviews" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:border-indigo-300">
+          <Link prefetch={false} href="/admin/wang/operations/articles/reviews" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:border-indigo-300">
             <FileSearch className="h-4 w-4" />全部审稿页
           </Link>
-          <Link href="/admin/wang/matthew-progress" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:border-indigo-300">
+          <Link prefetch={false} href="/admin/wang/matthew-progress" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:border-indigo-300">
             <BookMarked className="h-4 w-4" />马太按章
           </Link>
         </div>
@@ -69,7 +69,7 @@ export default async function ArticleOverviewPage() {
               <tr key={article.review_id} className="align-top">
                 <td className="px-4 py-3">
                   {article.run_href ? (
-                    <Link href={article.run_href} className="font-bold text-slate-950 hover:text-indigo-700">{article.title}</Link>
+                    <Link prefetch={false} href={article.run_href} className="font-bold text-slate-950 hover:text-indigo-700">{article.title}</Link>
                   ) : (
                     <span className="font-bold text-slate-950">{article.title}</span>
                   )}
@@ -84,7 +84,7 @@ export default async function ArticleOverviewPage() {
                 <td className="px-4 py-3 text-slate-600">{article.waiting ?? "—"}</td>
                 <td className="px-4 py-3 text-right">
                   {article.review_href ? (
-                    <Link href={article.review_href} className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline">审稿页<ArrowRight className="h-3.5 w-3.5" /></Link>
+                    <Link prefetch={false} href={article.review_href} className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline">审稿页<ArrowRight className="h-3.5 w-3.5" /></Link>
                   ) : null}
                 </td>
               </tr>

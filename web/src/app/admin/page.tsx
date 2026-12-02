@@ -101,7 +101,7 @@ export default function AdminHomePage() {
             {quickLinks.map((item) => {
               const Icon = item.icon;
               return (
-                <Link key={item.href} href={item.href} className="flex items-center gap-3 rounded-xl bg-white/10 px-4 py-3 font-semibold transition hover:bg-white/20">
+                <Link key={item.href} href={item.href} prefetch={false} className="flex items-center gap-3 rounded-xl bg-white/10 px-4 py-3 font-semibold transition hover:bg-white/20">
                   <Icon className="h-5 w-5 text-sky-300" aria-hidden="true" />
                   <span>{item.title}</span>
                 </Link>
@@ -126,7 +126,7 @@ export default function AdminHomePage() {
                 </div>
                 <div className="divide-y divide-slate-100">
                   {group.items.map((item) => (
-                    <Link key={item.href} href={item.href} className="group flex items-center justify-between gap-4 px-5 py-4 transition hover:bg-slate-50 sm:px-6">
+                    <Link key={item.href} href={item.href} prefetch={false} className="group flex items-center justify-between gap-4 px-5 py-4 transition hover:bg-slate-50 sm:px-6">
                       <div>
                         <h3 className="font-semibold text-slate-900 group-hover:text-indigo-700">{item.title}</h3>
                         <p className="mt-1 text-sm leading-5 text-slate-500">{item.description}</p>
