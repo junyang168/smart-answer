@@ -11,7 +11,7 @@ from backend.pipeline.chapter_subunit_publish import preview_root
 from backend.pipeline.chapter_slide_claims import digest
 
 
-PREVIEW_AUDIO_RECIPE = "verified-cuts-source-clock.v2"
+PREVIEW_AUDIO_RECIPE = 2
 
 
 def recording_edit(data: Path, title: str):
