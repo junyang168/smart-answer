@@ -446,3 +446,11 @@ def test_a_point_a_few_seconds_early_is_a_reminder_but_a_long_early_one_still_fa
     assert row["passed"] is True and "提醒" in row["evidence"]
     [row] = [r for r in _assemble_checks(slides, [], timing(-38.93)) if r["criterion"] == "timing"]
     assert row["passed"] is False
+
+
+def test_a_sentence_that_starts_one_verse_is_still_asked_about_the_next_verse_of_the_chapter():
+    """U15 lecture 3: Jev was never asked whether S0239, which opens 13:13, also opens 13:15."""
+    from backend.pipeline.chapter_slide_scripture_timing import _same_chapter
+
+    assert _same_chapter("mat-13-13", "mat-13-15")
+    assert not _same_chapter("mat-13-13", "mat-14-15") and not _same_chapter("mat-13-13", "mrk-13-15")
