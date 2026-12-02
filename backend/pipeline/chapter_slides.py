@@ -236,6 +236,8 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
 
 #: 程序核對不通過時，把問題交回模型改的次數上限。
 REPAIRS = 2
+#: Program-check repairs of a unit slide answer (not a review round).
+SUBUNIT_REPAIRS = 1
 MOST_POINT_CHARS = 40
 #: A unit slide point may run to a line and a half: U12 needed about 70 characters to say who was
 #: not wrong and who misread (owner 2026-12-01: compress, but keep it understandable).
@@ -1049,7 +1051,10 @@ def decide(
     response = client.generate_json(system, prompt, schema)
     result = save(chapter, lecture, data_base_dir, response, prompt, kept, getattr(client, "model", ""), claim_context)
     # 程序核對不通過：把問題和上一份交回模型改，最多 REPAIRS 次。改的是同一份，不換提示詞。
-    repair_limit = REPAIRS if claim_context is not None and claim_context.get("scope") != "subunit" else 0
+    # A unit gets one repair of a program-check failure (U15: an inline note anchored to the wrong
+    # sentence stopped a revision); the reviewer is not called again for it.
+    repair_limit = (SUBUNIT_REPAIRS if (claim_context or {}).get("scope") == "subunit" else REPAIRS) \
+        if claim_context is not None else 0
     for _ in range(repair_limit):
         if result["status"] != "rejected":
             break

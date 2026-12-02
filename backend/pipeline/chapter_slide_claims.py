@@ -1057,10 +1057,12 @@ def main():
 class RecordedClient:
     """Save exact requests and raw CLI replies; replay never starts an unknown call."""
 
-    def __init__(self, client, directory: Path, *, once: bool = False):
+    def __init__(self, client, directory: Path, *, once: bool = False, allowed: int = 1):
         self.client, self.directory = client, directory
         self.model = client.model
         self.once = once
+        #: How many distinct requests a one-shot directory may hold (a writer plus its repairs).
+        self.allowed = allowed
 
     def generate_json(self, system, prompt, schema):
         request = {"system": system, "user": prompt, "schema": schema, "model": self.model}
@@ -1068,7 +1070,7 @@ class RecordedClient:
         root.mkdir(parents=True, exist_ok=True)
         target = root / "request.json"
         saved = root / "answer.json"
-        if self.once and any(path != target for path in self.directory.glob("*/request.json")):
+        if self.once and sum(path != target for path in self.directory.glob("*/request.json")) >= self.allowed:
             raise ValueError("A different one-shot request is already saved for this subunit")
         try:
             with target.open("x", encoding="utf-8") as stream:

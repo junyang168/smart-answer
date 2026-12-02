@@ -72,9 +72,9 @@ def subunit_selection(plan: dict, passage: str, sub_id: str) -> tuple[str, dict]
     return entry["lecture"], selection
 
 
-def _client(model: str, calls: Path):
+def _client(model: str, calls: Path, *, allowed: int = 1):
     from backend.pipeline.chapter_slide_claims import RecordedClient
-    return RecordedClient(chapter_exposition.chapter_client(model), calls, once=True)
+    return RecordedClient(chapter_exposition.chapter_client(model), calls, once=True, allowed=allowed)
 
 
 def revision_request(previous: Path, passage: str) -> str:
@@ -162,7 +162,7 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
         temp.write_text(json.dumps(context, ensure_ascii=False, indent=1))
         temp.replace(context_path)
     if not slides_path.exists():
-        client = _client(SLIDE_MODEL, out / "calls")
+        client = _client(SLIDE_MODEL, out / "calls", allowed=1 + chapter_slides.SUBUNIT_REPAIRS)
         made = chapter_slides.decide(chapter, lecture, data_base_dir=data, client=client, force=True,
                                      claim_context=context, revision=revision)
         if made["status"] != "saved":
