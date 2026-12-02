@@ -1,5 +1,5 @@
 /** Browser replay against the worktree listener and actual chapter audio index.
- * The private reader template is supplied as a fixture; site access remains unchanged.
+ * The public reader and legacy bookmarks are exercised without a login.
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -8,21 +8,29 @@ const base = process.env.WANG_EVAL_URL || 'http://localhost:3822';
 const dir = path.join(__dirname, '../private');
 
 (async () => {
- const { renderScriptureStudy, loadStudyPassages } = await import('../private/scripture-study/render.mjs');
+ const { loadStudyPassages } = await import('../private/scripture-study/render.mjs');
  const passages = await loadStudyPassages(dir);
  const chapter = Number(process.argv[2] || 5);
  const chapterPassages = passages.filter(p=>p.chapter===chapter);
  const verseCount = {5:48, 6:34, 7:29, 8:34}[chapter];
  assert.deepEqual(chapterPassages.flatMap(p=>Object.keys(p.text).map(Number)),
   Array.from({length:verseCount},(_,i)=>i+1));
- const fixture = await renderScriptureStudy(dir);
  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE, args:['--autoplay-policy=no-user-gesture-required']});
  try {
   const page = await browser.newPage({viewport:{width:Number(process.env.WANG_EVAL_WIDTH || 390),height:844}});
-  assert.equal((await page.request.get(base+'/demos/scripture-study.html')).status(),404);
-  assert.equal((await page.request.get(base+'/resources/scripture-study')).status(),404);
-  await page.route('**/__study-fixture__', route => route.fulfill({contentType:'text/html',body:fixture}));
-  await page.goto(base+'/__study-fixture__#books');
+  const resources = await page.request.get(base+'/resources');
+  assert.ok(resources.ok());
+  assert.match(await resources.text(), /href="\/resources\/scripture-study"/);
+  const legacy = await page.request.get(base+'/demos/scripture-study.html');
+  assert.ok(legacy.ok());
+  const reader = await page.goto(base+'/resources/scripture-study#books');
+  assert.ok(reader.ok());
+  const published = JSON.parse(await page.locator('#study-passages').textContent());
+  for (const entry of published.flatMap(p=>p.entries)) {
+   for (const field of ['nodes','positions','sentence_ids','body_sha256','unit_revision','slide_refs']) {
+    assert.ok(!Object.hasOwn(entry,field), 'Public response includes '+field);
+   }
+  }
   await page.getByRole('button',{name:`第 ${chapter} 章`, exact:true}).click();
   const indexes = new Map();
   for (const passage of chapterPassages) {
