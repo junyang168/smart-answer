@@ -32,19 +32,35 @@ const dir = path.join(__dirname, '../private');
    }
   }
   await page.getByRole('button',{name:`第 ${chapter} 章`, exact:true}).click();
+  const reading = page.locator('#sp-reading');
+  await reading.getByRole('heading', {level:1, name:`馬太福音 第 ${chapter} 章`}).waitFor();
+  const entries = chapterPassages.flatMap(p=>p.entries);
+  assert.equal(await reading.locator('details').count(),entries.length);
+  assert.equal(await reading.locator('.verse sup').count(),verseCount);
+  assert.equal(await page.locator('.study-row, #sp-chapter-listen').count(),0);
+  for (const entry of entries) {
+   const card = page.locator('#entry-'+entry.id);
+   const verse = await card.evaluate(node=>{
+    node = node.closest('#sp-reading > details');
+    while (node && !node.matches('.verse')) node = node.previousElementSibling;
+    return node?.id;
+   });
+   assert.equal(verse,'verse-'+entry.verses[0]);
+  }
+  for (const ref of chapterPassages.flatMap(p=>p.related)) {
+   await reading.getByRole('link',{name:ref.title,exact:true}).first().click();
+   const card = page.locator('#entry-'+ref.id);
+   await card.waitFor({state:'attached'});
+   await page.waitForFunction(id=>document.getElementById('entry-'+id)?.open,ref.id);
+   await page.goBack();
+   await reading.getByRole('heading', {level:1, name:`馬太福音 第 ${chapter} 章`}).waitFor();
+  }
+  const legacyPart = chapterPassages.at(-1);
+  await page.goto(base+`/demos/scripture-study.html#${legacyPart.slug}/matthew/${chapter}/verse-${legacyPart.first_verse}`);
+  await reading.getByRole('heading', {level:1, name:`馬太福音 第 ${chapter} 章`}).waitFor();
+  assert.equal(await reading.locator('.verse sup').count(),verseCount);
   const indexes = new Map();
   for (const passage of chapterPassages) {
-   await page.getByRole('button',{name:new RegExp('^'+chapter+':'+passage.first_verse+'(?:–|\\s)')}).click();
-   await page.locator('#sp-reading h1').filter({hasText:passage.title}).waitFor();
-   assert.equal(await page.locator('#sp-reading details').count(),passage.entries.length);
-   assert.equal(await page.locator('#sp-reading aside details').count(),passage.entries.filter(e=>e.extension_of).length);
-   assert.equal(await page.locator('#sp-reading .verse sup').count(),passage.last_verse-passage.first_verse+1);
-   for (const ref of passage.related || []) {
-    await page.locator('#sp-reading a.passage').filter({hasText:ref.title}).click();
-    assert.ok(await page.locator('#entry-'+ref.id).evaluate(d=>d.open));
-    await page.goBack();
-    await page.locator('#sp-reading h1').filter({hasText:passage.title}).waitFor();
-   }
    for (const entry of passage.entries) {
     if (!indexes.has(entry.audio_passage)) {
      const response = await page.request.get(base+'/api/public/original-audio/'+entry.audio_passage+
@@ -104,7 +120,6 @@ const dir = path.join(__dirname, '../private');
      console.log('playback OK',passage.slug,entry.id,spans.length,'segment(s)');
     } finally {await listen.close()}
    }
-   await page.getByRole('button',{name:`← 馬太福音 第 ${chapter} 章`}).click();
   }
   for (const [audioPassage, index] of indexes) {
    const linked = passages.flatMap(p=>p.entries)

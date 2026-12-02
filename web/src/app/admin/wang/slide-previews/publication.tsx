@@ -34,10 +34,7 @@ async function publish(request: string) {
   if (!canPublish(session?.user?.role)) throw new Error("需要發布權限");
   try {
     await run(["--request", request, "--apply"]);
-  } catch (error) {
-    if (error instanceof Error && "stderr" in error && String(error.stderr).includes("查經經段目錄")) {
-      redirect(route + "?result=study-sections-required");
-    }
+  } catch {
     redirect(route + "?result=failed");
   }
   const prepared = Object.values(JSON.parse(request).study as Record<string, string | null>);

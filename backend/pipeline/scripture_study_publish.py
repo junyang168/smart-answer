@@ -45,33 +45,6 @@ def validate_chapter_sections(sections, verses):
         raise ValueError("查經經段目錄須涵蓋全章")
 
 
-def require_chapter_sections(published, records, studies, pending):
-    """Apply the public reader's layout precedence before switching the catalog."""
-    bundled = Path(__file__).resolve().parents[2] / "web" / "private" / "scripture-study"
-    books = {book["code"]: book["slug"] for book in json.loads((bundled / "books.json").read_text())}
-    for code, number, audio_passage, verses in studies:
-        filename = f"{books[code]}-{number}.json"
-        for directory in (published / "study" / "chapters", bundled / "chapters"):
-            path = directory / filename
-            if path.is_file():
-                validate_chapter_sections(json.loads(path.read_text()), verses)
-                break
-        else:
-            manifest = bundled / filename
-            if manifest.is_file():
-                validate_chapter_sections(json.loads(manifest.read_text())["sections"], verses)
-                continue
-            layouts = [
-                layout for units in records.values() for record in units.values()
-                if record["chapter"] == audio_passage and "study" in record
-                and (layout := (pending.get(record["study"]) or json.loads(
-                    (published / "study" / (record["study"] + ".json")).read_text())).get("chapter_sections"))
-            ]
-            if not layouts or any(layout != layouts[0] for layout in layouts[1:]):
-                raise ValueError("請先為這一章準備一份已核對的查經經段目錄")
-            validate_chapter_sections(layouts[0], verses)
-
-
 def compile_preview(data, series, version, *, reviewed=None, calls=None):
     """Use the same section IDs and immutable version as the public player."""
     study_path(data, series, version)
@@ -79,6 +52,8 @@ def compile_preview(data, series, version, *, reviewed=None, calls=None):
     passage, unit = obj["chapter"], obj["sub_unit"]
     book, number, first, last = passage.split("-")
     verses = chapter(book, int(number))
+    if set(verses) != {str(n) for n in range(1, len(verses) + 1)} or len(verses) < int(last):
+        raise ValueError("查經經文缺節，請重新核對全章經文")
     graph = _read_unit_from_db(series, unit)
     if not graph:
         raise ValueError("Published argument unit unavailable")
