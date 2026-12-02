@@ -43,6 +43,8 @@ def compile_preview(data, series, version, *, reviewed=None, calls=None):
              "first_verse": int(first), "last_verse": int(last), "title": obj["title"],
              "slug": f"{book}-{number}"}
     if reviewed is not None:
+        if reviewed.get("rejected_entries"):
+            raise ValueError("Resolve or remove rejected candidates in the reviewed selection")
         if any(reviewed.get(key) != val for key, val in scope.items()) or reviewed.get("index_version") != version:
             raise ValueError("Reviewed study selection belongs to another source version")
         selection = reviewed
@@ -73,8 +75,6 @@ def main():
     args = parser.parse_args()
     if args.reviewed:
         selection = json.loads(args.reviewed.read_text())
-        if selection.get("rejected_entries"):
-            raise ValueError("Resolve or remove rejected candidates in the reviewed selection")
         compile_preview(args.data, args.series, args.version, reviewed=selection)
         write_json(study_path(args.data, args.series, args.version), selection)
     else:
