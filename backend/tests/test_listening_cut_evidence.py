@@ -87,3 +87,85 @@ def test_conservative_splice_only_saves_the_independently_rechecked_interval(stu
 
     result = evidence.verify(candidate, [300, 330], stub / "audio", check)
     assert result["interval"] == [300.8, 330]
+
+
+def test_locate_accepts_recording_end_with_trailing_silence(stub):
+    candidate = {
+        **CANDIDATE,
+        "id": "1408-1",
+        "candidate_interval": [1982.0, 1999.2],
+        "expected_left": "把這個搞清楚了。",
+        "expected_right": "",
+        "deleted_head": "好。這句話很重要",
+        "deleted_tail": "我要怎麼做呢？",
+    }
+
+    def rev(prompt, schema, clips):
+        return {"joins": [{"id": "1408-1",
+                           "left": {"status": "clear", "elapsed": 14.0, "heard_retained": "把這個搞清楚了", "note": ""},
+                           "right": {"status": "unclear", "elapsed": 0.0, "heard_retained": "", "note": "end of file"}}]}
+
+    located = evidence.locate(candidate, stub / "audio.mp3", 2000.0, rev)
+    assert located is not None
+    assert located["interval"] == [1982.0, 2000.0]
+
+
+def test_locate_accepts_recording_start_with_leading_silence(stub):
+    candidate = {
+        **CANDIDATE,
+        "id": "1-0",
+        "candidate_interval": [1.5, 25.0],
+        "expected_left": "",
+        "expected_right": "我們開始看馬太福音。",
+        "deleted_head": "大家早安",
+        "deleted_tail": "好我們開始",
+    }
+
+    def rev(prompt, schema, clips):
+        return {"joins": [{"id": "1-0",
+                           "left": {"status": "unclear", "elapsed": 0.0, "heard_retained": "", "note": "start of file"},
+                           "right": {"status": "clear", "elapsed": 14.0, "heard_retained": "我們開始", "note": ""}}]}
+
+    located = evidence.locate(candidate, stub / "audio.mp3", 2000.0, rev)
+    assert located is not None
+    assert located["interval"] == [0.0, 25.0]
+
+
+def test_gap_adjusted_bounds_covers_hard_deleted_speech_before_and_after():
+    row = {
+        "index": 560,
+        "start_index": 560,
+        "end_index": 564,
+        "text": "可能啊很大量或然率很高啊。~~把英文寫出來概率。~~耶穌用五個餅兩條魚。",
+    }
+    cues = {
+        560: {"index": 560, "start_ms": 1210_000, "end_ms": 1216_000, "text": "可能啊很大量或然率很高啊"},
+        561: {"index": 561, "start_ms": 1216_000, "end_ms": 1348_000, "text": "硬刪除的一百多秒內容"},
+        562: {"index": 562, "start_ms": 1348_000, "end_ms": 1373_000, "text": "把英文寫出來概率"},
+        563: {"index": 563, "start_ms": 1373_000, "end_ms": 1390_000, "text": "耶穌用五個餅兩條魚"},
+        564: {"index": 564, "start_ms": 1390_000, "end_ms": 1396_000, "text": "餵養五千個男大人"},
+    }
+    marks = cuts._playback_marks(row["text"])
+    bounds, left_gap, right_gap = evidence._gap_adjusted_bounds(row, marks, 0, cues, 2000.0, [1348.0, 1373.0])
+    assert bounds == [1216.0, 1373.0]
+    assert left_gap is True
+    assert right_gap is False
+
+    # Closing soft deletion with hard-deleted tail in the same paragraph extends right to paragraph end.
+    row_tail = {
+        "index": 1293,
+        "start_index": 1293,
+        "end_index": 1295,
+        "text": "~~我跟你們講一個故事夠了。~~",
+    }
+    cues_tail = {
+        1293: {"index": 1293, "start_ms": 3545_000, "end_ms": 3745_000, "text": "我跟你們講一個故事夠了"},
+        1294: {"index": 1294, "start_ms": 3745_000, "end_ms": 3795_000, "text": "硬刪除的五十秒結尾"},
+        1295: {"index": 1295, "start_ms": 3795_000, "end_ms": 3795_147, "text": "真的"},
+    }
+    marks_tail = cuts._playback_marks(row_tail["text"])
+    bounds2, left_gap2, right_gap2 = evidence._gap_adjusted_bounds(
+        row_tail, marks_tail, 0, cues_tail, 3971.8, [3545.0, 3745.0])
+    assert bounds2 == [3545.0, 3795.147]
+    assert left_gap2 is False
+    assert right_gap2 is True
