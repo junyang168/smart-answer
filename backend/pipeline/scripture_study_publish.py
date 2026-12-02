@@ -25,6 +25,53 @@ def study_path(data, series, version):
     return preview_root(data) / "study" / series / (version + ".json")
 
 
+def validate_chapter_sections(sections, verses):
+    """Require a reviewed title and stable ID for every contiguous verse range."""
+    next_verse = 1
+    slugs = set()
+    if not isinstance(sections, list):
+        raise ValueError("查經經段目錄格式無效")
+    for section in sections:
+        if not isinstance(section, list) or len(section) != 4:
+            raise ValueError("查經經段目錄格式無效")
+        first, last, slug, title = section
+        if (type(first) is not int or first != next_verse or type(last) is not int or last < first
+                or not isinstance(slug, str) or not re.fullmatch(r"[a-z0-9-]+", slug) or slug in slugs
+                or not isinstance(title, str) or not title.strip()):
+            raise ValueError("查經經段目錄須依序覆蓋經文，並有唯一識別與標題")
+        slugs.add(slug)
+        next_verse = last + 1
+    if next_verse != len(verses) + 1:
+        raise ValueError("查經經段目錄須涵蓋全章")
+
+
+def require_chapter_sections(published, records, studies, pending):
+    """Apply the public reader's layout precedence before switching the catalog."""
+    bundled = Path(__file__).resolve().parents[2] / "web" / "private" / "scripture-study"
+    books = {book["code"]: book["slug"] for book in json.loads((bundled / "books.json").read_text())}
+    for code, number, audio_passage, verses in studies:
+        filename = f"{books[code]}-{number}.json"
+        for directory in (published / "study" / "chapters", bundled / "chapters"):
+            path = directory / filename
+            if path.is_file():
+                validate_chapter_sections(json.loads(path.read_text()), verses)
+                break
+        else:
+            manifest = bundled / filename
+            if manifest.is_file():
+                validate_chapter_sections(json.loads(manifest.read_text())["sections"], verses)
+                continue
+            layouts = [
+                layout for units in records.values() for record in units.values()
+                if record["chapter"] == audio_passage and "study" in record
+                and (layout := (pending.get(record["study"]) or json.loads(
+                    (published / "study" / (record["study"] + ".json")).read_text())).get("chapter_sections"))
+            ]
+            if not layouts or any(layout != layouts[0] for layout in layouts[1:]):
+                raise ValueError("請先為這一章準備一份已核對的查經經段目錄")
+            validate_chapter_sections(layouts[0], verses)
+
+
 def compile_preview(data, series, version, *, reviewed=None, calls=None):
     """Use the same section IDs and immutable version as the public player."""
     study_path(data, series, version)
@@ -47,12 +94,15 @@ def compile_preview(data, series, version, *, reviewed=None, calls=None):
             raise ValueError("Resolve or remove rejected candidates in the reviewed selection")
         if any(reviewed.get(key) != val for key, val in scope.items()) or reviewed.get("index_version") != version:
             raise ValueError("Reviewed study selection belongs to another source version")
+        if "chapter_sections" in reviewed:
+            validate_chapter_sections(reviewed["chapter_sections"], verses)
         selection = reviewed
     else:
         from backend.pipeline.chapter_exposition import chapter_client
         client = RecordedClient(chapter_client("gpt-6.1-sol"), calls, once=True)
         selection = extract_entries(scope, graph, audio, verses, client)
-    return compile_passage(selection, graph, audio, verses, candidate=reviewed is None)
+    compiled = compile_passage(selection, graph, audio, verses, candidate=reviewed is None)
+    return {**compiled, "text": verses}
 
 
 def write_json(path, value):

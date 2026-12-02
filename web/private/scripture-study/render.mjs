@@ -14,14 +14,15 @@ export async function loadStudyPassages(directory, publishedRoot) {
     const released = published.filter(unit => unit.book === book.code);
     return [...new Set([...numbers, ...released.map(unit => unit.chapter)])]
       .map(number => loadStudyChapter(catalog, book, number, numbers.includes(number),
-        released.filter(unit => unit.chapter === number)));
+        released.filter(unit => unit.chapter === number), publishedRoot));
   }));
-  chapters.sort((a, b) => books.indexOf(a.book) - books.indexOf(b.book) || a.number - b.number);
-  const passages = chapters.flatMap(chapter => chapter.sections);
-  for (const {number, book, sections, contextLinks} of chapters) {
+  const ready = chapters.filter(Boolean);
+  ready.sort((a, b) => books.indexOf(a.book) - books.indexOf(b.book) || a.number - b.number);
+  const passages = ready.flatMap(chapter => chapter.sections);
+  for (const {number, book, sections, contextLinks} of ready) {
     for (const ref of contextLinks) {
       const target = passages.find(s => s.book.code === (ref.book ?? book.code) && s.chapter === (ref.chapter ?? number) && s.entries.some(e => e.id === ref.entry));
-      const section = sections.find(s => s.first_verse === ref.first_verse);
+      const section = sections.find(s => s.first_verse <= ref.first_verse && ref.first_verse <= s.last_verse);
       if (!section) throw new Error("Study overview section unavailable");
       if (!target) continue;
       section.related.push({title: ref.label, book: target.book.slug, chapter: target.chapter, slug: target.slug, id: ref.entry});
@@ -47,13 +48,19 @@ async function loadPublishedStudy(root) {
   }));
 }
 
-async function loadStudyChapter(catalog, book, number, bundled, released) {
+async function loadStudyChapter(catalog, book, number, bundled, released, publishedRoot) {
   const read = async name => JSON.parse(await readFile(path.join(catalog, name), "utf8"));
   const chapter = bundled ? await read(`${book.slug}-${number}.json`) : {
     book: book.code, chapter: number, text: released[0].text, units: [],
-    sections: [[1, Object.keys(released[0].text).length, book.slug + "-" + number, book.name + "第" + number + book.chapterLabel]],
   };
   if (chapter.book !== book.code || chapter.chapter !== number) throw new Error("Study chapter identity mismatch");
+  const layout = await readChapterLayout(catalog, publishedRoot, book.slug + "-" + number + ".json");
+  const chapterSections = layout ?? chapter.sections ?? released.find(unit => unit.chapter_sections)?.chapter_sections;
+  if (!chapterSections) {
+    console.error("Published study chapter lacks sections:", book.slug, number);
+    return null;
+  }
+  validateChapterSections(chapterSections, chapter.text);
   const saved = await Promise.all(chapter.units.map(async name => ({...await read(name + ".json"), namespace: name})));
   const replacements = new Map(released.map(unit => [unit.series + "/" + unit.unit, unit]));
   const units = saved.map(unit => {
@@ -63,7 +70,7 @@ async function loadStudyChapter(catalog, book, number, bundled, released) {
     return replacement ? {...replacement, namespace: unit.namespace} : unit;
   });
   units.push(...replacements.values());
-  const sections = chapter.sections.map(([first, last, slug, title]) => ({
+  const sections = chapterSections.map(([first, last, slug, title]) => ({
     book, chapter: chapter.chapter, slug, title, first_verse: first, last_verse: last,
     text: Object.fromEntries(Object.entries(chapter.text).filter(([v]) => first <= +v && +v <= last)),
     entries: [], related: [],
@@ -93,6 +100,32 @@ async function loadStudyChapter(catalog, book, number, bundled, released) {
     }
   }
   return {number, book, sections, contextLinks: chapter.context_links ?? []};
+}
+
+async function readChapterLayout(catalog, publishedRoot, filename) {
+  const directories = [publishedRoot && path.join(publishedRoot, "study", "chapters"),
+    path.join(catalog, "chapters")];
+  for (const directory of directories.filter(Boolean)) {
+    try {
+      return JSON.parse(await readFile(path.join(directory, filename), "utf8"));
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  return null;
+}
+
+function validateChapterSections(sections, text) {
+  const slugs = new Set();
+  let next = 1;
+  for (const [first, last, slug, title] of sections) {
+    if (first !== next || !Number.isInteger(last) || last < first || !/^[a-z0-9-]+$/.test(slug) ||
+        slugs.has(slug) || typeof title !== "string" || !title.trim())
+      throw new Error("Invalid study chapter sections");
+    slugs.add(slug);
+    next = last + 1;
+  }
+  if (next !== Object.keys(text).length + 1) throw new Error("Study chapter sections must include all verses");
 }
 
 export async function renderScriptureStudy(directory, publishedRoot) {

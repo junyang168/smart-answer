@@ -77,26 +77,26 @@ def test_reviewed_study_and_listening_share_one_catalog_switch(tmp_path, monkeyp
     spec = data / "unit_argument_series/series/segmentation.json"
     spec.parent.mkdir(parents=True)
     spec.write_text(json.dumps({"series": "三", "sources": [{"lecture": "L1", "source_id": "lecture"}],
-                                "units": [{"unit_id": "U01", "passage": "太8", "ranges": ["L1-S1"]}]}))
+                                "units": [{"unit_id": "U01", "passage": "太17", "ranges": ["L1-S1"]}]}))
     root = pub.preview_root(data)
     root.mkdir()
     row = {"source_id": "lecture", "transcript_id": "lecture", "slides": [{"at": 2, "title": "解經"}],
            "media_url": "audio", "stretches": [{"start": 2, "end": 4}],
            "transcript": [{"at": 2, "end": 4, "text": "原句"}]}
-    obj = {"sub_unit": "U01", "title": "解經", "source": "紐約靈命進深會", "chapter": "mat-8-1-34",
+    obj = {"sub_unit": "U01", "title": "解經", "source": "紐約靈命進深會", "chapter": "mat-17-1-27",
            "files": {"semantic-eval": "ok"}, "playback": {"selection_preview": True, "sections": [{"sermons": [row]}]}}
     version = pub.digest(obj)
     (root / (version + ".json")).write_text(json.dumps({**obj, "version": version}))
     monkeypatch.setattr(pub, "reviewed_media", lambda *_: None)
-    monkeypatch.setattr(study, "chapter", lambda *_: {str(n): "經文" for n in range(1, 35)})
+    monkeypatch.setattr(study, "chapter", lambda *_: {str(n): "經文" for n in range(1, 28)})
     graph = {"change_set_id": "rev", "sentences": [{"source_id": "lecture", "text": "原句", "sentence_id": "1"}],
              "nodes": {"C1": {"at": [1]}}}
     monkeypatch.setattr(study, "_read_unit_from_db", lambda *_: graph)
-    selection = {"series": "series", "unit": "U01", "book": "MAT", "chapter": 8,
-                 "audio_passage": obj["chapter"], "first_verse": 1, "last_verse": 34,
-                 "title": obj["title"], "slug": "mat-8", "unit_revision": "rev", "index_version": version,
+    selection = {"series": "series", "unit": "U01", "book": "MAT", "chapter": 17,
+                 "audio_passage": obj["chapter"], "first_verse": 1, "last_verse": 27,
+                 "title": obj["title"], "slug": "mat-17", "unit_revision": "rev", "index_version": version,
                  "entries": [{"id": "topic", "title": "一題", "intro": "", "verses": [1, 1], "nodes": ["C1"],
-                              "positions": [1, 1], "section": "mat-8-1-34-series-U01", "extension_of": ""}]}
+                              "positions": [1, 1], "section": "mat-17-1-27-series-U01", "extension_of": ""}]}
     staged = study.study_path(data, "series", version)
     study.write_json(staged, {**selection, "unit_revision": "old"})
     args = (data, "series", {"U01": version})
@@ -108,9 +108,17 @@ def test_reviewed_study_and_listening_share_one_catalog_switch(tmp_path, monkeyp
         pub.promote(*args, whole=True, previous={}, expected_study={"U01": None}, apply=True)
     assert pub.catalog(data) == {}
     assert pub.inventory(data)[0]["units"][0]["choices"][0]["study_pending"] is True
+    with pytest.raises(ValueError, match="已核對的查經經段目錄"):
+        pub.promote(*args, whole=True, previous={}, apply=True)
+    assert pub.catalog(data) == {}
+    chapter_sections = [[1, 13, "transfiguration", "登山變像"], [14, 27, "following", "下山後的教導"]]
+    study.write_json(staged, {**selection, "chapter_sections": chapter_sections})
+    assert pub.promote(*args, whole=True, previous={}) == 1
+    assert pub.catalog(data) == {}
     pub.promote(*args, whole=True, previous={}, apply=True)
     record = pub.catalog(data)["series"]["U01"]
     saved = json.loads((root / "published" / "study" / (record["study"] + ".json")).read_text())
+    assert saved["chapter_sections"] == chapter_sections
     compiled, = saved["entries"]
     index = pub.chapter_playback(data, obj["chapter"], pub.chapter_entries(obj["chapter"], pub.catalog(data)))
     assert compiled["section"] == index["sections"][0]["passage"]

@@ -218,8 +218,13 @@ button{cursor:pointer}
   const [view, id, number, anchor] = location.hash.slice(1).split('/');
   const book = books.find(item => item.slug === id || item.legacyId === id);
   const parts = passages.filter(p => p.book.slug === book?.slug && p.chapter === Number(number));
-  const reading = parts.find(p => p.slug === view);
-  const chapter = view === 'chapter' && parts.length > 0;
+  let reading = parts.find(p => p.slug === view);
+  const wholeChapterLink = book && view === book.slug + '-' + number;
+  if (!reading && wholeChapterLink && anchor) {
+   reading = parts.find(p => p.entries.some(entry => anchor === 'entry-' + entry.id)
+    || Object.keys(p.text).some(verse => anchor === 'verse-' + verse));
+  }
+  const chapter = (view === 'chapter' || (wholeChapterLink && !reading)) && parts.length > 0;
   el('home').hidden = Boolean(reading || chapter);
   el('page').hidden = !chapter;
   el('reader').hidden = !reading;
