@@ -26,6 +26,8 @@ def snapshot(path):
 
 
 def inventory(data):
+    from backend.pipeline.scripture_study_publish import study_path
+
     root = preview_root(data)
     saved = catalog(data)
     previews = [(p.stem, snapshot(p)) for p in sorted(root.glob("*.json"))
@@ -45,7 +47,13 @@ def inventory(data):
                     continue
                 rows = [s for section in obj["playback"]["sections"] for s in section["sermons"]]
                 if [s["source_id"] for s in rows] == expected:
-                    choices.append({"version": version, "chapter": obj["chapter"], "title": obj["title"]})
+                    staged = study_path(data, sid, version)
+                    study_input = digest(json.loads(staged.read_text())) if staged.is_file() else None
+                    existing = saved.get(sid, {}).get(uid, {})
+                    choices.append({"version": version, "chapter": obj["chapter"], "title": obj["title"],
+                                    "study_input": study_input,
+                                    "study_ready": study_input is not None,
+                                    "study_pending": study_input is not None and study_input != existing.get("study_input")})
             units.append({"id": uid, "choices": choices, "passage": unit["passage"],
                           "published": saved.get(sid, {}).get(uid, {}).get("version")})
         if any(u["choices"] for u in units):
@@ -70,7 +78,7 @@ def reviewed_media(data, title):
     return None
 
 
-def promote(data, series, selected, *, whole, previous, apply=False):
+def promote(data, series, selected, *, whole, previous, expected_study=None, apply=False):
     root = preview_root(data)
     dest = root / "published"
     if apply:
@@ -109,7 +117,25 @@ def promote(data, series, selected, *, whole, previous, apply=False):
                     expected = media[title]
                     if expected != (row["media_url"] if row.get("audio_revision") else None):
                         raise ValueError("錄音版本已變更，請更新預覽")
-            entries[uid] = {**choice, "passage": unit["passage"], "source": obj["source"]}
+            from backend.pipeline.scripture_study_publish import compile_preview, study_path, write_json
+
+            prior = entries.get(uid, {})
+            entries[uid] = {key: choice[key] for key in ("version", "chapter", "title")}
+            entries[uid].update(passage=unit["passage"], source=obj["source"])
+            staged = study_path(data, series, version)
+            reviewed = json.loads(staged.read_text()) if staged.is_file() else None
+            study_input = digest(reviewed) if reviewed is not None else None
+            if expected_study is not None and expected_study.get(uid) != study_input:
+                raise ValueError("查經審閱版本已變更，請重新開啟發布頁")
+            if reviewed is not None:
+                study = compile_preview(data, series, version, reviewed=reviewed)
+                entries[uid]["study_input"] = study_input
+                key = digest(study)
+                if apply:
+                    write_json(dest / "study" / (key + ".json"), study)
+                entries[uid]["study"] = key
+            elif prior.get("version") == version and "study" in prior:
+                entries[uid].update(study=prior["study"], study_input=prior["study_input"])
             if apply:
                 target = dest / (version + ".json")
                 if not target.exists():
@@ -128,25 +154,34 @@ def chapter_entries(passage, records):
             for uid, entry in sorted(units.items()) if entry["chapter"] == passage]
 
 
+def published_section(section, passage, series, unit, index, version, title, unit_passage=None):
+    key = f"{series}-{unit}"
+    section_id = f"{passage}-{key}" if index == 0 else f"{passage}-{key}-{index + 1}"
+    return {**section, "passage": section_id, "unit_id": key, "study_version": version,
+            "label": title, "unit_label": unit_passage + " · " + title if unit_passage else title}
+
+
 def chapter_playback(data, passage, entries, previous=None):
     sections = []
     for sid, uid, entry in entries:
-        obj = snapshot(preview_root(data) / "published" / (entry["version"] + ".json"))
-        for index, section in enumerate(obj["playback"]["sections"]):
-            key = f"{sid}-{uid}"
-            section_id = f"{passage}-{key}" if index == 0 else f"{passage}-{key}-{index + 1}"
-            sections.append({**section, "passage": section_id, "unit_id": key,
-                             "label": entry["title"], "unit_label": entry["passage"] + " · " + entry["title"]})
+        version = entry["version"]
+        obj = snapshot(preview_root(data) / "published" / (version + ".json"))
+        sections.extend(published_section(section, passage, sid, uid, index, version, entry["title"], entry["passage"])
+                        for index, section in enumerate(obj["playback"]["sections"]))
     base = previous or obj["playback"]
     titles = [e["title"] for _, _, e in entries]
     if previous and previous.get("title"):
         titles.append(previous["title"])
     return {**base, "unit_navigation": True, "selection_preview": False, "title": "、".join(titles),
             "sections": sections + (previous["sections"] if previous else []),
-            "resume_version": digest([base.get("resume_version"), entries])}
+            "resume_version": digest([base.get("resume_version"), [(sid, uid, {k: v for k, v in entry.items() if k not in {"study", "study_input"}})
+                                                                for sid, uid, entry in entries]])}
 
 
 if __name__ == "__main__":
+    from backend.bible_study.paths import load_env
+
+    load_env()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data", type=Path)
     parser.add_argument("--request")
@@ -156,6 +191,6 @@ if __name__ == "__main__":
     if args.request:
         request = json.loads(args.request)
         print(promote(args.data, request["series"], request["selected"], whole=request["whole"],
-                      previous=request["previous"], apply=args.apply))
+                      previous=request["previous"], expected_study=request.get("study"), apply=args.apply))
     else:
         print(json.dumps(inventory(args.data), ensure_ascii=False))

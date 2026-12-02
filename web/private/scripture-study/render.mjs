@@ -2,14 +2,19 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 /** Arrange argument-unit entries in Scripture order while retaining their source and listening unit. */
-export async function loadStudyPassages(directory) {
+export async function loadStudyPassages(directory, publishedRoot) {
   const catalog = path.join(directory, "scripture-study");
   const books = JSON.parse(await readFile(path.join(catalog, "books.json"), "utf8"));
   const filenames = await readdir(catalog);
+  const published = await loadPublishedStudy(publishedRoot);
   const chapters = await Promise.all(books.flatMap(book => {
     const prefix = book.slug + "-";
-    return filenames.filter(name => name.startsWith(prefix) && /^[1-9]\d*\.json$/.test(name.slice(prefix.length)))
-      .map(name => loadStudyChapter(catalog, book, Number(name.slice(prefix.length, -5))));
+    const numbers = filenames.filter(name => name.startsWith(prefix) && /^[1-9]\d*\.json$/.test(name.slice(prefix.length)))
+      .map(name => Number(name.slice(prefix.length, -5)));
+    const released = published.filter(unit => unit.book === book.code);
+    return [...new Set([...numbers, ...released.map(unit => unit.chapter)])]
+      .map(number => loadStudyChapter(catalog, book, number, numbers.includes(number),
+        released.filter(unit => unit.chapter === number)));
   }));
   chapters.sort((a, b) => books.indexOf(a.book) - books.indexOf(b.book) || a.number - b.number);
   const passages = chapters.flatMap(chapter => chapter.sections);
@@ -17,24 +22,53 @@ export async function loadStudyPassages(directory) {
     for (const ref of contextLinks) {
       const target = passages.find(s => s.book.code === (ref.book ?? book.code) && s.chapter === (ref.chapter ?? number) && s.entries.some(e => e.id === ref.entry));
       const section = sections.find(s => s.first_verse === ref.first_verse);
-      if (!target || !section) throw new Error("Study overview link unavailable");
+      if (!section) throw new Error("Study overview section unavailable");
+      if (!target) continue;
       section.related.push({title: ref.label, book: target.book.slug, chapter: target.chapter, slug: target.slug, id: ref.entry});
     }
   }
   return passages;
 }
 
-async function loadStudyChapter(catalog, book, number) {
+async function loadPublishedStudy(root) {
+  if (!root) return [];
+  const text = await readFile(path.join(root, "catalog.json"), "utf8").catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return "{}";
+  });
+  const units = Object.entries(JSON.parse(text)).flatMap(([series, units]) =>
+    Object.entries(units).filter(([, record]) => record.study).map(([unit, record]) => ({series, unit, record})));
+  return Promise.all(units.map(async ({series, unit, record}) => {
+    if (!/^[a-f0-9]{64}$/.test(record.study)) throw new Error("Invalid published study reference");
+    const row = JSON.parse(await readFile(path.join(root, "study", record.study + ".json"), "utf8"));
+    if (row.series !== series || row.unit !== unit || row.index_version !== record.version || row.audio_passage !== record.chapter)
+      throw new Error("Published study identity mismatch");
+    return {...row, namespace: series + "-" + unit};
+  }));
+}
+
+async function loadStudyChapter(catalog, book, number, bundled, released) {
   const read = async name => JSON.parse(await readFile(path.join(catalog, name), "utf8"));
-  const chapter = await read(`${book.slug}-${number}.json`);
+  const chapter = bundled ? await read(`${book.slug}-${number}.json`) : {
+    book: book.code, chapter: number, text: released[0].text, units: [],
+    sections: [[1, Object.keys(released[0].text).length, book.slug + "-" + number, book.name + "第" + number + book.chapterLabel]],
+  };
   if (chapter.book !== book.code || chapter.chapter !== number) throw new Error("Study chapter identity mismatch");
-  const units = await Promise.all(chapter.units.map(name => read(name + ".json")));
+  const saved = await Promise.all(chapter.units.map(async name => ({...await read(name + ".json"), namespace: name})));
+  const replacements = new Map(released.map(unit => [unit.series + "/" + unit.unit, unit]));
+  const units = saved.map(unit => {
+    const key = unit.series + "/" + unit.unit;
+    const replacement = replacements.get(key);
+    replacements.delete(key);
+    return replacement ? {...replacement, namespace: unit.namespace} : unit;
+  });
+  units.push(...replacements.values());
   const sections = chapter.sections.map(([first, last, slug, title]) => ({
     book, chapter: chapter.chapter, slug, title, first_verse: first, last_verse: last,
     text: Object.fromEntries(Object.entries(chapter.text).filter(([v]) => first <= +v && +v <= last)),
     entries: [], related: [],
   }));
-  for (const [index, unit] of units.entries()) {
+  for (const unit of units) {
     if (unit.chapter !== chapter.chapter || unit.book !== chapter.book)
       throw new Error("Study entry sources belong to different chapters");
     const parentSections = new Map();
@@ -44,7 +78,7 @@ async function loadStudyChapter(catalog, book, number) {
         sections.find(s => s.first_verse <= first && first <= s.last_verse);
       if (!section || parentSections.has(entry.id)) throw new Error("Study entry has no unique chapter location");
       parentSections.set(entry.id, section);
-      const namespace = chapter.units[index];
+      const namespace = unit.namespace;
       const [audioBook, audioChapter] = unit.audio_passage.split("-");
       const row = {...entry, id: namespace + "-" + entry.id,
         extension_of: entry.extension_of ? namespace + "-" + entry.extension_of : "",
@@ -61,8 +95,8 @@ async function loadStudyChapter(catalog, book, number) {
   return {number, book, sections, contextLinks: chapter.context_links ?? []};
 }
 
-export async function renderScriptureStudy(directory) {
-  const passages = await loadStudyPassages(directory);
+export async function renderScriptureStudy(directory, publishedRoot) {
+  const passages = await loadStudyPassages(directory, publishedRoot);
   const html = await readFile(path.join(directory, "scripture-study.html"), "utf8");
   const marker = '<script id="study-passages" type="application/json">[]</script>';
   const publicPassages = passages.map(passage => ({

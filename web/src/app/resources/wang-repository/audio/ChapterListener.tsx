@@ -194,7 +194,7 @@ export default function ChapterListener({
               if (end === studyEnd) break;
             }
           }
-          if (studyVersion !== data.resume_version || !item ||
+          if (!item || (studyVersion !== data.resume_version && studyVersion !== ready.loaded[item.section].study_version) ||
               ready.loaded[item.section].passage !== initialSection || item.sermon.source_id !== initialRecording ||
               resumed.time !== initialTime || studyEnd === undefined || !Number.isFinite(studyEnd) ||
               !lastClip || spans[0]?.[0] !== initialTime || spans.at(-1)?.[1] !== studyEnd ||
