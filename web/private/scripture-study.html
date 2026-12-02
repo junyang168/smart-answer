@@ -28,24 +28,19 @@ button{cursor:pointer}
 .chapter-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
 .chapter-grid button,.result{padding:10px;background:var(--card);color:var(--accent);border:1px solid var(--line);border-radius:8px;min-height:44px}
 .back{color:var(--accent);border:0;background:transparent;padding:8px 0;min-height:44px}
-.rows{margin:24px 0;border:1px solid var(--line);overflow:hidden;border-radius:10px;background:var(--card)}
-.study-row{display:grid;grid-template-columns:7ch 1fr auto;align-items:center;gap:16px;width:100%;padding:16px;background:var(--card);color:var(--ink);text-align:left;border:0;border-bottom:1px solid var(--line)}
-.study-row:last-child{border-bottom:0}
-.study-row small{color:var(--accent);font-variant-numeric:tabular-nums}
-.study-row:hover,.chapter-grid button:hover,.result:hover{background:var(--soft)}
-.study-row:focus-visible{outline-offset:-3px}
+.chapter-grid button:hover,.result:hover{background:var(--soft)}
 .article-head{border-bottom:1px solid var(--line);margin:14px 0 24px;padding-bottom:22px}
 .verse{font:400 clamp(1.12rem,2.5vw,1.24rem)/1.9 var(--serif);margin-bottom:12px;scroll-margin:18px}
 .verse sup{font:600 .75rem system-ui;color:var(--muted);margin-right:.5em;vertical-align:super}
-#sp-reading details{background:var(--card);border:1px solid var(--line);border-radius:9px;margin:8px 0 14px}
-#sp-reading summary{color:var(--accent);font-weight:650;padding:11px 14px;min-height:44px;cursor:pointer}
+#sp-reading details{background:var(--card);border:1px solid var(--line);border-radius:9px;margin:5px 0 16px 1.35rem;scroll-margin:20px}
+#sp-reading aside details{margin-left:0}
+#sp-reading summary{display:list-item;color:var(--accent);font-weight:650;padding:9px 12px;min-height:44px;cursor:pointer}
 .entry-body{padding:0 14px 14px}
 .entry-body p{margin:8px 0 12px}
 .entry-body aside{margin:14px 0 0;padding-left:10px;border-left:2px solid var(--line)}
 .listen{display:inline-flex;align-items:center;min-height:44px;background:var(--accent);color:white;padding:8px 14px;border-radius:6px;font-weight:600;text-decoration:none}
 .related{border-top:1px solid var(--line);margin-top:24px}
 .passage{display:block;padding:9px 0;min-height:44px;text-underline-offset:4px}
-@media(max-width:480px){.study-row{gap:10px;padding:13px}}
 </style>
 </head>
 <body>
@@ -61,14 +56,8 @@ button{cursor:pointer}
   <div id="sp-results" aria-live="polite"></div>
   <div id="sp-books"></div>
  </section>
- <section id="sp-page" hidden>
-  <button id="sp-to-books" class="back" type="button">‹ 選擇經文</button>
-  <h1 id="sp-title" tabindex="-1"></h1>
-  <div id="sp-sections" class="rows"></div>
-  <div id="sp-chapter-listen"></div>
- </section>
  <section id="sp-reader" hidden>
-  <button id="sp-from-reader" class="back" type="button"></button>
+  <button id="sp-to-books" class="back" type="button">‹ 選擇經文</button>
   <article id="sp-reading"></article>
  </section>
 </main>
@@ -83,10 +72,9 @@ button{cursor:pointer}
  const range = (chapter, first, last) => chapter + ':' + first + (last === first ? '' : '–' + last);
  const chapterTitle = (book, number) => book.name + ' 第 ' + number + ' ' + book.chapterLabel;
  const chapterPath = (book, number) => '#chapter/' + book.slug + '/' + number;
- const passagePath = p => '#' + p.slug + '/' + p.book.slug + '/' + p.chapter;
  const chaptersFor = book => [...new Set(passages.filter(p => p.book.slug === book.slug).map(p => p.chapter))];
  let currentBook = books[0];
- let currentChapter;
+ let renderedChapter;
 
  function add(parent, tag, text = '', className = '') {
   const element = document.createElement(tag);
@@ -136,122 +124,102 @@ button{cursor:pointer}
    if (!parts.length || (match[3] && !part)) {
     add(results, 'p', '目前沒有這段經文的查經資料。', 'muted');
    } else {
-    const target = part ? passagePath(part) + '/verse-' + verse : chapterPath(book, number);
+    const target = chapterPath(book, number) + (part ? '/verse-' + verse : '');
     button(results, part ? book.name + ' ' + number + ':' + verse : chapterTitle(book, number), target, 'result');
    }
   }
  }
 
- function renderChapter(book, number, parts) {
-  el('title').textContent = chapterTitle(book, number);
-  const list = el('sections');
-  list.replaceChildren();
-  for (const part of parts) {
-   const item = button(list, '', passagePath(part), 'study-row');
-   add(item, 'small', range(number, part.first_verse, part.last_verse));
-   add(item, 'span', part.title);
-   add(item, 'span', '›', 'muted').setAttribute('aria-hidden', 'true');
-  }
-  const links = el('chapter-listen');
-  links.replaceChildren();
-  const row = parts.flatMap(part => part.entries).find(entry => entry.audio_chapter === number);
-  if (row) {
-   const link = add(links, 'a', '查看本章聆聽資料', 'passage');
-   link.href = '/resources/wang-repository/books/' + row.audio_book + '/' + number + '?source=' + encodeURIComponent(book.audioSource);
-  }
- }
-
- function renderEntry(parent, row, passage) {
+ function renderEntry(parent, row, book, chapter, entries) {
   const card = add(parent, 'details');
   card.id = 'entry-' + row.id;
   add(card, 'summary', (row.context_reference ? '脈絡 · ' : row.extension_of ? '延伸 · ' : '') + row.title);
   const body = add(card, 'div', '', 'entry-body');
-  const reference = row.context_reference ?? passage.book.name + ' ' + range(passage.chapter, ...row.verses);
+  const reference = row.context_reference ?? book.name + ' ' + range(chapter, ...row.verses);
   add(body, 'small', reference + ' · ' + row.source);
   if (row.intro) add(body, 'p', row.intro);
   const seconds = (row.segments || [[row.at, row.end]]).reduce((sum, [start, end]) => sum + end - start, 0);
   const link = add(body, 'a', '▶ 播放講解 · 約 ' + Math.max(1, Math.round(seconds / 60)) + ' 分', 'listen');
   const url = new URL('/resources/wang-repository/books/' + row.audio_book + '/' + row.audio_chapter + '/listen', document.baseURI);
   url.search = new URLSearchParams({
-   source: passage.book.audioSource, section: row.section, recording: row.recording,
+   source: book.audioSource, section: row.section, recording: row.recording,
    at: String(row.at), end: String(row.end), indexVersion: row.index_version,
   }).toString();
   if (row.segments) url.searchParams.set('segments', JSON.stringify(row.segments));
   link.href = url.href;
   link.target = '_blank';
   link.rel = 'noopener';
-  for (const child of passage.entries.filter(item => item.extension_of === row.id)) {
-   renderEntry(add(body, 'aside'), child, passage);
+  for (const child of entries.filter(item => item.extension_of === row.id && item.verses[0] === row.verses[0])) {
+   renderEntry(add(body, 'aside'), child, book, chapter, entries);
   }
  }
 
- function renderReading(passage) {
+ function renderChapter(book, number, parts) {
   const body = el('reading');
   body.replaceChildren();
   const header = add(body, 'header', '', 'article-head');
-  add(header, 'small', passage.book.name + ' ' + range(passage.chapter, passage.first_verse, passage.last_verse) + ' · 和合本');
-  add(header, 'h1', passage.title).tabIndex = -1;
-  for (const [verse, text] of Object.entries(passage.text)) {
-   const line = add(body, 'p', '', 'verse');
-   line.id = 'verse-' + verse;
-   add(line, 'sup', verse);
-   line.append(document.createTextNode(text));
-   let priorSection;
-   for (const row of passage.entries.filter(item => !item.extension_of && item.verses[0] === Number(verse))) {
-    if (row.section !== priorSection) add(body, 'h2', row.unit_label);
-    renderEntry(body, row, passage);
-    priorSection = row.section;
+  add(header, 'h1', chapterTitle(book, number)).tabIndex = -1;
+
+  const entries = parts.flatMap(part => part.entries);
+  const byId = new Map(entries.map(entry => [entry.id, entry]));
+  for (const part of parts) {
+   for (const [verse, text] of Object.entries(part.text)) {
+    const line = add(body, 'p', '', 'verse');
+    line.id = 'verse-' + verse;
+    line.tabIndex = -1;
+    add(line, 'sup', verse);
+    line.append(document.createTextNode(text));
+    for (const row of entries.filter(item => item.verses[0] === Number(verse))) {
+     if (byId.get(row.extension_of)?.verses[0] === row.verses[0]) continue;
+     renderEntry(body, row, book, number, entries);
+    }
    }
   }
-  if (!passage.entries.length) add(body, 'p', '本經段目前沒有獨立的原聲講解。', 'muted');
-  if (passage.related.length) {
-   const related = add(body, 'section', '', 'related');
-   add(related, 'h2', '相關講解');
-   for (const ref of passage.related) {
-    const link = add(related, 'a', ref.title, 'passage');
-    link.href = '#' + ref.slug + '/' + (ref.book ?? passage.book.slug) + '/' + (ref.chapter ?? passage.chapter) + '/entry-' + ref.id;
-   }
+
+  // Keep editorial context links. Entries spanning more than one old passage already appear above.
+  const context = parts.flatMap(part => part.related);
+  if (!context.length) return;
+  const related = add(body, 'section', '', 'related');
+  add(related, 'h2', '相關講解');
+  for (const ref of context) {
+   const link = add(related, 'a', ref.title, 'passage');
+   link.href = '#chapter/' + ref.book + '/' + ref.chapter + '/entry-' + ref.id;
   }
  }
 
  function route(moveFocus = false) {
   const [view, id, number, anchor] = location.hash.slice(1).split('/');
   const book = books.find(item => item.slug === id || item.legacyId === id);
-  const parts = passages.filter(p => p.book.slug === book?.slug && p.chapter === Number(number));
-  let reading = parts.find(p => p.slug === view);
-  const wholeChapterLink = book && view === book.slug + '-' + number;
-  if (!reading && wholeChapterLink && anchor) {
-   reading = parts.find(p => p.entries.some(entry => anchor === 'entry-' + entry.id)
-    || Object.keys(p.text).some(verse => anchor === 'verse-' + verse));
-  }
-  const chapter = (view === 'chapter' || (wholeChapterLink && !reading)) && parts.length > 0;
-  el('home').hidden = Boolean(reading || chapter);
-  el('page').hidden = !chapter;
-  el('reader').hidden = !reading;
-  if (!reading && !chapter) {
+  const chapter = Number(number);
+  const parts = passages.filter(p => p.book.slug === book?.slug && p.chapter === chapter);
+  const legacyPart = parts.find(p => p.slug === view);
+  const showChapter = parts.length > 0 && (view === 'chapter' || view === book.slug + '-' + number || legacyPart);
+  el('home').hidden = Boolean(showChapter);
+  el('reader').hidden = !showChapter;
+  if (!showChapter) {
    if (moveFocus) el('home').querySelector('h1').focus();
    return;
   }
+
   currentBook = book;
-  currentChapter = Number(number);
-  if (chapter) {
-   renderChapter(book, currentChapter, parts);
-   if (moveFocus) el('title').focus();
-   return;
+  const key = chapterPath(book, chapter);
+  if (key !== renderedChapter) {
+   renderChapter(book, chapter, parts);
+   renderedChapter = key;
   }
-  el('from-reader').textContent = '← ' + chapterTitle(book, currentChapter);
-  renderReading(reading);
-  if (moveFocus) el('reading').querySelector('h1').focus();
-  const target = anchor && document.getElementById(anchor);
+  const targetId = anchor || (legacyPart && view !== book.slug + '-' + number && 'verse-' + legacyPart.first_verse);
+  const target = targetId && document.getElementById(targetId);
   if (target && el('reading').contains(target)) {
    for (let card = target.closest('details'); card; card = card.parentElement?.closest('details')) card.open = true;
+   if (moveFocus) (target.matches('details') ? target.querySelector('summary') : target).focus({preventScroll: true});
    target.scrollIntoView();
+  } else if (moveFocus) {
+   el('reading').querySelector('h1').focus();
   }
  }
 
  for (const book of books) drawBook(el('books'), book);
  el('to-books').onclick = () => { location.hash = 'books'; };
- el('from-reader').onclick = () => { location.hash = chapterPath(currentBook, currentChapter); };
  query.addEventListener('input', search);
  query.addEventListener('keydown', event => {
   const results = el('results').querySelectorAll('button');

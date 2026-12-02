@@ -108,17 +108,13 @@ def test_reviewed_study_and_listening_share_one_catalog_switch(tmp_path, monkeyp
         pub.promote(*args, whole=True, previous={}, expected_study={"U01": None}, apply=True)
     assert pub.catalog(data) == {}
     assert pub.inventory(data)[0]["units"][0]["choices"][0]["study_pending"] is True
-    with pytest.raises(ValueError, match="已核對的查經經段目錄"):
-        pub.promote(*args, whole=True, previous={}, apply=True)
-    assert pub.catalog(data) == {}
-    chapter_sections = [[1, 13, "transfiguration", "登山變像"], [14, 27, "following", "下山後的教導"]]
-    study.write_json(staged, {**selection, "chapter_sections": chapter_sections})
     assert pub.promote(*args, whole=True, previous={}) == 1
     assert pub.catalog(data) == {}
     pub.promote(*args, whole=True, previous={}, apply=True)
     record = pub.catalog(data)["series"]["U01"]
     saved = json.loads((root / "published" / "study" / (record["study"] + ".json")).read_text())
-    assert saved["chapter_sections"] == chapter_sections
+    assert "chapter_sections" not in saved
+    assert list(saved["text"]) == [str(n) for n in range(1, 28)]
     compiled, = saved["entries"]
     index = pub.chapter_playback(data, obj["chapter"], pub.chapter_entries(obj["chapter"], pub.catalog(data)))
     assert compiled["section"] == index["sections"][0]["passage"]

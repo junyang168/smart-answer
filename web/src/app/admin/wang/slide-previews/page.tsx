@@ -77,7 +77,6 @@ export default async function SlidePreviews({ searchParams }: {
       {params.result === "study-published" && <p role="status">聆聽頁與查經資料已發布。</p>}
       {params.result === "study-partial" && <p role="status">聆聽頁和已備妥的查經資料已發布。其餘查經資料備妥後可補發。</p>}
       {params.result === "listening-only" && <p role="status">聆聽頁已發布。查經資料備妥後可補發。</p>}
-      {params.result === "study-sections-required" && <p role="alert">請先核對全章的查經經段目錄，再發布查經資料。</p>}
       {params.result === "failed" && <p role="alert">發布失敗，請核對目前的預覽版本與剪輯音檔。</p>}
       {canPublish(session.user?.role) && <Publication />}
       {chapters.length > 1 && <ChapterPicker chapters={chapters} selected={chapter ?? ""} />}

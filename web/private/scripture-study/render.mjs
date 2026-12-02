@@ -16,10 +16,9 @@ export async function loadStudyPassages(directory, publishedRoot) {
       .map(number => loadStudyChapter(catalog, book, number, numbers.includes(number),
         released.filter(unit => unit.chapter === number), publishedRoot));
   }));
-  const ready = chapters.filter(Boolean);
-  ready.sort((a, b) => books.indexOf(a.book) - books.indexOf(b.book) || a.number - b.number);
-  const passages = ready.flatMap(chapter => chapter.sections);
-  for (const {number, book, sections, contextLinks} of ready) {
+  chapters.sort((a, b) => books.indexOf(a.book) - books.indexOf(b.book) || a.number - b.number);
+  const passages = chapters.flatMap(chapter => chapter.sections);
+  for (const {number, book, sections, contextLinks} of chapters) {
     for (const ref of contextLinks) {
       const target = passages.find(s => s.book.code === (ref.book ?? book.code) && s.chapter === (ref.chapter ?? number) && s.entries.some(e => e.id === ref.entry));
       const section = sections.find(s => s.first_verse <= ref.first_verse && ref.first_verse <= s.last_verse);
@@ -55,11 +54,9 @@ async function loadStudyChapter(catalog, book, number, bundled, released, publis
   };
   if (chapter.book !== book.code || chapter.chapter !== number) throw new Error("Study chapter identity mismatch");
   const layout = await readChapterLayout(catalog, publishedRoot, book.slug + "-" + number + ".json");
-  const chapterSections = layout ?? chapter.sections ?? released.find(unit => unit.chapter_sections)?.chapter_sections;
-  if (!chapterSections) {
-    console.error("Published study chapter lacks sections:", book.slug, number);
-    return null;
-  }
+  // Section slugs still resolve bookmarks made before the whole-chapter reader.
+  const chapterSections = layout ?? chapter.sections ?? released.find(unit => unit.chapter_sections)?.chapter_sections
+    ?? [[1, Object.keys(chapter.text).length, book.slug + "-" + number, book.name]];
   validateChapterSections(chapterSections, chapter.text);
   const saved = await Promise.all(chapter.units.map(async name => ({...await read(name + ".json"), namespace: name})));
   const replacements = new Map(released.map(unit => [unit.series + "/" + unit.unit, unit]));
@@ -80,7 +77,7 @@ async function loadStudyChapter(catalog, book, number, bundled, released, publis
       throw new Error("Study entry sources belong to different chapters");
     const parentSections = new Map();
     for (const entry of unit.entries) {
-      const [first, last] = entry.verses;
+      const [first] = entry.verses;
       const section = entry.extension_of ? parentSections.get(entry.extension_of) :
         sections.find(s => s.first_verse <= first && first <= s.last_verse);
       if (!section || parentSections.has(entry.id)) throw new Error("Study entry has no unique chapter location");
@@ -93,10 +90,6 @@ async function loadStudyChapter(catalog, book, number, bundled, released, publis
         audio_passage: unit.audio_passage, index_version: unit.index_version,
         audio_book: audioBook, audio_chapter: Number(audioChapter)};
       section.entries.push(row);
-      for (const other of sections) {
-        if (other !== section && first <= other.last_verse && last >= other.first_verse)
-          other.related.push({title: row.title, slug: section.slug, id: row.id});
-      }
     }
   }
   return {number, book, sections, contextLinks: chapter.context_links ?? []};
