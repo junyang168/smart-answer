@@ -75,3 +75,15 @@ def test_a_cut_shorter_than_the_threshold_is_not_proposed(stub):
         assert evidence.locate(SOURCE["candidates"][0], stub / "a.mp3", 2000.0, short) is None
     finally:
         SOURCE["candidates"][0]["candidate_interval"] = [330.0, 1057.0]
+
+
+def test_conservative_splice_only_saves_the_independently_rechecked_interval(stub):
+    candidate = {**CANDIDATE, "deleted_head": "開頭", "deleted_tail": "結尾"}
+    verdicts = iter(["fail", "pass"])
+
+    def check(prompt, schema, clips):
+        return {"joins": [{"id": candidate["id"], "left": next(verdicts), "right": "pass",
+                           "left_heard": "也會講", "right_heard": "猶太人"}]}
+
+    result = evidence.verify(candidate, [300, 330], stub / "audio", check)
+    assert result["interval"] == [300.8, 330]

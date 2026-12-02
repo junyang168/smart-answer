@@ -83,20 +83,22 @@ def candidates(data_root: Path, title: str) -> dict:
     proposed = cuts.suggest(data_root, title)
     document = json.loads(cuts._transcript(data_root, title).read_text())
     script = document["script"] if isinstance(document, dict) else document
-    rows = [row for row in script if "index" in row and row.get("type") not in ("subtitle", "comment")]
+    rows = [row for row in script if "index" in row and not str(row["index"]).startswith("subtitle-")
+            and row.get("type") not in ("subtitle", "comment")]
     position = {str(row["index"]): n for n, row in enumerate(rows)}
     found = []
     for decision in proposed["decisions"]:
         n = position[str(decision["paragraph"])]
         text = rows[n].get("text") or ""
         mark = next(m for i, m in cuts._playback_marks(text) if i == decision["ordinal"])
-        before = cuts.SOFT_DELETION.sub(r"\1", text[:mark.start()]).replace("~~", "")
-        after = cuts.SOFT_DELETION.sub(r"\1", text[mark.end():]).replace("~~", "")
-        if len(before.strip()) < 4 and n > 0:   # the deletion opens the paragraph
+        before = text[:mark.start()].split("~~")[-1]
+        after = text[mark.end():].split("~~")[0]
+        if not text[:mark.start()].strip() and n > 0:   # the deletion opens the paragraph
             before = cuts.SOFT_DELETION.sub(r"\1", rows[n - 1].get("text") or "").replace("~~", "")
-        if len(after.strip()) < 4 and n + 1 < len(rows):   # it closes the paragraph
+        if not text[mark.end():].strip() and n + 1 < len(rows):   # it closes the paragraph
             after = cuts.SOFT_DELETION.sub(r"\1", rows[n + 1].get("text") or "").replace("~~", "")
         found.append({**decision, "id": f"{decision['paragraph']}-{decision['ordinal']}",
+                      "deleted_head": mark.group(1)[:32], "deleted_tail": mark.group(1)[-32:],
                       "expected_left": before.strip()[-EXPECTED_CHARS:],
                       "expected_right": after.strip()[:EXPECTED_CHARS]})
     return {"transcript_sha256": proposed["transcript_sha256"], "audio_sha256": proposed["audio_sha256"],
@@ -120,32 +122,86 @@ def locate(candidate: dict, media: Path, duration: float, reviewer: Reviewer) ->
     right_start = min(max(0.0, high - LOCATE_BEFORE), max(0.0, duration - LOCATE_WINDOW))
     prompt = (f"{LOCATE_PROMPT}\n\nID {candidate['id']}\nretained text before the deletion (left): "
               f"{candidate['expected_left']}\nretained text after the deletion (right): {candidate['expected_right']}")
+    if "deleted_head" in candidate:
+        prompt = (f"Listen to two Mandarin audio windows for ID {candidate['id']}. "
+                  "Locate a safe splice that removes the marked speech while preserving every audible word "
+                  "outside the deletion. At the left pick a pause after all retained speech ends, at the right "
+                  "pick a pause before retained speech resumes. Up to one extra second of unwanted audio may "
+                  "remain on each side. The transcript can compress an audience reply or contain written-only "
+                  "material. Match the audible end of the deleted speech first; the exact first printed words "
+                  "after it need not be spoken. Identify both transitions confidently or return unclear. "
+                  "Use elapsed seconds within each clip and quote retained words only.\n"
+                  f"Before: {candidate['expected_left']}\nStart of deleted text: {candidate['deleted_head']}"
+                  f"\nEnd of deleted text: {candidate['deleted_tail']}\nAfter: {candidate['expected_right']}")
     reply = reviewer(prompt, LOCATE_SCHEMA, [(f"{candidate['id']}-left", clip(media, left_start, LOCATE_WINDOW)),
                                              (f"{candidate['id']}-right", clip(media, right_start, LOCATE_WINDOW))])
     row = next((j for j in reply.get("joins", []) if j.get("id") == candidate["id"]), None)
-    if (row is None or row["left"]["status"] != "clear" or row["right"]["status"] != "clear"
-            or not 0 < row["left"]["elapsed"] < LOCATE_WINDOW or not 0 < row["right"]["elapsed"] < LOCATE_WINDOW):
+    # A deletion at the recording edge has retained words on only one side.
+    # Require both the transcript boundary and the media boundary to agree.
+    at_start = low == 0 and not candidate["expected_left"].strip()
+    at_end = abs(high - duration) < .001 and not candidate["expected_right"].strip()
+    if row and at_start:
+        row = {**row, "left": {"status": "clear", "elapsed": 0.0}}
+    if row and at_end:
+        row = {**row, "right": {"status": "clear", "elapsed": duration - right_start}}
+    def located(side):
+        answer = row[side]
+        # Some replies call a clearly heard interior transition an "edge".
+        # It is only a proposal: the separate splice review must still pass.
+        return answer["status"] == "clear" or (
+            "deleted_head" in candidate and answer["status"] == "edge"
+            and answer.get("heard_retained", "").strip()
+            and 1 < answer["elapsed"] < LOCATE_WINDOW - 1)
+
+    if (row is None or not located("left") or not located("right")
+            or (not at_start and not 0 < row["left"]["elapsed"] < LOCATE_WINDOW)
+            or (not at_end and not 0 < row["right"]["elapsed"] < LOCATE_WINDOW)):
         return None
-    start, end = round(left_start + row["left"]["elapsed"], 3), round(right_start + row["right"]["elapsed"], 3)
+    start = 0.0 if at_start else round(left_start + row["left"]["elapsed"], 3)
+    end = duration if at_end else round(right_start + row["right"]["elapsed"], 3)
     if not low - LOCATE_BEFORE <= start < end <= high + LOCATE_BEFORE or end - start <= cuts.SHORT_DELETION_SECONDS:
         return None
     return {"interval": [start, end], "request": prompt, "response": reply}
 
 
-def verify(candidate: dict, interval: list, media: Path, reviewer: Reviewer) -> dict | None:
+def verify(candidate: dict, interval: list, media: Path, reviewer: Reviewer, *, allow_inset=True) -> dict | None:
     """Both sides of the located cut pass, or None."""
     start, end = interval
     prompt = (f"{VERIFY_PROMPT}\n\nID {candidate['id']}\nexpected retained text before the deletion: "
               f"{candidate['expected_left']}\nexpected retained text after the deletion: {candidate['expected_right']}")
+    if "deleted_head" in candidate:
+        prompt = (f"Independently listen to splice {candidate['id']}. L and R will remain; LE and RE "
+                  "are the audio immediately inside the deletion. Pass a side only if all retained speech "
+                  "survives and the removed side is the marked speech. A short pause or up to one second "
+                  "of marked speech remaining is acceptable. A transcript may paraphrase a reply or include "
+                  "silent written headings. Do not require silent words to be audible. If either transition "
+                  "cannot be identified or retained speech is lost, mark fail or unclear. A declared physical "
+                  "file edge passes that side. Quote only actual retained words.\n"
+                  f"Before: {candidate['expected_left']}\nStart of deletion: {candidate['deleted_head']}"
+                  f"\nEnd of deletion: {candidate['deleted_tail']}\nAfter: {candidate['expected_right']}")
     clips = [(f"{candidate['id']}-L", clip(media, start - LEFT_CLIP, LEFT_CLIP)),
              (f"{candidate['id']}-LE", clip(media, start, REMOVED_CLIP)),
              (f"{candidate['id']}-RE", clip(media, end - REMOVED_CLIP, REMOVED_CLIP)),
              (f"{candidate['id']}-R", clip(media, end, LEFT_CLIP))]
+    if start == 0 and not candidate["expected_left"].strip():
+        prompt += "\nLEFT is the beginning of the file. There is no L clip."
+        clips = clips[1:]
+    if not candidate["expected_right"].strip() and abs(end - cuts._duration(media)[0]) < .001:
+        prompt += "\nRIGHT is the end of the file. There is no R clip."
+        clips = clips[:-1]
     reply = reviewer(prompt, VERIFY_SCHEMA, clips)
     row = next((j for j in reply.get("joins", []) if j.get("id") == candidate["id"]), None)
-    if row is None or row["left"] != "pass" or row["right"] != "pass":
+    if row is None or "unclear" in (row["left"], row["right"]):
         return None
-    return {"request": prompt, "response": reply, "left_heard": row["left_heard"], "right_heard": row["right_heard"]}
+    if (row["left"], row["right"]) != ("pass", "pass"):
+        if allow_inset and "deleted_head" in candidate:
+            narrower = [start + (0.8 if row["left"] == "fail" else 0),
+                        end - (0.8 if row["right"] == "fail" else 0)]
+            if narrower[1] - narrower[0] > cuts.SHORT_DELETION_SECONDS:
+                return verify(candidate, narrower, media, reviewer, allow_inset=False)
+        return None
+    return {"request": prompt, "response": reply, "interval": interval,
+            "left_heard": row["left_heard"], "right_heard": row["right_heard"]}
 
 
 def proof(candidate: dict, interval: list, checked: dict, source: dict) -> dict:
@@ -175,11 +231,11 @@ def produce(data_root: Path, title: str, out: Path, reviewer: Reviewer) -> dict:
         if checked is None:
             decisions.append({**base, "decision": "hold", "interval": candidate["interval"]})
             continue
-        evidence = proof(candidate, located["interval"], checked, source)
+        evidence = proof(candidate, checked["interval"], checked, source)
         name = f"proof-{candidate['paragraph']}-{candidate['ordinal']}.json"
         text = json.dumps(evidence, ensure_ascii=False, indent=2)
         (out / name).write_text(text)
-        decisions.append({**base, "decision": "skip", "interval": located["interval"], "evidence_file": name,
+        decisions.append({**base, "decision": "skip", "interval": checked["interval"], "evidence_file": name,
                           "evidence_sha256": hashlib.sha256(text.encode()).hexdigest()})
     report = {"transcript_sha256": source["transcript_sha256"], "audio_sha256": source["audio_sha256"],
               "decisions": decisions}

@@ -743,6 +743,20 @@ backend/.venv/bin/python -m backend.pipeline.chapter_series_slide_preview PASSAG
 `/admin/wang/slide-previews` for an editor account. It publishes nothing and changes no
 listening pointer, plan or bundle. Playback alignment problems are returned, not hidden.
 
+When staging a recording with long soft deletions, the preview prepares the recording's
+edited audio and projects the subtitle and slide times through its retained intervals.
+Verified audio files use content-addressed names in the website media folder. Preview
+manifests and audio evidence stay under the private preview root. A source interval
+with an unresolved boundary produces an error for the affected preview.
+
+To update an already generated series snapshot after preparing its audio, run the
+following against the saved version. A successful update returns the replacement
+version and keeps the previous snapshot under `superseded/`.
+
+```bash
+backend/.venv/bin/python -m backend.pipeline.chapter_preview_audio DATA_DIR SNAPSHOT_JSON
+```
+
 ### Before changing the wording of the slide reviewer
 
 A published deck is re-validated every time its chapter page is requested. A receipt written before

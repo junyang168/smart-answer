@@ -258,14 +258,17 @@ def _duration(path):
 
 
 def _encode(source, output, clock, video):
-    graph, inputs = [], []
+    # Some MP3s have undecodable frames. Keep their timestamp gaps on the
+    # source clock so every retained sample stays aligned after concatenation.
+    graph, inputs = ['[0:a]aresample=async=1:min_hard_comp=0.001:first_pts=0[clockaudio]'], []
     # Split once and retain the original sample clock for all slices.
     if len(clock) > 1:
         for kind, verb in [('a', 'asplit'), *([('v', 'split')] if video else [])]:
-            graph.append(f'[0:{kind}]{verb}={len(clock)}' + ''.join(f'[{kind}{i}]' for i in range(len(clock))))
+            source_pad = 'clockaudio' if kind == 'a' else '0:v'
+            graph.append(f'[{source_pad}]{verb}={len(clock)}' + ''.join(f'[{kind}{i}]' for i in range(len(clock))))
     for i, interval in enumerate(clock):
         limits = f"start={interval['start']}:end={interval['end']}"
-        audio = f'a{i}' if len(clock) > 1 else '0:a'
+        audio = f'a{i}' if len(clock) > 1 else 'clockaudio'
         graph.append(f'[{audio}]atrim={limits},asetpts=PTS-STARTPTS[ar{i}]')
         if video:
             visual = f'v{i}' if len(clock) > 1 else '0:v'
@@ -282,7 +285,7 @@ def _encode(source, output, clock, video):
                     '-map', '[a]', *codecs, str(output)], check=True)
 
 
-def prepare(data_root: Path, title: str, decisions_path: Path, install_root: Path) -> dict:
+def prepare(data_root: Path, title: str, decisions_path: Path, install_root: Path, *, preview=False) -> dict:
     """Create the rendition in an isolated data root, committing its manifest last."""
     source, transcript = _source(data_root, title), _transcript(data_root, title)
     decisions = json.loads(decisions_path.read_text())
@@ -304,7 +307,8 @@ def prepare(data_root: Path, title: str, decisions_path: Path, install_root: Pat
                 raise ValueError('Held interval does not cover the full candidate')
     seams = _verify_evidence(decisions, decisions_path.parent)
     sync_windows = _sync_windows(decisions, decisions_path.parent, duration)
-    clock = retained_clock([*cuts, *pending], duration)
+    excluded = cuts if preview else [*cuts, *pending]
+    clock = retained_clock(excluded, duration)
     video = 'video' in streams
     video_root = install_root.parent / 'video'
     video_root.mkdir(exist_ok=True, parents=True)
@@ -314,19 +318,21 @@ def prepare(data_root: Path, title: str, decisions_path: Path, install_root: Pat
              'media': None, 'clock': clock, 'caption_seams': seams, 'sync_windows': sync_windows,
              'decisions': [{k: v for k, v in d.items() if k not in ('evidence_file', 'candidate_interval')}
                            for d in decisions['decisions']]}
-    if not video and clock and (cuts or pending):
+    if preview and pending:
+        value['preview_unresolved'] = True
+    if not video and clock and excluded:
         value['audio_bit_rate'] = AUDIO_BIT_RATE
     target = manifest(install_root, title)
     if target.exists():
         try:
-            prior = _load(install_root, title, target)
+            prior = _load(install_root, title, target, preview=preview)
         except (OSError, ValueError, KeyError, TypeError):
             prior = None
         if prior and all(prior.get(k) == v for k, v in value.items() if k not in ('media', 'media_sha256')):
             return prior
     with TemporaryDirectory(prefix='.listening-', dir=video_root) as tmp:
         rendition = Path(tmp) / ('cut.mp4' if video else 'cut.mp3')
-        if clock and (cuts or pending):
+        if clock and excluded:
             _encode(source, rendition, clock, video)
             rendered_seconds, rendered_streams = _duration(rendition)
             expected = clock[-1]['media_start'] + clock[-1]['end'] - clock[-1]['start']
@@ -359,7 +365,7 @@ def prepare(data_root: Path, title: str, decisions_path: Path, install_root: Pat
     return value
 
 
-def _load(data_root, title, path):
+def _load(data_root, title, path, *, preview=False):
     value = json.loads(path.read_text())
     if value['schema_version'] != SCHEMA or value['title'] != title:
         raise ValueError('Edited media manifest targets another recording')
@@ -372,9 +378,12 @@ def _load(data_root, title, path):
     cuts, pending = _decision_intervals(transcript, value)
     if [seam['interval'] for seam in value.get('caption_seams', [])] != cuts:
         raise ValueError('Caption seams disagree with approved cuts')
-    if value['clock'] != retained_clock([*cuts, *pending], value['source_duration']):
+    if value.get('preview_unresolved') and not preview:
+        raise ValueError('A preview with unresolved boundaries cannot activate a public rendition')
+    excluded = cuts if value.get('preview_unresolved') else [*cuts, *pending]
+    if value['clock'] != retained_clock(excluded, value['source_duration']):
         raise ValueError('Edited media clock disagrees with approved cuts')
-    value['excluded'] = _ranges([*cuts, *pending], value['source_duration'])
+    value['excluded'] = _ranges(excluded, value['source_duration'])
     if not value['clock'] or not value['excluded']:
         if value['media'] is not None:
             raise ValueError('Unexpected edited audio')
@@ -449,7 +458,11 @@ def _split_captions(lines, seams):
             position = text.find(right) if right else -1
             punctuation = '，。？！；、,.?!; \n'
             ending = left.rstrip(punctuation)
-            if ending and position < 0 and text.rstrip(punctuation).endswith(ending):
+            if position == 0 and text.count(right) == 1:
+                # The previous caption owns the retained speech on the left.
+                # This whole sentence starts at the verified right edge.
+                split.append({**line, 'at': end})
+            elif ending and position < 0 and text.rstrip(punctuation).endswith(ending):
                 split.append({**line, 'end': start})
             elif (position > 0 and text.count(right) == 1 and ending
                   and text[:position].rstrip(punctuation).endswith(ending)):
@@ -526,7 +539,11 @@ def _project_row(row, edit):
                         rendered[key] = [p for p in slide[key] if inside(p['at']) and p['at'] < end]
                 if 'diagram' in slide and not (span['start'] <= slide['diagram']['at'] < end):
                     rendered.pop('diagram')
-                if slide['at'] != start and not inside(slide['at']) and not rendered.get('points'):
+                # A title can cover more than one retained stretch. Keep it
+                # before its first surviving point, respecting that point's time.
+                if (not inside(slide['at']) and not any(inside(p['at']) for p in slide.get('points', []))
+                        and slide['at'] != start and not rendered.get('scriptures')
+                        and not rendered.get('diagram')):
                     continue
                 projected_slides.append(rendered)
     out = {**row, 'stretches': stretches, 'media_url': '/web/video/' + edit['media'],
