@@ -2,7 +2,9 @@
 
 import re
 
-from backend.api.scripture import parse_reference, slide_reference_slugs, spoken_references
+from backend.api.scripture import (
+    _BARE_VERSE_PATTERN, chinese_number, parse_reference, slide_reference_slugs, spoken_references,
+)
 from backend.pipeline.chapter_slide_eval import Bible, _bigrams, reads_scripture
 from backend.pipeline.chapter_slides import scripture_covers
 
@@ -15,6 +17,27 @@ def _related(left, right):
     return scripture_covers(a, b) or scripture_covers(b, a)
 
 
+def bare_verse_slugs(text: str, known) -> set[str]:
+    """「二十三節」 said alone, in a slide whose cited verses all sit in one chapter, is that chapter's verse.
+
+    U15 lecture 2: 「二十三節……『有耳可聽的，就應當聽！』」 was placed as Mark 4:9, whose words
+    differ only by 「耶穌又說」, because a sentence on its own names no book or chapter."""
+    chapters = set()
+    for slug in known:
+        ref = parse_reference(slug)
+        if not ref:
+            return set()
+        chapters.add((ref["slug"], ref["chapter"]))
+    if len(chapters) != 1:
+        return set()
+    ((book, chapter),) = chapters
+    found = set()
+    for match in _BARE_VERSE_PATTERN.finditer(text or ""):
+        if (verse := chinese_number(match.group("verse"))):
+            found.add(f"{book}-{chapter}-{verse}")
+    return found
+
+
 def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=None):
     known = wanted | {slug for _, slug in confirmed}
     placements = set(confirmed)
@@ -25,6 +48,7 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
     previous = set()
     for sid, text in source.items():
         said = [slug for _, slug in spoken_references(_SPOKEN_FILLER.sub("", text))]
+        said += sorted(bare_verse_slugs(text, known))
         explicit[sid] = {slug for slug in known if any(_related(slug, ref) for ref in said)}
         quoted = _QUOTED_WORDS.findall(text)
         matches[sid] = {slug for slug in known if reads_scripture(text, slug, bible)

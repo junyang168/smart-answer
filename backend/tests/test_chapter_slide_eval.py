@@ -417,3 +417,14 @@ def test_a_long_unit_is_reviewed_in_windows_and_a_short_one_is_not():
     assert "S0151" in {s["first"] for s in last["context_slides"]}
     assert {line["id"] for line in last["source"]} >= {"S0005", "S0175", "S0161"}
     assert all(s["first"] not in {w["first"] for w in last["slides"]} for s in last["context_slides"])
+
+
+def test_a_bare_verse_number_is_read_in_the_chapter_the_slide_cites():
+    """U15: 「二十三節」 alone was placed as Mark 4:9, which differs from 4:23 only by 「耶穌又說」."""
+    from backend.pipeline.chapter_slide_scripture_timing import bare_verse_slugs
+
+    known = {"mrk-4-22-24", "mrk-4-9", "mrk-4-23", "mrk-4-10"}
+    assert bare_verse_slugs("二十三節，耶穌講完比喻之後又說：「有耳可聽的，就應當聽！」", known) == {"mrk-4-23"}
+    assert bare_verse_slugs("所以耶穌是要你聽懂他的比喻呢", known) == set()
+    # Two chapters cited on one slide: a bare number is ambiguous, so it is not guessed.
+    assert bare_verse_slugs("二十三節", {"mrk-4-9", "mat-13-3"}) == set()
