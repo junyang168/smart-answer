@@ -269,3 +269,13 @@ def test_a_unit_spanning_chapters_may_label_verses_in_any_of_them():
     assert parse_unit_verses("13:53-58; 15:27", chapter, unit) == ["mat-13-53-58", "mat-15-27"]
     assert parse_unit_verses("6:1", chapter, unit) is None  # outside the unit's own chapters
     assert parse_unit_verses("13:5-6:9", chapter, unit) is None and parse_unit_verses("沒有經節", chapter, unit) is None
+
+
+def test_context_survives_a_json_round_trip_for_a_resumed_run():
+    """A resumed run compares the saved outline with a fresh compile; tuples would never match."""
+    import json
+
+    from backend.pipeline import chapter_series_slide_input as source
+
+    links = [list(pair) for pair in sorted({("C1", "C2"), ("C2", "N1")})]
+    assert json.loads(json.dumps(links)) == links

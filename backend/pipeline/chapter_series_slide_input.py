@@ -252,8 +252,9 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
         # A unit that spans several recordings is cut at each recording's edge: a node whose text
         # sits in another lecture is not in this lecture's claims. Keep the whole unit's links
         # (node IDs only) so a question can still reach the points that answer it (U15).
-        **({} if single_recording else {"argument_links": sorted(
-            {tuple(sorted((e["from_id"], e["to_id"]))) for e in argument["edges"]})}),
+        # Lists, not tuples: the saved context is compared with a fresh compile after a JSON round trip.
+        **({} if single_recording else {"argument_links": [list(pair) for pair in sorted(
+            {tuple(sorted((e["from_id"], e["to_id"]))) for e in argument["edges"]})]}),
         "schema_version": OUTLINE_SCHEMA, "scope": "subunit", "passage": passage, "lecture": source_id,
         "decisions_sha256": hashlib.sha256(json.dumps(selection, ensure_ascii=False, indent=1).encode()).hexdigest(),
         "transcript_sha256": sha, "unit_argument_sha256": hashlib.sha256(saved).hexdigest(),
