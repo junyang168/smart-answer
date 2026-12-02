@@ -37,7 +37,10 @@ async function publish(request: string) {
   } catch {
     redirect(route + "?result=failed");
   }
-  redirect(route + "?result=published");
+  const prepared = Object.values(JSON.parse(request).study as Record<string, string | null>);
+  const result = prepared.every(Boolean) ? "study-published" :
+    prepared.some(Boolean) ? "study-partial" : "listening-only";
+  redirect(route + "?result=" + result);
 }
 
 export async function Publication({ version }: { version?: string }) {
@@ -49,20 +52,32 @@ export async function Publication({ version }: { version?: string }) {
       u.choices.length === 1 ? u.choices[0] : u.choices.find(c => c.version === u.published));
     const complete = choices.every(c => !!c);
     const current = complete && units.every((u, i) => u.published === choices[i]?.version && !choices[i]?.study_pending);
+    const pendingStudyCount = choices.filter(choice => choice?.study_pending).length;
+    const missingStudyCount = choices.filter(choice => choice && !choice.study_ready).length;
+    const listeningCurrent = complete && units.every((unit, i) => unit.published === choices[i]?.version);
+    const publishLabel = listeningCurrent && pendingStudyCount
+      ? "補發已備妥的查經資料"
+      : pendingStudyCount ? "發布聆聽與已備妥的查經資料"
+        : version ? "發布此單元的聆聽頁" : "發布系列聆聽頁";
     const request = JSON.stringify({ series: group.id, whole: !version,
       selected: Object.fromEntries(units.map((u, i) => [u.id, choices[i]?.version])),
       previous: Object.fromEntries(units.map(u => [u.id, u.published])),
       study: Object.fromEntries(units.map((u, i) => [u.id, choices[i]?.study_input ?? null])) });
     return <details key={group.id} className={version ? "ml-auto rounded border bg-white px-3 py-1.5 text-sm" : "rounded-lg border bg-white p-4"}>
-      <summary className="cursor-pointer font-semibold">{version ? "" : group.title + " · " + units.length + " 個單元 · "}{current ? "已發布" : "發布設定"}</summary>
+      <summary className="cursor-pointer font-semibold">{version ? "" : group.title + " · " + units.length + " 個單元 · "}{current ? "聆聽已發布" : "發布設定"}</summary>
       <ul className="my-3 space-y-1">{units.map((u, i) => <li key={u.id}>
         {u.passage} · {choices[i]?.title ?? "請從單元預覽選擇發布版本"}
-        {choices[i]?.study_ready && <span className="ml-2 text-green-800">{choices[i]?.study_pending ? "查經資料已備妥" : "查經資料已發布"}</span>}
+        {choices[i] && (choices[i]?.study_ready
+          ? <span className="ml-2 text-green-800">{choices[i]?.study_pending ? "查經資料已備妥" : "查經資料已發布"}</span>
+          : <span className="ml-2 text-amber-900">尚無已核對的查經資料</span>)}
         {u.published && choices[i]?.version === u.published && <Link prefetch={false} className="ml-2 underline"
           href={publicChapter(choices[i]!.chapter)}>查看公開章頁</Link>}
       </li>)}</ul>
       {complete && !current && <form action={publish.bind(null, request)}>
-        <button className="rounded bg-amber-900 px-4 py-2 text-white">{version ? "發布此單元" : "發布整個系列到公開聆聽頁"}</button>
+        {missingStudyCount > 0 && <p className="mb-2 text-sm text-amber-900">
+          {missingStudyCount} 個單元尚無已核對的查經資料。備妥後可使用同一聆聽版本補發。
+        </p>}
+        <button className="rounded bg-amber-900 px-4 py-2 text-white">{publishLabel}</button>
       </form>}
     </details>;
   });
