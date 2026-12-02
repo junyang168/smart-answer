@@ -411,6 +411,11 @@ def _model_checks(raw):
     return checks
 
 
+#: A point shown less than this many seconds before he says it is reported, not rejected
+#: (owner 2026-12-01: U15 lecture 2, 14 s early). The point-timing evidence keeps the seconds.
+EARLY_TOLERANCE = 20.0
+
+
 def _assemble_checks(slides, checks, timing):
     if timing is None:
         return checks
@@ -418,6 +423,7 @@ def _assemble_checks(slides, checks, timing):
                 for slide in slides for i, point in enumerate(slide.get("points", []))}
     seen = set()
     failures = {}
+    reminders = {}
     corrected = {(row["slide"], row["point"])
                  for key in ("adjustments", "owner_locks") for row in timing.get(key, [])}
     for point in timing["points"]:
@@ -427,7 +433,11 @@ def _assemble_checks(slides, checks, timing):
                 or not isinstance(point["evidence"], str) or not point["evidence"].strip()):
             raise ValueError("Invalid point timing evidence")
         seen.add(key)
-        if point["status"] != "correct" and key not in corrected:
+        mild = (point["status"] == "early" and key not in corrected
+                and abs(point.get("delta_seconds") or EARLY_TOLERANCE) < EARLY_TOLERANCE)
+        if mild:
+            reminders.setdefault(point["slide"], []).append("提醒（不退回）：" + point["evidence"])
+        elif point["status"] != "correct" and key not in corrected:
             failures.setdefault(point["slide"], []).append(point["evidence"])
     if seen != set(expected):
         raise ValueError("Point timing evidence does not cover every point")
@@ -442,7 +452,8 @@ def _assemble_checks(slides, checks, timing):
         ]
     return checks + [
         {"slide": slide["first"], "criterion": "timing", "passed": slide["first"] not in failures,
-         "evidence": "\n".join(failures.get(slide["first"], [])) or "逐條要點時間核對通過。"}
+         "evidence": "\n".join(failures.get(slide["first"], []) + reminders.get(slide["first"], []))
+                     or "逐條要點時間核對通過。"}
         for slide in slides
     ]
 
@@ -605,7 +616,8 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
                                           source, partial=True))
         for slide in placed:
             anchors = [point["sentence"] for point in slide.get("points", [])]
-            if len(anchors) != len(set(anchors)):
+            # Two points on one sentence is reported by the runner (timing_notes), not rejected.
+            if len(anchors) != len(set(anchors)) and context.get("scope") != "subunit":
                 problems.append(f"{slide['first']} timing: 有兩條要點綁在同一句，須核對是否該合成完整的一條。")
     return problems
 

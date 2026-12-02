@@ -428,3 +428,21 @@ def test_a_bare_verse_number_is_read_in_the_chapter_the_slide_cites():
     assert bare_verse_slugs("所以耶穌是要你聽懂他的比喻呢", known) == set()
     # Two chapters cited on one slide: a bare number is ambiguous, so it is not guessed.
     assert bare_verse_slugs("二十三節", {"mrk-4-9", "mat-13-3"}) == set()
+
+
+def test_a_point_a_few_seconds_early_is_a_reminder_but_a_long_early_one_still_fails():
+    """U15 lecture 2: a point 14 s early stopped the unit; 39 s early still should."""
+    from backend.pipeline.chapter_slide_eval import _assemble_checks
+
+    slides = [{"first": "S0001", "points": [{"sentence": "S0001"}, {"sentence": "S0002"}]}]
+
+    def timing(delta):
+        return {"points": [
+            {"slide": "S0001", "point": 0, "sentence": "S0001", "status": "correct", "evidence": "ok"},
+            {"slide": "S0001", "point": 1, "sentence": "S0002", "status": "early", "delta_seconds": delta,
+             "evidence": "S0002 出現太早"}]}
+
+    [row] = [r for r in _assemble_checks(slides, [], timing(-14.46)) if r["criterion"] == "timing"]
+    assert row["passed"] is True and "提醒" in row["evidence"]
+    [row] = [r for r in _assemble_checks(slides, [], timing(-38.93)) if r["criterion"] == "timing"]
+    assert row["passed"] is False

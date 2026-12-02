@@ -192,6 +192,10 @@ def branch_timing_notes(slides_path: Path, selection_path: Path) -> list[str]:
     notes: list[str] = []
     check_cases(record["slides"], cases_for(record["lecture"], context=record.get("claim_context")),
                 lines, partial=True, notes=notes)
+    for slide in record["slides"]:
+        anchors = [point["sentence"] for point in slide.get("points", [])]
+        if len(anchors) != len(set(anchors)):
+            notes.append(f"{slide['first']}：有兩條要點綁在同一句，可核對是否該合成一條。")
     return notes
 
 
