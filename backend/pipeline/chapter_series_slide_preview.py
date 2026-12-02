@@ -77,7 +77,7 @@ def playback_index(data_root: Path, passage: str, unit_id: str, unit_title: str,
     return {**index, "sections": [s for s in index["sections"] if s.get("sub_unit_id") == unit_id]}
 
 
-def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path]) -> dict:
+def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path], *, as_chapter: str | None = None) -> dict:
     """Write one preview file; return its page address and any playback problems.
 
     `run_dirs` are the `--out` directories of the unit's recordings, in playing order."""
@@ -98,10 +98,13 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path]) -> 
         files.update({f"{key}{suffix}": chapter_exposition.file_sha256(path) for key, path in
                       {"slides": slides_path, "selection": selection_path, "semantic-eval": receipt}.items()})
     unit_title = titles[0]
-    index = playback_index(data_root, passage, unit_id, unit_title, runs)
+    # A unit that spans chapters is filed under the chapter the owner names (U01, 太4:23–9:35, sits
+    # at the front of 太5, where the structure of chapters 5–9 is taught); the files stay where they are.
+    shown = as_chapter or passage
+    index = playback_index(data_root, shown, unit_id, unit_title, runs)
     from backend.api.scripture import format_chinese_reference
 
-    snapshot = {"bundle": digest(files), "chapter": passage, "chapter_label": format_chinese_reference(passage),
+    snapshot = {"bundle": digest(files), "chapter": shown, "chapter_label": format_chinese_reference(shown),
                 "sub_unit": unit_id, "title": unit_title, "source": index["source"], "files": files,
                 "playback": {**index, "sections": index["sections"], "sermons": []}}
     version = digest(snapshot)
@@ -115,7 +118,7 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path]) -> 
     problems = (chapter_listening_eval.playback_alignment_problems(displayed)
                 + chapter_listening_eval.diagram_index_problems(displayed))
     return {"status": "preview", "sub_unit": unit_id, "version": version, "recordings": len(runs),
-            "href": f"/admin/wang/slide-previews?chapter={passage}&version={version}",
+            "href": f"/admin/wang/slide-previews?chapter={shown}&version={version}",
             "playback_problems": problems}
 
 
@@ -128,8 +131,10 @@ def main():
     parser.add_argument("run_dir", type=Path, nargs="+",
                         help="the --out directory of chapter_subunit_slides, one per recording in playing order")
     parser.add_argument("--data-dir", type=Path, default=Path(DATA_BASE_PATH))
+    parser.add_argument("--as-chapter", help="file the unit under this chapter instead of the one it was run with")
     args = parser.parse_args()
-    print(json.dumps(stage(args.data_dir, args.passage, args.unit, args.run_dir), ensure_ascii=False, indent=2))
+    print(json.dumps(stage(args.data_dir, args.passage, args.unit, args.run_dir, as_chapter=args.as_chapter),
+                     ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
