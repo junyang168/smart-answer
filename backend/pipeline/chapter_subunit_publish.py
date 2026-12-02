@@ -146,6 +146,9 @@ def _preview_snapshot(passage, sub, record, index):
 
 
 def _stage_preview(data_root, plan_path, before, passage, sub, record, index):
+    from backend.pipeline.chapter_preview_audio import project
+
+    index = project(index, data_root)
     root = preview_root(data_root)
     root.mkdir(mode=0o750, parents=True, exist_ok=True)
     snapshot = _preview_snapshot(passage, sub, record, index)

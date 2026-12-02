@@ -743,6 +743,20 @@ backend/.venv/bin/python -m backend.pipeline.chapter_series_slide_preview PASSAG
 `/admin/wang/slide-previews` for an editor account. It publishes nothing and changes no
 listening pointer, plan or bundle. Playback alignment problems are returned, not hidden.
 
+When staging a recording with long soft deletions, the preview prepares the recording's
+edited audio and projects the subtitle and slide times through its retained intervals.
+Verified audio files use content-addressed names in the website media folder. Preview
+manifests and audio evidence stay under the private preview root. A source interval
+with an unresolved boundary produces an error for the affected preview.
+
+To update an already generated series snapshot after preparing its audio, run the
+following against the saved version. A successful update returns the replacement
+version and keeps the previous snapshot under `superseded/`.
+
+```bash
+backend/.venv/bin/python -m backend.pipeline.chapter_preview_audio DATA_DIR SNAPSHOT_JSON
+```
+
 ### Before changing the wording of the slide reviewer
 
 A published deck is re-validated every time its chapter page is requested. A receipt written before
@@ -760,3 +774,9 @@ for p in ("mat-5-1-48", "mat-6-1-34", "mat-7-1-29"):
     print(p, len(units.build(Path(DATA_BASE_PATH), p)["sections"]), "sections")
 PY
 ```
+
+### Publish reviewed series slides
+
+In the Wang admin **投影片審閱** page, editors and administrators can open a unit preview and select **發布此單元**, or expand the series on the review list and select **發布整個系列到公開聆聽頁**. The series action requires a selected preview for every unit. When a unit has multiple candidate versions, open the intended preview to publish that version individually.
+
+Publication uses the saved preview, its Eval receipt and the reviewed recording revision. A stale version or changed edited recording stops the update. The public listener reads the immutable snapshots selected by the catalog under `wang-slide-previews/published/`. A series release switches the catalog in one operation. Deploying the application and publishing content are separate operations.

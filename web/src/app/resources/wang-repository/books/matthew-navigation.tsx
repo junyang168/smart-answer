@@ -7,6 +7,7 @@ export type ChapterPage = {
   title?: string;
   media?: "audio" | "video";
   ai_voice?: boolean;
+  published_slides?: boolean;
 };
 
 export type BookChapter = {
@@ -46,8 +47,6 @@ const seriesDetails: Record<string, { title: string; format: string; description
 };
 
 const nyscSource = "紐約靈命進深會";
-const chapterInPreparation = (source: string, chapter: number) =>
-  source === nyscSource && chapter >= 8;
 const sourceNames: Record<string, string> = {
   [nyscSource]: seriesDetails.nysc.title,
   教授釋經筆記: seriesDetails.notes.title,
@@ -91,6 +90,10 @@ export function MatthewBook({
   navigation: MatthewNavigation;
   chapters: BookChapter[];
 }) {
+  const chapterInPreparation = (name: string, number: number) =>
+    name === nyscSource && !chapters.find(ch => ch.chapter === number)?.pages?.some(
+      page => page.source === name && page.published_slides
+    );
   const selected = navigation.series.find((item) => (
     item.available !== false && (
       item.id === "matthew-2007" ? view === item.id : Boolean(source) && item.source === source

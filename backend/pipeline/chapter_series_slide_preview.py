@@ -17,7 +17,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from backend.pipeline import chapter_exposition, chapter_listening_cuts, chapter_listening_eval, chapter_slide_eval
+from backend.pipeline import chapter_exposition, chapter_preview_audio, chapter_listening_eval, chapter_slide_eval
 from backend.pipeline import chapter_slides
 from backend.pipeline import original_audio_index as audio
 from backend.pipeline.chapter_listening_units import align_playback_intervals
@@ -73,7 +73,7 @@ def playback_index(data_root: Path, passage: str, unit_id: str, unit_title: str,
              "label": format_chinese_reference(passage), "source": "紐約靈命進深會",
              "title": "單元投影片預覽", "sermons": [], "sections": [section],
              "missing_lectures": [], "selection_preview": True}
-    index = chapter_listening_cuts.protect(index, data_root)
+    index = chapter_preview_audio.project(index, data_root)
     return {**index, "sections": [s for s in index["sections"] if s.get("sub_unit_id") == unit_id]}
 
 
@@ -107,6 +107,11 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path], *, 
     snapshot = {"bundle": digest(files), "chapter": shown, "chapter_label": format_chinese_reference(shown),
                 "sub_unit": unit_id, "title": unit_title, "source": index["source"], "files": files,
                 "playback": {**index, "sections": index["sections"], "sermons": []}}
+    displayed = {"sections": index["sections"]}
+    problems = (chapter_listening_eval.playback_alignment_problems(displayed)
+                + chapter_listening_eval.diagram_index_problems(displayed))
+    if problems:
+        raise ValueError(f"Edited slide preview failed playback checks: {problems}")
     version = digest(snapshot)
     root = preview_root(data_root)
     root.mkdir(mode=0o750, parents=True, exist_ok=True)
@@ -114,9 +119,6 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path], *, 
         staged = Path(directory) / "preview.json"
         staged.write_text(json.dumps({**snapshot, "version": version}, ensure_ascii=False))
         os.replace(staged, root / f"{version}.json")
-    displayed = {"sections": index["sections"]}
-    problems = (chapter_listening_eval.playback_alignment_problems(displayed)
-                + chapter_listening_eval.diagram_index_problems(displayed))
     return {"status": "preview", "sub_unit": unit_id, "version": version, "recordings": len(runs),
             "href": f"/admin/wang/slide-previews?chapter={shown}&version={version}",
             "playback_problems": problems}
