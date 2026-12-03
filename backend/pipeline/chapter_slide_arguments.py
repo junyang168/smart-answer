@@ -64,15 +64,23 @@ def validate(routes: list[dict], source: list[dict]) -> list[dict]:
     source_ids = {line["id"] for line in lines}
     if not isinstance(routes, list):
         raise ValueError("Argument plan must contain a list of inferences")
-    # The planner sometimes writes the conclusion sentence itself where its ID belongs (U13).
+    # The planner sometimes writes the sentence text itself where its ID belongs (U13/U15).
     # An exact, unique match to one source line is the same sentence; the plan is internal data.
     by_text: dict[str, list[str]] = {}
     for line in lines:
         by_text.setdefault(line["text"], []).append(line["id"])
-    routes = [({**route, "conclusion_sentence": by_text[route["conclusion_sentence"]][0]}
-               if isinstance(route, dict) and isinstance(route.get("conclusion_sentence"), str)
-               and route["conclusion_sentence"] not in source_ids
-               and len(by_text.get(route["conclusion_sentence"], [])) == 1 else route)
+
+    def resolve_sid(value: Any) -> Any:
+        if isinstance(value, str) and value not in source_ids and len(by_text.get(value, [])) == 1:
+            return by_text[value][0]
+        return value
+
+    routes = [({**route,
+                "conclusion_sentence": resolve_sid(route["conclusion_sentence"]),
+                "source_sentences": ([resolve_sid(s) for s in route["source_sentences"]]
+                                     if isinstance(route.get("source_sentences"), list)
+                                     else route.get("source_sentences"))}
+               if isinstance(route, dict) and "conclusion_sentence" in route else route)
               for route in routes]
     validated = []
     seen = set()

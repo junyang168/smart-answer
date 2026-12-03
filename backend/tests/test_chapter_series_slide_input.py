@@ -297,3 +297,27 @@ def test_context_survives_a_json_round_trip_for_a_resumed_run():
 
     links = [list(pair) for pair in sorted({("C1", "C2"), ("C2", "N1")})]
     assert json.loads(json.dumps(links)) == links
+
+
+def test_list_cases_skips_one_slide_when_leaves_span_exceeds_300_seconds():
+    from backend.pipeline.chapter_series_slide_input import list_cases
+
+    sentences = [
+        {"start": 0.0, "end": 10.0, "text": "第一葉。"},
+        {"start": 350.0, "end": 360.0, "text": "第二葉。"},
+    ]
+    positions = {1: "S0001", 2: "S0002"}
+    argument = {
+        "sentences": sentences,
+        "nodes": {
+            "C001": {"kind": "claim", "at": [1]},
+            "N1": {"kind": "evidence", "at": [1]},
+            "N2": {"kind": "evidence", "at": [2]},
+        },
+        "edges": [
+            {"from_id": "N1", "to_id": "C001", "relation": "supports", "at": [1]},
+            {"from_id": "N2", "to_id": "C001", "relation": "supports", "at": [2]},
+        ],
+    }
+    cases = list_cases(argument, positions)
+    assert not any(c["kind"] == "one_slide" for c in cases)
