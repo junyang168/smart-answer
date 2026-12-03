@@ -378,14 +378,16 @@ def test_jev_recovers_only_the_confirmed_adjacent_repeat(case):
 
 
 def test_a_conclusion_written_as_its_sentence_text_is_read_as_that_sentence():
-    """U13: the planner wrote the sentence where its ID belongs."""
+    """U13/U15: the planner wrote the sentence text where its ID belongs."""
     from backend.pipeline import chapter_slide_arguments as A
 
     source = [{"id": "S0001", "text": "前言。"}, {"id": "S0002", "text": "耶穌不是靠鬼王趕鬼。"}]
-    route = {"conclusion": "c", "inference": "i", "reason": "r", "source_sentences": ["S0002"],
+    route = {"conclusion": "c", "inference": "i", "reason": "r",
+             "source_sentences": ["前言。", "耶穌不是靠鬼王趕鬼。"],
              "conclusion_sentence": "耶穌不是靠鬼王趕鬼。"}
     [checked] = A.validate([route], source)
     assert checked["conclusion_sentence"] == "S0002"
+    assert checked["source_sentences"] == ["S0001", "S0002"]
     # A text that matches no single source line stays an error.
     try:
         A.validate([{**route, "conclusion_sentence": "別的話。"}], source)
