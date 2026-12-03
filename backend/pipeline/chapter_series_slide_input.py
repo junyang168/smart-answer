@@ -159,12 +159,14 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
             last = max(max(span) for _, span in leaves.values())
             t0 = sentences[first - 1].get("start")
             t1 = sentences[last - 1].get("end")
-            if not (isinstance(t0, (int, float)) and isinstance(t1, (int, float)) and t1 - t0 > 300.0):
+            listed = len(set(leaves) & examples) >= 2
+            too_long = isinstance(t0, (int, float)) and isinstance(t1, (int, float)) and t1 - t0 > 300.0
+            if not too_long and (listed or (len(leaves) <= 6 and last - first <= 50)):
                 cases.append({
                     "kind": "one_slide", "owner": "argument", "node": parent,
                     "from": positions[first], "to": positions[last],
                     "from_text": sentences[first - 1]["text"], "to_text": sentences[last - 1]["text"],
-                    **({"listed": True} if len(set(leaves) & examples) >= 2 else {}),
+                    **({"listed": True} if listed else {}),
                     "why": f"{parent} 底下的 {len(leaves)} 項各自沒有下層論證，留在同一張，隨原聲逐條顯示。",
                 })
         # The screen must change where each of several parallel examples starts (U02's
