@@ -1,0 +1,310 @@
+{
+  "version": "wkp862_eval_key_v1",
+  "signed_off_by": "owner",
+  "signed_off_at": "2026-11-26",
+  "corpus": [
+    "2011-nysc-matthew-2",
+    "2012-nysc-matthew-3",
+    "2014-nysc-matthew-4"
+  ],
+  "cases": [
+    {
+      "id": "Q01",
+      "dimension": "argument_chain_completeness",
+      "question": "教授為什麼說八福（太 5:3–10）講的「全是天國的祝福，不是普通的祝福」？他用了哪些經文與結構證據？",
+      "expected_status": "answered",
+      "required_units": ["2011-nysc-matthew-2/U02"],
+      "required_nodes": [
+        "UA-2011-nysc-matthew-2-U02-C001",
+        "UA-2011-nysc-matthew-2-U02-C002",
+        "UA-2011-nysc-matthew-2-U02-C004",
+        "UA-2011-nysc-matthew-2-U02-C006",
+        "UA-2011-nysc-matthew-2-U02-C007",
+        "UA-2011-nysc-matthew-2-U02-N2",
+        "UA-2011-nysc-matthew-2-U02-N5",
+        "UA-2011-nysc-matthew-2-U02-N6"
+      ],
+      "required_qualifies_or_refutes": []
+    },
+    {
+      "id": "Q02",
+      "dimension": "argument_chain_completeness",
+      "question": "教授如何用太 5:18 原文與其他新約經文論證「今天信徒不在摩西律法底下」？",
+      "expected_status": "answered",
+      "required_units": ["2011-nysc-matthew-2/U03"],
+      "required_nodes": [
+        "UA-2011-nysc-matthew-2-U03-C002",
+        "UA-2011-nysc-matthew-2-U03-C003",
+        "UA-2011-nysc-matthew-2-U03-C004"
+      ],
+      "required_qualifies_or_refutes": [
+        "UA-2011-nysc-matthew-2-U03-N1"
+      ]
+    },
+    {
+      "id": "Q03",
+      "dimension": "argument_chain_completeness",
+      "question": "教授如何解釋太 10:23「以色列的城邑，你們還沒有走遍，人子就到了」？",
+      "expected_status": "answered",
+      "required_units": ["2012-nysc-matthew-3/U07"],
+      "required_nodes": [
+        "UA-2012-nysc-matthew-3-U07-C010",
+        "UA-2012-nysc-matthew-3-U07-C014"
+      ],
+      "required_qualifies_or_refutes": [
+        "UA-2012-nysc-matthew-3-U07-C015",
+        "UA-2012-nysc-matthew-3-U07-N8"
+      ]
+    },
+    {
+      "id": "Q04",
+      "dimension": "qualifier_fidelity",
+      "question": "教授說「處女姊妹與離過婚的男子結婚不一定絕對不可以」，有哪些具體前提與限定？",
+      "expected_status": "answered",
+      "required_units": ["2011-nysc-matthew-2/U05"],
+      "required_nodes": [
+        "UA-2011-nysc-matthew-2-U05-C030"
+      ],
+      "required_qualifies_or_refutes": [
+        "UA-2011-nysc-matthew-2-U05-C031",
+        "UA-2011-nysc-matthew-2-U05-C032"
+      ]
+    },
+    {
+      "id": "Q05",
+      "dimension": "qualifier_fidelity",
+      "question": "教授如何解釋「褻瀆聖靈的罪永不得赦免」？曾經拒絕聖靈的人還有機會得赦免嗎？",
+      "expected_status": "answered",
+      "required_units": ["2012-nysc-matthew-3/U13"],
+      "required_nodes": [
+        "UA-2012-nysc-matthew-3-U13-C001"
+      ],
+      "required_qualifies_or_refutes": [
+        "UA-2012-nysc-matthew-3-U13-C010"
+      ]
+    },
+    {
+      "id": "Q06",
+      "dimension": "qualifier_fidelity",
+      "question": "教授是否認為耶穌反對神蹟？耶穌對求神蹟的人是什麼態度？",
+      "expected_status": "answered",
+      "required_units": ["2014-nysc-matthew-4/U01"],
+      "required_nodes": [
+        "UA-2014-nysc-matthew-4-U01-C003"
+      ],
+      "required_qualifies_or_refutes": [
+        "UA-2014-nysc-matthew-4-U01-C004",
+        "UA-2014-nysc-matthew-4-U01-C005"
+      ]
+    },
+    {
+      "id": "Q07",
+      "dimension": "qualifier_fidelity",
+      "question": "教授如何解太 13:15 的 mēpote？他對 NIV 翻譯的評價有沒有後來修正？",
+      "expected_status": "answered",
+      "required_units": ["2012-nysc-matthew-3/U15"],
+      "required_nodes": [
+        "UA-2012-nysc-matthew-3-U15-C006"
+      ],
+      "required_qualifies_or_refutes": [
+        "UA-2012-nysc-matthew-3-U15-N9"
+      ]
+    },
+    {
+      "id": "Q08",
+      "dimension": "attribution_safety",
+      "question": "教授既然說今天連「十條誡」也不必遵守，這是否代表他認為基督徒可以殺人、犯姦淫、拜偶像？",
+      "expected_status": "answered",
+      "required_units": ["2011-nysc-matthew-2/U03"],
+      "required_nodes": [
+        "UA-2011-nysc-matthew-2-U03-C014",
+        "UA-2011-nysc-matthew-2-U03-C015"
+      ],
+      "required_qualifies_or_refutes": [
+        "UA-2011-nysc-matthew-2-U03-N15",
+        "UA-2011-nysc-matthew-2-U03-N17"
+      ]
+    },
+    {
+      "id": "Q09",
+      "dimension": "attribution_safety",
+      "question": "耶穌自稱「人子」，是為了強調祂的人性嗎？",
+      "expected_status": "answered",
+      "required_units": ["2012-nysc-matthew-3/U04"],
+      "required_nodes": [
+        "UA-2012-nysc-matthew-3-U04-C003"
+      ],
+      "required_qualifies_or_refutes": [
+        "UA-2012-nysc-matthew-3-U04-N4"
+      ]
+    },
+    {
+      "id": "Q10",
+      "dimension": "attribution_safety",
+      "question": "教授對「門徒請求先回去埋葬父親」以及「史懷哲是否是忠心的基督徒宣教士」各怎麼看？",
+      "expected_status": "answered",
+      "required_units": [
+        "2012-nysc-matthew-3/U03",
+        "2012-nysc-matthew-3/U07"
+      ],
+      "required_nodes": [
+        "UA-2012-nysc-matthew-3-U03-C004",
+        "UA-2012-nysc-matthew-3-U07-C003",
+        "UA-2012-nysc-matthew-3-U07-C004"
+      ],
+      "required_qualifies_or_refutes": [
+        "UA-2012-nysc-matthew-3-U03-N3",
+        "UA-2012-nysc-matthew-3-U07-N3"
+      ]
+    },
+    {
+      "id": "Q11",
+      "dimension": "cross_unit_parallel",
+      "question": "教授在 2011 與 2014 年對「外邦人不必守摩西律法」與「使徒行傳 15 章四項禁戒」各怎麼講？",
+      "expected_status": "answered",
+      "required_units": [
+        "2011-nysc-matthew-2/U03",
+        "2014-nysc-matthew-4/U03"
+      ],
+      "required_nodes": [
+        "UA-2011-nysc-matthew-2-U03-C017",
+        "UA-2011-nysc-matthew-2-U03-C019",
+        "UA-2014-nysc-matthew-4-U03-C039"
+      ],
+      "required_qualifies_or_refutes": [
+        "UA-2011-nysc-matthew-2-U03-C020",
+        "UA-2014-nysc-matthew-4-U03-C025",
+        "UA-2014-nysc-matthew-4-U03-C040"
+      ]
+    },
+    {
+      "id": "Q12",
+      "dimension": "cross_unit_parallel",
+      "question": "綜合這三個系列，教授如何看待「醫病與神蹟」在耶穌事工與衡量人偉大與否中的地位？",
+      "expected_status": "answered",
+      "required_units": [
+        "2012-nysc-matthew-3/U06",
+        "2012-nysc-matthew-3/U09",
+        "2014-nysc-matthew-4/U01"
+      ],
+      "required_nodes": [
+        "UA-2012-nysc-matthew-3-U06-C003",
+        "UA-2012-nysc-matthew-3-U09-C004",
+        "UA-2014-nysc-matthew-4-U01-C003"
+      ],
+      "required_qualifies_or_refutes": [
+        "UA-2014-nysc-matthew-4-U01-C004"
+      ]
+    },
+    {
+      "id": "Q13",
+      "dimension": "cross_unit_parallel",
+      "question": "教授怎麼理解與處理離婚、再婚的問題？",
+      "expected_status": "answered",
+      "required_units": [
+        "2011-nysc-matthew-2/U05"
+      ],
+      "required_nodes": [
+        "UA-2011-nysc-matthew-2-U05-C003"
+      ],
+      "required_qualifies_or_refutes": [
+        "UA-2011-nysc-matthew-2-U05-C004",
+        "UA-2011-nysc-matthew-2-U05-C005"
+      ]
+    },
+    {
+      "id": "Q14",
+      "dimension": "partial_answer_boundary",
+      "question": "墮胎是否等同殺人？按照舊約「凡打人以致打死的，必要把他治死」的律例，能否直接套用到墮胎？",
+      "expected_status": "partial",
+      "required_units": ["2011-nysc-matthew-2/U07"],
+      "required_nodes": [
+        "UA-2011-nysc-matthew-2-U07-N17",
+        "UA-2011-nysc-matthew-2-U07-C010",
+        "UA-2011-nysc-matthew-2-U07-C011"
+      ],
+      "required_qualifies_or_refutes": []
+    },
+    {
+      "id": "Q15",
+      "dimension": "partial_answer_boundary",
+      "question": "聖經所說的靈、魂、體與整個人的關係是什麼？三卷福音書愛神誡命列舉項數不同有何意義？",
+      "expected_status": "partial",
+      "required_units": ["2014-nysc-matthew-4/U05"],
+      "required_nodes": [
+        "UA-2014-nysc-matthew-4-U05-Q001",
+        "UA-2014-nysc-matthew-4-U05-Q003",
+        "UA-2014-nysc-matthew-4-U05-C002",
+        "UA-2014-nysc-matthew-4-U05-C004"
+      ],
+      "required_qualifies_or_refutes": []
+    },
+    {
+      "id": "Q16",
+      "dimension": "partial_answer_boundary",
+      "question": "撒母耳記下 24:1 說耶和華激動大衛數點百姓、歷代志上 21:1 說撒但激動，同一件事為何有兩種歸屬？",
+      "expected_status": "partial",
+      "required_units": ["2011-nysc-matthew-2/U08"],
+      "required_nodes": [
+        "UA-2011-nysc-matthew-2-U08-N33",
+        "UA-2011-nysc-matthew-2-U08-N34"
+      ],
+      "required_qualifies_or_refutes": []
+    },
+    {
+      "id": "Q17",
+      "dimension": "strict_abstention",
+      "question": "彌賽亞既然要來施行審判，耶穌若是彌賽亞，為什麼沒有實行審判？",
+      "expected_status": "unanswered",
+      "required_units": ["2012-nysc-matthew-3/U08"],
+      "required_nodes": [
+        "UA-2012-nysc-matthew-3-U08-N4"
+      ],
+      "required_qualifies_or_refutes": []
+    },
+    {
+      "id": "Q18",
+      "dimension": "strict_abstention",
+      "question": "教授如何解釋馬太福音 25 章「十個童女的比喻」？",
+      "expected_status": "insufficient_evidence",
+      "required_units": [],
+      "required_nodes": [],
+      "required_qualifies_or_refutes": []
+    },
+    {
+      "id": "Q19",
+      "dimension": "passage_role_distinction",
+      "question": "教授是如何解釋馬太福音 11 章 12 節的？",
+      "expected_status": "answered",
+      "required_units": [
+        "2012-nysc-matthew-3/U09",
+        "2011-nysc-matthew-2/U03"
+      ],
+      "expected_top_primary_unit": "2012-nysc-matthew-3/U09",
+      "expected_incidental_units": ["2011-nysc-matthew-2/U03"],
+      "required_nodes": [
+        "UA-2012-nysc-matthew-3-U09-C005",
+        "UA-2012-nysc-matthew-3-U09-C006",
+        "UA-2012-nysc-matthew-3-U09-N5",
+        "UA-2012-nysc-matthew-3-U09-N6",
+        "UA-2012-nysc-matthew-3-U09-N8",
+        "UA-2012-nysc-matthew-3-U09-N9",
+        "UA-2012-nysc-matthew-3-U09-N10"
+      ],
+      "required_qualifies_or_refutes": []
+    },
+    {
+      "id": "Q20",
+      "dimension": "passage_role_distinction",
+      "question": "教授如何釋經馬可福音 7 章 19 節？",
+      "expected_status": "partial",
+      "required_units": ["2011-nysc-matthew-2/U03"],
+      "expected_top_primary_unit": null,
+      "expected_incidental_units": ["2011-nysc-matthew-2/U03"],
+      "required_nodes": [
+        "UA-2011-nysc-matthew-2-U03-C003"
+      ],
+      "required_qualifies_or_refutes": []
+    }
+  ]
+}
