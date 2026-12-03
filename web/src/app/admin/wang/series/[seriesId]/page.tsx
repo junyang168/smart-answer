@@ -22,13 +22,182 @@ type UnitRow = {
   ruling: { verdict: "approved" | "needs_revision"; note: string; at: string } | null;
 };
 
+type Words = { text: string; lecture: string; start_ms: number | null; unit: string | null };
+type SeriesEdge = {
+  from_id: string;
+  to_id: string;
+  relation: string;
+  reason: string;
+  attribution: "explicit" | "editorial";
+  words: Words[];
+  unit: string | null;
+  statement: string;
+  check: { verdict: "holds" | "weak" | "wrong"; detail: string; judge: string } | null;
+};
+type SeriesArgument = {
+  status: string;
+  question: { statement: string; existing_claim: string; words: Words[] };
+  nodes: Record<string, { statement: string; kind: "answer" | "refutation"; existing_claim: string; words: Words[] }>;
+  edges: SeriesEdge[];
+  stale_units: string[];
+  verified: boolean;
+  store?: { change_set_id: string | null; matches_file: boolean; error?: boolean };
+  theme?: { id: string; source: "unit_question" | "his_words" | "editorial"; ref: string; units: string[];
+            parts: { id: string; question: string; units: string[] }[] } | null;
+};
+
 type SeriesDetail = {
   id: string;
   title: string;
   lectures: { lecture: string; label: string; title: string }[];
   units: UnitRow[];
   non_argument_shells: { pk: string; reason: string }[];
+  series_argument: SeriesArgument | null;
+  theme_arguments?: SeriesArgument[];
 };
+
+function clock(ms: number | null) {
+  if (ms == null) return "";
+  const t = Math.floor(ms / 1000);
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+}
+
+function HisWords({ words }: { words: Words[] }) {
+  if (!words.length) return null;
+  return (
+    <details className="mt-1 text-xs text-slate-500">
+      <summary className="cursor-pointer select-none">他的原話</summary>
+      <ul className="mt-1 space-y-1 border-l-2 border-slate-200 pl-3">
+        {words.map((w, i) => (
+          <li key={i}>
+            <span className="text-slate-400">{w.lecture} {clock(w.start_ms)}</span> {w.text}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function ClaimLink({ seriesId, claimRef, unitNo }: { seriesId: string; claimRef: string; unitNo: Record<string, number> }) {
+  const [unit, local] = claimRef.split("/");
+  return (
+    <Link prefetch={false}
+      href={`/admin/wang/series/${encodeURIComponent(seriesId)}/${encodeURIComponent(unit)}?node=${encodeURIComponent(local)}`}
+      className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-200"
+    >
+      單元 {unitNo[unit] ?? unit} · {local}
+    </Link>
+  );
+}
+
+function EdgeBadges({ e }: { e: SeriesEdge }) {
+  return (
+    <>
+      <span className={`rounded px-1.5 py-0.5 text-xs ${e.attribution === "explicit" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
+        {e.attribution === "explicit" ? "他親口連的" : "編輯歸納"}
+      </span>
+      {e.check && e.check.verdict !== "holds" && (
+        <span title={e.check.detail} className={`rounded px-1.5 py-0.5 text-xs ${e.check.verdict === "wrong" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}`}>
+          核查：{e.check.verdict === "wrong" ? "不成立" : "偏弱"}
+        </span>
+      )}
+    </>
+  );
+}
+
+function SeriesNode({ id, arg, seriesId, unitNo, depth }: {
+  id: string; arg: SeriesArgument; seriesId: string; unitNo: Record<string, number>; depth: number;
+}) {
+  const node = arg.nodes[id];
+  const incoming = arg.edges.filter((e) => e.to_id === id);
+  return (
+    <div className={depth ? "mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3" : "mt-3"}>
+      <div className="flex flex-wrap items-start gap-2">
+        <span className={`shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold ${node.kind === "answer" ? "bg-indigo-600 text-white" : "bg-amber-100 text-amber-900"}`}>
+          {node.kind === "answer" ? "回答" : "反駁"}
+        </span>
+        <span className="min-w-0 flex-1 font-medium text-slate-900">{node.statement}</span>
+        {node.existing_claim && <ClaimLink seriesId={seriesId} claimRef={node.existing_claim} unitNo={unitNo} />}
+      </div>
+      <HisWords words={node.words} />
+      {incoming.length > 0 && (
+        <ul className="mt-2 space-y-2">
+          {incoming.map((e) =>
+            arg.nodes[e.from_id] ? (
+              <li key={e.from_id}>
+                <SeriesNode id={e.from_id} arg={arg} seriesId={seriesId} unitNo={unitNo} depth={depth + 1} />
+                <p className="mt-1 pl-3 text-xs text-slate-500">→ {e.reason} <EdgeBadges e={e} /></p>
+              </li>
+            ) : (
+              <li key={e.from_id} className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <div className="flex flex-wrap items-start gap-2">
+                  <ClaimLink seriesId={seriesId} claimRef={e.from_id} unitNo={unitNo} />
+                  <span className="min-w-0 flex-1 text-sm text-slate-800">{e.statement}</span>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">→ {e.reason} <EdgeBadges e={e} /></p>
+                <HisWords words={e.words} />
+              </li>
+            ),
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function SeriesArgumentPanel({ arg, seriesId, unitNo }: { arg: SeriesArgument; seriesId: string; unitNo: Record<string, number> }) {
+  const answers = arg.edges.filter((e) => e.to_id === "Q" && arg.nodes[e.from_id]).map((e) => e.from_id);
+  const checked = arg.edges.filter((e) => e.check).length;
+  const flagged = arg.edges.filter((e) => e.check && e.check.verdict !== "holds").length;
+  return (
+    <section id={arg.theme ? `theme-${arg.theme.id}` : "series-argument"}
+      className="mt-6 scroll-mt-4 rounded-xl border border-indigo-200 bg-white p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-bold text-slate-900">{arg.theme ? "主題論證" : "整個系列的論證"}</h2>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {arg.store?.change_set_id && arg.store.matches_file ? (
+            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700" title={arg.store.change_set_id}>已入庫（候選）</span>
+          ) : arg.store?.change_set_id ? (
+            <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800" title={arg.store.change_set_id}>入庫的是舊版</span>
+          ) : (
+            <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 font-medium text-indigo-700">待入庫</span>
+          )}
+          {arg.verified ? (
+            <span className={`rounded-full px-2.5 py-0.5 ${flagged ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-700"}`}>
+              關係核查 {checked - flagged}/{checked} 成立
+            </span>
+          ) : (
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-500">關係未核查</span>
+          )}
+          {arg.stale_units.length > 0 && (
+            <span className="rounded-full bg-rose-50 px-2.5 py-0.5 font-medium text-rose-700">
+              依據的單元已更新：{arg.stale_units.map((u) => `單元 ${unitNo[u] ?? u}`).join("、")}
+            </span>
+          )}
+        </div>
+      </div>
+      {arg.theme ? (
+        <p className="mt-1 text-xs text-slate-500">
+          幾個單元共同回答的一個問題：{arg.theme.units.map((u) => `單元 ${unitNo[u] ?? u}`).join("、")}。
+          問題{arg.theme.source === "editorial" ? "是編輯歸納的，不是他的原話" : "出自他在單元裡的話"}。點單元標籤可打開那一條 Claim。
+        </p>
+      ) : (
+        <p className="mt-1 text-xs text-slate-500">跨單元的 Claim 與各單元 Claim 的連接。點單元標籤可打開那一條 Claim。</p>
+      )}
+      <div className="mt-3 rounded-lg bg-indigo-50 p-3">
+        <div className="flex flex-wrap items-start gap-2">
+          <span className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-xs font-semibold text-indigo-800">問題</span>
+          <span className="min-w-0 flex-1 font-semibold text-slate-900">{arg.question.statement}</span>
+          {arg.question.existing_claim && <ClaimLink seriesId={seriesId} claimRef={arg.question.existing_claim} unitNo={unitNo} />}
+        </div>
+        <HisWords words={arg.question.words} />
+      </div>
+      {answers.map((id) => (
+        <SeriesNode key={id} id={id} arg={arg} seriesId={seriesId} unitNo={unitNo} depth={0} />
+      ))}
+    </section>
+  );
+}
 
 export default function SeriesDetailPage() {
   const params = useParams<{ seriesId: string }>();
@@ -49,13 +218,29 @@ export default function SeriesDetailPage() {
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-6 pb-20">
-      <Link href="/admin/wang/series" className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+      <Link prefetch={false} href="/admin/wang/series" className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />所有系列
       </Link>
       <h1 className="mt-2 text-2xl font-bold text-slate-900">{series.title}</h1>
       <p className="mt-1 text-sm text-slate-600">
         共 {series.lectures.length} 講，切分為 {series.units.length} 個無重疊邏輯單元。點進已生成的單元可逐點核對原話、聽錄音並做人工驗收。
       </p>
+
+      {series.series_argument && (
+        <SeriesArgumentPanel
+          arg={series.series_argument}
+          seriesId={series.id}
+          unitNo={Object.fromEntries(series.units.map((u, i) => [u.unit_id, i + 1]))}
+        />
+      )}
+      {(series.theme_arguments ?? []).map((arg) => (
+        <SeriesArgumentPanel
+          key={arg.theme?.id}
+          arg={arg}
+          seriesId={series.id}
+          unitNo={Object.fromEntries(series.units.map((u, i) => [u.unit_id, i + 1]))}
+        />
+      ))}
 
       <ul className="mt-6 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
         {series.units.map((u, idx) => {
@@ -116,7 +301,7 @@ export default function SeriesDetailPage() {
           return (
             <li key={u.unit_id}>
               {u.ready ? (
-                <Link href={`/admin/wang/series/${encodeURIComponent(series.id)}/${encodeURIComponent(u.unit_id)}`} className="block hover:bg-slate-50">
+                <Link prefetch={false} href={`/admin/wang/series/${encodeURIComponent(series.id)}/${encodeURIComponent(u.unit_id)}`} className="block hover:bg-slate-50">
                   {content}
                 </Link>
               ) : (

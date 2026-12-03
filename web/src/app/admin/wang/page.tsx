@@ -30,8 +30,9 @@ function when(at: string | null): string {
 // cannot settle, and the final review before publishing (solution
 // architecture §5). This page lists those and nothing else.
 export default async function WangInboxPage() {
-  const payload = await backendJson<{ items: InboxItem[] }>("/admin/wang/inbox");
+  const payload = await backendJson<{ items: InboxItem[]; cvp_disputes_paused?: boolean }>("/admin/wang/inbox");
   const items = payload?.items ?? [];
+  const cvpPaused = payload?.cvp_disputes_paused === true;
   return (
     <main>
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
@@ -46,15 +47,22 @@ export default async function WangInboxPage() {
         <p className="text-sm font-semibold text-slate-500">{items.length} 件</p>
       </header>
 
+      {cvpPaused && (
+        <p className="mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          观点争议暂未查询，不计入此处待办；可到「运行 → 管理运行」查看。
+        </p>
+      )}
+
       {items.length === 0 ? (
         <div className="mt-8 flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-emerald-900">
-          <CheckCircle2 className="h-5 w-5" aria-hidden="true" />现在没有等人决定的事。
+          <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+          {cvpPaused ? "已查询的项目中，没有待处理事项。" : "现在没有等人决定的事。"}
         </div>
       ) : (
         <ul className="mt-6 divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white">
           {items.map((item) => (
             <li key={`${item.kind}-${item.href}`}>
-              <Link href={item.href} className="group flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-4 transition hover:bg-slate-50">
+              <Link href={item.href} prefetch={false} className="group flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-4 transition hover:bg-slate-50">
                 <span className="w-12 shrink-0 rounded-full bg-slate-100 px-2 py-1 text-center text-xs font-bold text-slate-600">{item.line}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block font-bold text-slate-950">{item.title}</span>

@@ -2,7 +2,9 @@
 
 import re
 
-from backend.api.scripture import parse_reference, slide_reference_slugs, spoken_references
+from backend.api.scripture import (
+    _BARE_VERSE_PATTERN, chinese_number, parse_reference, slide_reference_slugs, spoken_references,
+)
 from backend.pipeline.chapter_slide_eval import Bible, _bigrams, reads_scripture
 from backend.pipeline.chapter_slides import scripture_covers
 
@@ -15,7 +17,34 @@ def _related(left, right):
     return scripture_covers(a, b) or scripture_covers(b, a)
 
 
-def _readings_for_slide(slide, source, wanted, confirmed, bible, ask):
+def _same_chapter(left, right):
+    """He reads 13:13–15 in a row: the sentence that starts 13:13 may also start 13:15 (U15 lecture 3)."""
+    a, b = parse_reference(left), parse_reference(right)
+    return bool(a and b and (a["slug"], a["chapter"]) == (b["slug"], b["chapter"]))
+
+
+def bare_verse_slugs(text: str, known) -> set[str]:
+    """「二十三節」 said alone, in a slide whose cited verses all sit in one chapter, is that chapter's verse.
+
+    U15 lecture 2: 「二十三節……『有耳可聽的，就應當聽！』」 was placed as Mark 4:9, whose words
+    differ only by 「耶穌又說」, because a sentence on its own names no book or chapter."""
+    chapters = set()
+    for slug in known:
+        ref = parse_reference(slug)
+        if not ref:
+            return set()
+        chapters.add((ref["slug"], ref["chapter"]))
+    if len(chapters) != 1:
+        return set()
+    ((book, chapter),) = chapters
+    found = set()
+    for match in _BARE_VERSE_PATTERN.finditer(text or ""):
+        if (verse := chinese_number(match.group("verse"))):
+            found.add(f"{book}-{chapter}-{verse}")
+    return found
+
+
+def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=None):
     known = wanted | {slug for _, slug in confirmed}
     placements = set(confirmed)
     found = {slug for _, slug in confirmed}
@@ -25,6 +54,7 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask):
     previous = set()
     for sid, text in source.items():
         said = [slug for _, slug in spoken_references(_SPOKEN_FILLER.sub("", text))]
+        said += sorted(bare_verse_slugs(text, known))
         explicit[sid] = {slug for slug in known if any(_related(slug, ref) for ref in said)}
         quoted = _QUOTED_WORDS.findall(text)
         matches[sid] = {slug for slug in known if reads_scripture(text, slug, bible)
@@ -51,8 +81,8 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask):
                             "若跨句引用，可以讀相鄰句。只報章節、一般轉述、繼續同一處或誦讀另一節均不算開始。",
             "criteria": {"start": "開始讀這一處經文", "other": "沒有開始讀這一處", "uncertain": "不能確定"}}
         for slug in sorted(pending) for sid in source
-        if (not explicit[sid] or slug in explicit[sid]) and
-           (not matches[sid] or any(_related(slug, ref) for ref in matches[sid]))
+        if (not explicit[sid] or slug in explicit[sid] or any(_same_chapter(slug, ref) for ref in explicit[sid])) and
+           (not matches[sid] or any(_related(slug, ref) or _same_chapter(slug, ref) for ref in matches[sid]))
     }
     answers = {}
     if questions:
@@ -66,7 +96,13 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask):
     for slug in sorted(pending):
         candidates = [sid for sid in source if answers.get(f"{slug}:{sid}") == "start"]
         if not candidates:
-            problems.append(f"{slide['title']}：無法定位 {slug} 的實際朗讀")
+            # A cited passage he never reads (U02: 「教訓人又醫治百姓諸般的病症」 borrows 4:23's
+            # words to sum up 8–9) is not shown. With `unplaced`, report it instead of
+            # rejecting the slides; the eval still checks every reading he does make is shown.
+            if unplaced is None:
+                problems.append(f"{slide['title']}：無法定位 {slug} 的實際朗讀")
+            else:
+                unplaced.append(f"{slide['title']}：{slug} 沒有定位到朗讀，未顯示")
             continue
         # One candidate is enough to place the first reading. Playback's
         # existing re-read detection handles repeats of that verse.
@@ -75,7 +111,7 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask):
     return placements, problems
 
 
-def locate_readings(raw, lines, verified, ask, *, bible=None):
+def locate_readings(raw, lines, verified, ask, *, bible=None, unplaced=None):
     """Keep recorded readings and find distinct occurrences inside each slide."""
     bible = bible or Bible()
     positions = {line["id"]: i for i, line in enumerate(lines)}
@@ -95,7 +131,7 @@ def locate_readings(raw, lines, verified, ask, *, bible=None):
                 problems.append(f"{slide['title']}：經文出處讀不出來（{item.get('ref')}）")
             wanted.update(refs)
         confirmed = {(sid, slug) for sid, slug in placements if sid in source}
-        readings, unresolved = _readings_for_slide(slide, source, wanted, confirmed, bible, ask)
+        readings, unresolved = _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced)
         placements.update(readings)
         problems.extend(unresolved)
     return [{"sentence": sid, "slug": slug} for sid, slug in sorted(placements)], problems

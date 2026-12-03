@@ -1,7 +1,9 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { SlideDetail } from "./SlideDetail";
 import { ReviewTextDiff } from "./ReviewTextDiff";
+import { ReviewVideoFrame } from "./ReviewVideoFrame";
 import { pendingTimingIds } from "./review-timing";
 import {
   SubtitleSuggestions,
@@ -12,9 +14,9 @@ import { betaEditorDestination } from "./review-entry";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Options } from "easymde";
 import type { Editor as CodeMirrorEditor } from "codemirror";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import { remarkEditorialSoftDeletion } from "./editorial-markdown";
 import remarkGfm from "remark-gfm";
-import { editOcrText, ocrText } from "./review-ocr-text";
 import {
   toggleParagraphPlayback,
   prepareParagraphPlayback,
@@ -26,6 +28,8 @@ import {
   scrollToReviewParagraph,
 } from "./review-navigation";
 import { documentVersion, recoverTransportVersion } from "./review-version";
+import { onlyLegacyIssueDecisions, safeIssueRecovery } from "./review-issue-recovery";
+import { sourceHoldPresentation } from "./review-source-hold";
 import { reviewEditorHistoryEvents } from "./review-editor-history";
 import {
   FastForward,
@@ -47,6 +51,7 @@ const MarkdownEditor = dynamic(() => import("react-simplemde-editor"), {
 });
 type Operation = { kind: string; id?: string; [key: string]: unknown };
 type Row = { index: string; text: string; type: string };
+type ScriptureReference = { event_id: string; before_paragraph_id: string; time_ms: number; href: string; markdown?: string | null; markdown_status?: string };
 type Group = {
   id: string;
   member_ids: string[];
@@ -59,9 +64,28 @@ type Group = {
 type Asset = {
   visible_text: string;
   image_sha256: string;
-  content: { text_regions: { id: string; text: string }[] };
+  content: { text_regions: { id: string; text: string }[] } | null;
+  source_material?: {
+    kind: string; input_form: string;
+    bbox_space?: string;
+    human_review: null | {status: string; questions: {bbox: number[]; quote: string; reason: string; impact: string}[]};
+    material_sha256?: string;
+    markdown: null | { verified: string | null; draft: { markdown: string }; reviewed: { markdown: string; changes: { before: string; after: string; reason: string }[] } };
+    uncertainties: { bbox: number[]; quote: string; reason: string; impact: string }[];
+  };
+  manual_resolution?: {decision: string; markdown: string};
+  source_material_sha256?: string;
   svg_review_status: string;
+  svg_path?: string;
+  fidelity_review?: {
+    status: string;
+    repaired: boolean;
+    issues: string[];
+    summary: string;
+    before_text?: string;
+  };
 };
+type SlideReviewStatus = Record<string, { status: string; sha256: string; reason: string }>;
 type Decision = { decision: string; sha256: string; actor: string };
 type Verse = { book: string; chapter_verse: string; text: string };
 type Metadata = {
@@ -71,6 +95,8 @@ type Metadata = {
   core_bible_verse?: Verse[];
 };
 type Context = {
+  source_video_sha256?: string;
+  transcript_refinement?: { applied: number; checked: number; issues: { id: string; paragraph_id: string; old: string; reason: string; status: string }[] };
   source_notices?: { start_ms: number; end_ms: number; note: string; paragraph_ids: string[]; status: string }[];
   speaker_attribution?: {
     pipeline_release?: string;
@@ -87,9 +113,11 @@ type Context = {
   media_mime_type?: string;
   timing_quality?: {
     status: string;
-    source_holds?: Record<string, unknown>;
+    source_holds?: Record<string, { reason?: string; [key: string]: unknown }>;
     paragraph_states?: Record<string, { status: string }>;
   } | null;
+  legacy_timeline_sha256?: string;
+  legacy_media_filename?: string;
   revision: number;
   paragraph_bindings: Record<
     string,
@@ -125,15 +153,21 @@ type Document = {
   published: boolean;
   paragraph_shas: Record<string, string>;
   group_shas: Record<string, string>;
+  slide_review_status?: SlideReviewStatus;
+  slide_explanation_index?: Record<string, string[]>;
 };
 type Receipt = {
   version: string;
   revision: number;
   paragraph_shas: Record<string, string>;
   group_shas: Record<string, string>;
+  slide_review_status?: SlideReviewStatus;
+  slide_explanation_index?: Record<string, string[]>;
   reviews: Record<string, Decision>;
+  visual_assets?: Context["visual_assets"];
   paragraph_bindings?: Context["paragraph_bindings"];
   timing_quality?: Context["timing_quality"];
+  transcript_refinement?: Context["transcript_refinement"];
 };
 type Packet = {
   operation_id: string;
@@ -221,6 +255,7 @@ async function draftStorage(
   }
 }
 const stamp = (ms: number) => {
+  if (!Number.isFinite(ms)) return "—";
   const sec = Math.floor(ms / 1000);
   return `${Math.floor(sec / 3600)
     .toString()
@@ -338,12 +373,30 @@ function TranscriptProofreader({
   const [doc, setDoc] = useState(initial);
   const current = useRef(initial);
   const reviewHeader = useRef<HTMLElement>(null);
-  const [navigationTarget, setNavigationTarget] = useState<{ id: string }>();
+  const [navigationTarget, setNavigationTarget] = useState<{ id: string; slide?: boolean }>();
   const [selected, setSelected] = useState(
-    initial.script.find((p) => p.type !== "subtitle")?.index || "",
+    initial.script.find((p) => p.type !== "subtitle" && p.type !== "comment")?.index || "",
   );
   const [activeGroup, setActiveGroup] = useState<SlideInspection>();
-  const [peekSlide, setPeekSlide] = useState<string>();
+  const [inlineSlideOpen, setInlineSlideOpen] = useState(false);
+  const [showScripture, setShowScripture] = useState(false);
+  const [scriptureReferences, setScriptureReferences] = useState<ScriptureReference[]>([]);
+  const [scriptureLoading, setScriptureLoading] = useState(false);
+  const [scriptureError, setScriptureError] = useState("");
+  const [scriptureRetry, setScriptureRetry] = useState(0);
+  useEffect(() => {
+    try { setShowScripture(localStorage.getItem("transcript-editor:show-scripture") === "1"); } catch { /* Optional preference. */ }
+  }, []);
+  useEffect(() => {
+    if (!showScripture) return;
+    let cancelled = false;
+    setScriptureLoading(true); setScriptureError(""); setScriptureReferences([]);
+    request<{references: ScriptureReference[]}>(base + "/scripture_references")
+      .then((value) => { if (!cancelled) setScriptureReferences(value.references); })
+      .catch((error) => { if (!cancelled) setScriptureError((error as Error).message); })
+      .finally(() => { if (!cancelled) setScriptureLoading(false); });
+    return () => { cancelled = true; };
+  }, [base, showScripture, doc.context.source_video_sha256, scriptureRetry]);
   const [baseline, setBaseline] = useState<Row[] | null>(null);
   const [status, setStatus] = useState("已自動儲存");
   const [failure, setFailure] = useState("");
@@ -360,6 +413,9 @@ function TranscriptProofreader({
   const [metadataOpen, setMetadataOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileMediaOpen, setMobileMediaOpen] = useState(false);
+  const [smallVideoClosed, setSmallVideoClosed] = useState(false);
+  useEffect(() => { if (mobileMediaOpen) setSmallVideoClosed(false); }, [mobileMediaOpen]);
+  const [sourceResolutionText, setSourceResolutionText] = useState<Record<string,string>>({});
   const [generatingHeadings, setGeneratingHeadings] = useState(false);
   const [headingSuggestions, setHeadingSuggestions] = useState<{
     version: string;
@@ -379,7 +435,7 @@ function TranscriptProofreader({
   const video = useRef<HTMLMediaElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const selectedParagraph = useRef(
-    initial.script.find((p) => p.type !== "subtitle")?.index || "",
+    initial.script.find((p) => p.type !== "subtitle" && p.type !== "comment")?.index || "",
   );
   const playbackParagraph = useRef<string>();
   const previewTiming = useRef<{ start_ms: number; end_ms: number }>();
@@ -399,8 +455,8 @@ function TranscriptProofreader({
       selectedParagraph.current = id;
     }
     setSelected(id);
+    setInlineSlideOpen(false);
     setActiveGroup(undefined);
-    setPeekSlide(undefined);
   }, []);
   const checkParagraphEnd = useCallback(function check() {
     clearTimeout(boundaryTimer.current);
@@ -537,10 +593,15 @@ function TranscriptProofreader({
         version: result.version,
         paragraph_shas: result.paragraph_shas,
         group_shas: result.group_shas,
+        slide_review_status: result.slide_review_status,
+        slide_explanation_index: result.slide_explanation_index ?? {},
         context: {
           ...current.current.context,
           revision: result.revision,
           reviews: result.reviews,
+          ...(result.timing_quality && {timing_quality: result.timing_quality}),
+          ...(result.transcript_refinement && {transcript_refinement: result.transcript_refinement, timing_quality: result.timing_quality}),
+          ...(result.visual_assets && {visual_assets: result.visual_assets}),
           ...(result.paragraph_bindings && {
             paragraph_bindings: result.paragraph_bindings,
             timing_quality: result.timing_quality,
@@ -668,9 +729,31 @@ function TranscriptProofreader({
           if (receipt) {
             saved.packet = undefined;
             saved.baseVersion = receipt.version;
+            updateDoc(await loadDocument(base));
           }
         }
         if (saved.operations.length || saved.packet) {
+          if (onlyLegacyIssueDecisions(saved)) {
+            const latest = await loadDocument(base);
+            const plan = await request<{
+              operations: Operation[];
+              recheck_refinement_issue_ids: string[];
+              only_inapplicable_issue_decisions: boolean;
+            }>(base + "/recover_pending", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "If-Match": `"${latest.version}"` },
+              body: JSON.stringify({ operation_id: crypto.randomUUID(), version: latest.version,
+                epoch: latest.epoch, base_version: saved.baseVersion,
+                pending_operations: [...(saved.packet?.operations || []), ...saved.operations], pending_packet: saved.packet }),
+            });
+            if (safeIssueRecovery(plan)) {
+              await draftStorage(identity + ":recovery-backup:" + crypto.randomUUID(), saved);
+              await draftStorage(identity, null);
+              updateDoc(latest);
+              setRecoveryNotice("上次未完成的舊原文判決已保留備份；此段已有修改，請檢查後按「確認目前文字」。");
+              return;
+            }
+          }
           blocked.current = true;
           setRecovered(saved);
           setFailure("找到上次尚未同步的修改；請先檢視或恢復。");
@@ -779,6 +862,27 @@ function TranscriptProofreader({
       setBusy(false);
     }
   };
+  const resolveSlide = async (id: string, decision: string) => {
+    setBusy(true);
+    try {
+      await flush();
+      const a = current.current.context.visual_assets[id];
+      enqueue({kind: "resolve_slide_material", id, decision, material_sha256: a.source_material_sha256,
+        markdown: decision === "confirm_markdown" ? sourceResolutionText[id] ?? a.source_material?.markdown?.reviewed.markdown ?? "" : ""});
+      await flush();
+    } catch(error) { setFailure((error as Error).message); }
+    finally { setBusy(false); }
+  };
+  const resolveTranscriptIssue = async (id: string, paragraphId: string) => {
+    setBusy(true);
+    try {
+      await flush();
+      enqueue({kind: "resolve_transcript_refinement_issue", id, decision: "confirm_current",
+        content_sha256: current.current.paragraph_shas[paragraphId]});
+      await flush();
+    } catch (error) { setFailure((error as Error).message); }
+    finally { setBusy(false); }
+  };
   const confirm = async (
     kind: "paragraph_review" | "group_review",
     id: string,
@@ -798,7 +902,7 @@ function TranscriptProofreader({
       await flush();
       if (kind === "paragraph_review" && decision === "confirmed") {
         const spoken = current.current.script.filter(
-          (p) => p.type !== "subtitle",
+          (p) => p.type !== "subtitle" && p.type !== "comment",
         );
         const n = spoken.findIndex((p) => p.index === id);
         if (n < spoken.length - 1) {
@@ -811,28 +915,6 @@ function TranscriptProofreader({
     } finally {
       setBusy(false);
     }
-  };
-  const modifyGroup = (op: Operation) => {
-    const groups = current.current.context.groups.map((g) =>
-      g.id === op.id
-        ? {
-            ...g,
-            ...(op.kind === "representative"
-              ? { slide_id: op.slide_id as string }
-              : op.kind === "placement"
-                ? { before_paragraph_id: op.paragraph_id as string }
-                : {
-                    hidden: op.hidden as boolean,
-                    reason: op.reason as string,
-                  }),
-          }
-        : g,
-    );
-    updateDoc({
-      ...current.current,
-      context: { ...current.current.context, groups },
-    });
-    enqueue(op);
   };
   const discardLocal = async () => {
     setBusy(true);
@@ -861,18 +943,6 @@ function TranscriptProofreader({
     } finally {
       setBusy(false);
     }
-  };
-  const editOCR = (id: string, text: string) => {
-    const c = structuredClone(current.current.context);
-    const original = c.visual_assets[id].content.text_regions;
-    const updated = editOcrText(original, text);
-    c.visual_assets[id].content.text_regions = updated;
-    c.visual_assets[id].visible_text = ocrText(updated);
-    updateDoc({ ...current.current, context: c });
-    updated.forEach((r, i) => {
-      if (r.text !== original[i].text)
-        enqueue({ kind: "ocr", id, region_id: r.id, text: r.text });
-    });
   };
   const stopTimingPreview = () => {
     if (!previewTiming.current) return;
@@ -948,7 +1018,7 @@ function TranscriptProofreader({
     selectParagraph(id);
     playbackParagraph.current = id;
     contextPlayback.current = false;
-    if (video.current) {
+    if (video.current && Number.isFinite(binding?.start_ms) && Number.isFinite(binding?.end_ms)) {
       video.current.currentTime = binding.start_ms / 1000;
       void video.current.play();
     }
@@ -1049,12 +1119,10 @@ function TranscriptProofreader({
   );
   const row = doc.script.find((p) => p.index === selected);
   const group = selectReferenceGroup(doc.context.groups, selected, activeGroup);
-  const shownSlide =
-    group && peekSlide && group.member_ids.includes(peekSlide)
-      ? peekSlide
-      : group?.slide_id;
+  const shownSlide = group?.slide_id;
   const assetId = shownSlide && doc.context.occurrences[shownSlide]?.asset_id;
-  const asset = assetId && doc.context.visual_assets[assetId];
+  const asset = assetId ? doc.context.visual_assets[assetId] : undefined;
+  const slideText = asset ? (asset.manual_resolution ? asset.manual_resolution.decision === "confirm_markdown" ? asset.manual_resolution.markdown : null : asset.source_material?.markdown?.verified) : null;
   const editedParagraphIds = new Set(
     [...queue.current, ...(packet.current?.operations || [])]
       .filter((op) => op.kind === "text" && op.id)
@@ -1067,7 +1135,7 @@ function TranscriptProofreader({
       doc.paragraph_shas,
       editedParagraphIds,
     );
-  const spokenRows = doc.script.filter((p) => p.type !== "subtitle");
+  const spokenRows = doc.script.filter((p) => p.type !== "subtitle" && p.type !== "comment");
   const confirmed = spokenRows.filter((p) => paragraphReviewed(p.index)).length;
   const pendingParagraph = spokenRows.find((p) => !paragraphReviewed(p.index));
   const pendingTiming = pendingTimingIds(
@@ -1085,22 +1153,29 @@ function TranscriptProofreader({
     if (!navigationTarget) return;
     // Wait until React has opened the destination editor, including re-clicks.
     const frame = requestAnimationFrame(() => {
+      const inlineSlide = document.getElementById("transcript-inline-slide");
+      const slidePanel = inlineSlide?.getClientRects().length
+        ? inlineSlide : document.getElementById("transcript-slide-reference");
       scrollToReviewParagraph(
-        document.getElementById(`paragraph-${navigationTarget.id}`),
+        navigationTarget.slide ? slidePanel : document.getElementById(`paragraph-${navigationTarget.id}`),
         reviewHeader.current,
       );
     });
     return () => cancelAnimationFrame(frame);
   }, [navigationTarget]);
-  const groupsConfirmed = doc.context.groups.filter(
-    (g) =>
-      doc.context.reviews["g:" + g.id]?.decision === "confirmed" &&
-      doc.context.reviews["g:" + g.id]?.sha256 === doc.group_shas[g.id],
-  ).length;
+  const groupStatus = (g: Group) => {
+    const review = doc.context.reviews["g:" + g.id];
+    if (review?.sha256 === doc.group_shas[g.id]) return review.decision === "confirmed" ? "confirmed" : "requires_review";
+    const automatic = doc.slide_review_status?.[g.id];
+    return automatic?.sha256 === doc.group_shas[g.id] ? automatic.status : "requires_review";
+  };
+  const reviewGroups = doc.context.groups.filter(g => groupStatus(g) === "requires_review");
+  const groupsConfirmed = doc.context.groups.length - reviewGroups.length;
+  const automaticGroups = doc.context.groups.filter(g => groupStatus(g) === "automatic").length;
   const pendingSource = timingPending.some(
     (p) => p.index in (doc.context.timing_quality?.source_holds || {}),
   );
-  const timingLabel = pendingSource ? "音源不清・未確認" : "時間待核對";
+  const timingLabel = pendingSource ? "來源／轉錄待核" : "時間待核對";
   const pendingGroups = doc.context.groups.length - groupsConfirmed;
   const publishIssues = [
     blocked.current ? "同步已暫停，請先處理本機修改" : !ready ? "正在載入編輯狀態" : "",
@@ -1108,7 +1183,7 @@ function TranscriptProofreader({
       ? timingPending.length ? `${timingLabel} ${timingPending.length} 段` : "稿件的時間核對狀態尚未確認"
       : "",
     pendingParagraph ? `還有 ${spokenRows.length - confirmed} 段口述未核對` : "",
-    pendingGroups ? `還有 ${pendingGroups} 組投影片未核對` : "",
+    pendingGroups ? `還有 ${pendingGroups} 組投影片需人工核對` : "",
     doc.script.some((p) => p.type === "subtitle" && !p.text.replace(/^#+/, "").trim())
       ? "請填寫或移除空白小標題"
       : "",
@@ -1182,6 +1257,7 @@ function TranscriptProofreader({
         epoch: string;
         operations: Operation[];
         recheck_paragraph_ids: string[];
+        recheck_refinement_issue_ids?: string[];
       }>(base + "/recover_pending", {
         method: "POST",
         headers: {
@@ -1207,7 +1283,7 @@ function TranscriptProofreader({
         if (op.kind === "ocr") {
           const region = next.context.visual_assets[
             op.id!
-          ]?.content.text_regions.find((r) => r.id === op.region_id);
+          ]?.content?.text_regions.find((r) => r.id === op.region_id);
           if (region) region.text = op.text as string;
         }
       }
@@ -1248,7 +1324,9 @@ function TranscriptProofreader({
       }
       if (plan.recheck_paragraph_ids.length)
         setRecoveryNotice(
-          `本機文字已恢復。第 ${plan.recheck_paragraph_ids.join("、")} 段播放時間已更新，待存的「已核對」未套用，請重聽確認。`,
+          plan.recheck_refinement_issue_ids?.length
+            ? `本機文字已恢復。第 ${plan.recheck_paragraph_ids.join("、")} 段的舊疑點判決未套用，請檢查後按「確認目前文字」。`
+            : `本機文字已恢復。第 ${plan.recheck_paragraph_ids.join("、")} 段播放時間已更新，待存的「已核對」未套用，請重聽確認。`,
         );
     } catch (error) {
       setFailure((error as Error).message);
@@ -1333,6 +1411,62 @@ function TranscriptProofreader({
         : status;
   const audioOnly = doc.context.media_mime_type?.startsWith("audio/") ?? false;
   const MediaPlayer = audioOnly ? "audio" : "video";
+  const pendingMaterialReview = Boolean(asset?.source_material?.human_review && !asset.manual_resolution && !group?.hidden);
+  const renderSlidePanel = (inline: boolean) => (
+    <section
+      id={inline ? "transcript-inline-slide" : "transcript-slide-reference"}
+      className={`rounded-xl border bg-white p-3 ${inline ? "mb-3 lg:hidden" : inlineSlideOpen || !doc.context.groups.length ? "hidden lg:block" : ""}`}
+    >
+      {group && asset && assetId ? (
+        <SlideDetail
+          imageUrl={`${base}/assets/${assetId}`}
+          markdown={asset.source_material ? slideText : asset.visible_text}
+          imageOverlays={pendingMaterialReview && asset.source_material?.bbox_space === "normalized_xyxy_1000" &&
+            asset.source_material.human_review?.questions.map((issue,i)=>(
+              <span key={i} aria-label={`待裁決位置 ${i+1}`}
+                className="pointer-events-none absolute border-2 border-amber-500 bg-amber-200/10"
+                style={{left:`${issue.bbox[0]/10}%`,top:`${issue.bbox[1]/10}%`,width:`${(issue.bbox[2]-issue.bbox[0])/10}%`,height:`${(issue.bbox[3]-issue.bbox[1])/10}%`}}>
+                <span className="absolute left-0 top-0 bg-amber-100 px-1 text-xs text-amber-950">{i+1}</span>
+              </span>
+            ))}
+          review={pendingMaterialReview ? (
+            <div className="space-y-2 rounded border border-amber-300 bg-amber-50 p-3">
+              <p className="text-sm font-semibold">待人工核對</p>
+              {asset.source_material?.human_review?.questions.map((issue,i)=>(
+                <p key={i} className="text-sm">{i+1}. {issue.quote && <q>{issue.quote}</q>} {issue.reason}</p>
+              ))}
+              {asset.source_material?.markdown && <label className="block text-sm">
+                Markdown
+                <textarea aria-label="人工裁決後的投影片文字" disabled={disabled} rows={8}
+                  className="mt-1 w-full rounded border bg-white p-2"
+                  value={sourceResolutionText[assetId] ?? asset.source_material.markdown.reviewed.markdown}
+                  onChange={e=>setSourceResolutionText(old=>({...old,[assetId]:e.target.value}))} />
+              </label>}
+              <div className="flex flex-wrap gap-2">
+                {asset.source_material?.markdown && <button className={button} disabled={disabled}
+                  onClick={()=>void resolveSlide(assetId,"confirm_markdown")}>確認裁決後文字</button>}
+                <button className={button} disabled={disabled}
+                  onClick={()=>void resolveSlide(assetId,"use_original_png")}>裁決通過，僅使用原圖</button>
+              </div>
+            </div>
+          ) : groupStatus(group) === "requires_review" ? (
+            <div className="space-y-2">
+              <p className="text-sm text-amber-900">{doc.slide_review_status?.[group.id]?.reason || "此投影片需人工核對"}</p>
+              <div className="flex flex-wrap gap-2">
+                <button disabled={disabled} className={button}
+                  onClick={()=>void confirm("group_review",group.id,"confirmed")}>確認投影片</button>
+                <button disabled={disabled} className={button}
+                  onClick={()=>void confirm("group_review",group.id,"question")}>有疑問</button>
+              </div>
+            </div>
+          ) : null}
+        />
+      ) : (
+        <p className="py-6 text-sm text-slate-500">本段沒有投影片。</p>
+      )}
+    </section>
+  );
+
   return (
     <main
       onCompositionStartCapture={() => {
@@ -1386,9 +1520,16 @@ function TranscriptProofreader({
               className={button}
               aria-expanded={mobileMediaOpen}
               aria-controls="transcript-review-media"
-              onClick={() => setMobileMediaOpen((open) => !open)}
+              onClick={() => {
+                if (smallVideoClosed && !audioOnly) {
+                  setSmallVideoClosed(false);
+                  return;
+                }
+                setInlineSlideOpen(false);
+                setMobileMediaOpen((open) => !open);
+              }}
             >
-              媒體
+              {smallVideoClosed && !audioOnly ? "顯示畫面" : "媒體"}
             </button>
             <button
               type="button"
@@ -1412,12 +1553,11 @@ function TranscriptProofreader({
                 查看發佈版
               </a>
             )}
-            <a
-              className={button}
-              href={`/admin/surmons/${encodeURIComponent(item)}?redirect=false`}
-            >
-              舊版 Editor
-            </a>
+            {apiBase === "/api/sc_api/beta" && (
+              <a className={button} href={`/admin/surmons/${encodeURIComponent(item)}?redirect=false`}>
+                舊版 Editor
+              </a>
+            )}
             <button className={button} onClick={() => void openHistory()}>
               編輯歷史
             </button>
@@ -1538,8 +1678,18 @@ function TranscriptProofreader({
             口述已核對 {confirmed}/{spokenRows.length}
           </span>
           <span className={doc.context.groups.length ? "" : "hidden lg:inline"}>
-            圖片已處理 {groupsConfirmed}/{doc.context.groups.length}
+            圖片已處理 {groupsConfirmed}/{doc.context.groups.length} · 自動通過 {automaticGroups} · 需人工核對 {pendingGroups}
           </span>
+          <label className="flex cursor-pointer items-center gap-1.5">
+            <input type="checkbox" checked={showScripture} onChange={(e) => {
+              setShowScripture(e.target.checked);
+              try { localStorage.setItem("transcript-editor:show-scripture", e.target.checked ? "1" : "0"); } catch { /* Editing remains available. */ }
+            }} />
+            顯示純經文投影片
+          </label>
+          {showScripture && scriptureLoading && <span>正在載入經文參考頁…</span>}
+          {showScripture && !scriptureLoading && !scriptureError && <span>經文參考 {scriptureReferences.length} 頁</span>}
+          {showScripture && scriptureError && <span className="text-amber-800">經文參考頁暫時無法載入。<button className="underline" onClick={() => setScriptureRetry((n) => n + 1)}>重試</button></span>}
           <button
             className="text-blue-700 disabled:text-slate-400"
             disabled={!pendingParagraph || busy}
@@ -1551,6 +1701,16 @@ function TranscriptProofreader({
           >
             {pendingParagraph ? "前往待核對段落" : "所有段落已核對"}
           </button>
+          {reviewGroups.length > 0 && <button className="text-amber-800" disabled={busy} onClick={() => {
+            const first = reviewGroups[0];
+            const inline = !first.hidden && spokenRows.some(p => p.index === first.before_paragraph_id);
+            const paragraphId = inline ? first.before_paragraph_id : selected;
+            if (inline) selectParagraph(paragraphId);
+            setActiveGroup({ paragraphId, groupId: first.id });
+            setInlineSlideOpen(inline);
+            if (!inline) setMobileMediaOpen(true);
+            setNavigationTarget({ id: paragraphId, slide: true });
+          }}>前往待核對圖片（{reviewGroups.length}）</button>}
           {timingPending.length > 0 && (
             <button
               className="text-amber-800"
@@ -1724,17 +1884,20 @@ function TranscriptProofreader({
       <div className="mt-2 grid items-start gap-3 lg:mt-4 lg:grid-cols-[minmax(310px,0.85fr)_minmax(0,1.6fr)] lg:gap-5">
         <aside
           id="transcript-review-media"
-          className={`${mobileMediaOpen ? "block" : "hidden"} max-h-[calc(100vh-11rem)] space-y-4 overflow-y-auto lg:sticky lg:top-40 lg:block`}
+          className={`${mobileMediaOpen ? "block" : audioOnly ? "hidden" : "contents"} lg:max-h-[calc(100vh-11rem)] lg:space-y-4 lg:overflow-y-auto lg:sticky lg:top-40 lg:block`}
         >
-          <section className="overflow-hidden rounded-xl border bg-white">
-            <MediaPlayer
+          <section className={mobileMediaOpen || audioOnly ? "overflow-hidden rounded-xl border bg-white" : "contents lg:block lg:overflow-hidden lg:rounded-xl lg:border lg:bg-white"}>
+            <ReviewVideoFrame enabled={!audioOnly && !mobileMediaOpen} closed={smallVideoClosed} onClose={() => setSmallVideoClosed(true)} header={reviewHeader}>
+            {(mini) => <MediaPlayer
               ref={(element) => {
                 video.current = element;
               }}
-              controls
+              controls={!mini}
               playsInline={!audioOnly}
               preload="metadata"
-              src={base + "/media"}
+              src={doc.context.legacy_timeline_sha256
+                ? `/web/video/${encodeURIComponent(doc.context.legacy_media_filename ?? `${item}.${audioOnly ? "mp3" : "mp4"}`)}`
+                : base + "/media"}
               aria-label={audioOnly ? "講道音訊" : "講道影片"}
               className={
                 audioOnly ? "block h-14 w-full" : "block w-full bg-black"
@@ -1790,228 +1953,23 @@ function TranscriptProofreader({
                 if (timingEdit) setTimingCursor(Math.round(e.currentTarget.currentTime * 1000));
                 checkParagraphEnd();
               }}
-            />
-            <div className="flex flex-wrap items-center gap-2 p-3">
+            />}
+            </ReviewVideoFrame>
+            <div className={`${mobileMediaOpen ? "flex" : "hidden"} flex-wrap items-center gap-2 p-3 lg:flex`}>
               {playbackControls(audioOnly ? "音訊播放控制" : "影片播放控制")}
               <span className="text-xs text-slate-500">播放至本段結尾</span>
             </div>
           </section>
-          <section className={`${doc.context.groups.length ? "" : "hidden lg:block"} rounded-xl border bg-white p-3`}>
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-semibold">投影片參考</h2>
-              <select
-                aria-label="選擇圖片組"
-                className="max-w-[190px] rounded border p-1 text-sm"
-                value={group?.id || ""}
-                onChange={(e) => {
-                  setActiveGroup(
-                    e.target.value
-                      ? { paragraphId: selected, groupId: e.target.value }
-                      : undefined,
-                  );
-                  setPeekSlide(undefined);
-                }}
-              >
-                <option value="">本段圖片</option>
-                {doc.context.groups.map((g, i) => (
-                  <option key={g.id} value={g.id}>
-                    圖片 {i + 1}
-                    {doc.context.reviews["g:" + g.id]?.decision ===
-                      "confirmed" &&
-                    doc.context.reviews["g:" + g.id]?.sha256 ===
-                      doc.group_shas[g.id]
-                      ? " ✓"
-                      : ""}
-                    {g.hidden ? "（隱藏）" : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {group && asset && assetId ? (
-              <>
-                <a
-                  href={`${base}/assets/${assetId}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  <img
-                    className="mt-3 w-full rounded"
-                    alt="影片中的原始投影片"
-                    src={`${base}/assets/${assetId}`}
-                  />
-                </a>
-                <p className="mt-2 text-xs text-slate-500">
-                  影片時間{" "}
-                  {stamp(doc.context.occurrences[shownSlide!].time_ms || 0)} ·
-                  原始畫面 · {group.member_ids.length} 個逐步狀態
-                </p>
-                <div
-                  className="my-3 flex flex-wrap gap-2"
-                  aria-label="本組逐步畫面"
-                >
-                  {group.member_ids.map((sid, i) => (
-                    <button
-                      key={sid}
-                      className={`rounded border p-1 ${shownSlide === sid ? "border-blue-600" : "border-slate-200"}`}
-                      title={`查看中間畫面 ${i + 1}`}
-                      onClick={() => setPeekSlide(sid)}
-                    >
-                      <img
-                        className="h-10 w-16 object-contain"
-                        alt={`中間畫面 ${i + 1}`}
-                        src={`${base}/assets/${doc.context.occurrences[sid].asset_id}`}
-                      />
-                    </button>
-                  ))}
-                </div>
-                <button
-                  className={button}
-                  onClick={() => {
-                    if (video.current) {
-                      clearTimeout(boundaryTimer.current);
-                      contextPlayback.current = true;
-                      playbackParagraph.current = selected;
-                      video.current.currentTime =
-                        (doc.context.occurrences[shownSlide!].time_ms || 0) /
-                        1000;
-                      void video.current.play();
-                    }
-                  }}
-                >
-                  觀看此畫面在原片的上下文
-                </button>
-                <label className="mt-3 block text-sm">
-                  本組代表畫面
-                  <select
-                    disabled={disabled}
-                    className="mt-1 w-full rounded border p-2"
-                    value={group.slide_id}
-                    onChange={(e) => {
-                      setPeekSlide(undefined);
-                      modifyGroup({
-                        kind: "representative",
-                        id: group.id,
-                        slide_id: e.target.value,
-                      });
-                    }}
-                  >
-                    {group.member_ids.map((sid, i) => (
-                      <option key={sid} value={sid}>
-                        畫面 {i + 1} · {sid}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="mt-3 block text-sm">
-                  放在此段之前
-                  <select
-                    disabled={disabled}
-                    className="mt-1 w-full rounded border p-2"
-                    value={group.before_paragraph_id || ""}
-                    onChange={(e) =>
-                      modifyGroup({
-                        kind: "placement",
-                        id: group.id,
-                        paragraph_id: e.target.value,
-                      })
-                    }
-                  >
-                    <option value="" disabled>
-                      尚未指定
-                    </option>
-                    {spokenRows.map((p) => (
-                      <option key={p.index} value={p.index}>
-                        {stamp(
-                          doc.context.paragraph_bindings[p.index].start_ms,
-                        )}{" "}
-                        · {p.text.slice(0, 30)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <p className="mb-2 mt-4 text-sm font-medium">
-                  投影片文字（非口述；修改自動儲存）
-                </p>
-                <textarea
-                  key={assetId}
-                  aria-label="投影片文字"
-                  disabled={disabled}
-                  value={ocrText(asset.content.text_regions)}
-                  className="mb-2 w-full rounded border p-2 text-sm"
-                  rows={Math.max(
-                    6,
-                    Math.min(
-                      16,
-                      ocrText(asset.content.text_regions).split("\n").length,
-                    ),
-                  )}
-                  onChange={(e) => editOCR(assetId, e.target.value)}
-                />
-                <label className="mt-2 flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    disabled={disabled}
-                    checked={group.hidden}
-                    onChange={(e) =>
-                      modifyGroup({
-                        kind: "hidden",
-                        id: group.id,
-                        hidden: e.target.checked,
-                        reason:
-                          group.reason || "重複或不適合閱讀展示，保留來源",
-                      })
-                    }
-                  />{" "}
-                  在閱讀版隱藏（來源仍保留）
-                </label>
-                <label className="mt-2 block text-xs">
-                  本組處置原因
-                  <textarea
-                    disabled={disabled}
-                    className="mt-1 w-full rounded border p-2 text-sm"
-                    value={group.reason}
-                    onChange={(e) =>
-                      modifyGroup({
-                        kind: "hidden",
-                        id: group.id,
-                        hidden: group.hidden,
-                        reason: e.target.value,
-                      })
-                    }
-                  />
-                </label>
-                <p className="my-3 text-xs text-slate-500">
-                  確認範圍：代表原圖、文字、閱讀位置及本組中間內容；不等於批准
-                  SVG 或文庫來源准入。
-                </p>
-                <div className="flex gap-2">
-                  <button
-                    disabled={disabled || !group.reason.trim()}
-                    className={button}
-                    onClick={() =>
-                      void confirm("group_review", group.id, "confirmed")
-                    }
-                  >
-                    確認本組處置
-                  </button>
-                  <button
-                    disabled={disabled}
-                    className={button}
-                    onClick={() =>
-                      void confirm("group_review", group.id, "question")
-                    }
-                  >
-                    有疑問
-                  </button>
-                </div>
-              </>
-            ) : (
-              <p className="py-6 text-sm text-slate-500">本段沒有投影片。</p>
-            )}
-          </section>
+          <div className={mobileMediaOpen ? "block" : "hidden lg:block"}>{renderSlidePanel(false)}</div>
         </aside>
         <section className="min-w-0 space-y-3" aria-label="逐段校對">
           {doc.script.map((p) => {
+            if (p.type === "comment")
+              return (
+                <aside key={p.index} className="rounded-lg border bg-slate-50 p-4" aria-label="舊稿附註">
+                  <TranscriptText text={p.text} />
+                </aside>
+              );
             if (p.type === "subtitle")
               return (
                 <section
@@ -2072,6 +2030,7 @@ function TranscriptProofreader({
             const i = spokenRows.findIndex((row) => row.index === p.index);
             const active = p.index === selected;
             const binding = doc.context.paragraph_bindings[p.index];
+            const sourceHold = sourceHoldPresentation(doc.context.timing_quality?.source_holds?.[p.index]);
             const review = doc.context.reviews["p:" + p.index];
             const reviewed = paragraphReviewed(p.index);
             return (
@@ -2080,41 +2039,19 @@ function TranscriptProofreader({
                 id={`paragraph-${p.index}`}
                 className={`rounded-xl border bg-white p-4 ${active ? "border-blue-400 ring-1 ring-blue-100" : "border-slate-200"}`}
               >
-                {doc.context.groups
-                  .filter(
-                    (g) =>
-                      !g.hidden &&
-                      g.before_paragraph_id === p.index,
-                  )
-                  .map((g) => (
-                    <button
-                      key={g.id}
-                      className="mb-3 flex w-full items-center gap-2 rounded-md bg-slate-100 p-2 text-left text-sm"
-                      onClick={() =>
-                        setActiveGroup({ paragraphId: selected, groupId: g.id })
-                      }
-                    >
-                      <img
-                        className="h-9 w-14 rounded object-contain"
-                        alt="投影片錨點"
-                        src={`${base}/assets/${doc.context.occurrences[g.slide_id].asset_id}`}
-                      />{" "}
-                      投影片 · 檢視原圖與文字
-                    </button>
-                  ))}
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <button
                     className="text-blue-700"
                     onClick={() => play(p.index)}
                   >
-                    ▶ {stamp(binding.start_ms)}–{stamp(binding.end_ms)}
+                    ▶ {stamp(binding?.start_ms)}–{stamp(binding?.end_ms)}
                   </button>
                   {pendingTiming.includes(p.index) && (
                     <span
                       className="rounded bg-amber-50 px-2 py-1 text-amber-800"
-                      title={doc.context.timing_quality?.source_holds?.[p.index] ? "原音與粗稿保留；來源仍不清楚，不能確認或發佈。" : "本段的起點或結尾尚待確認；文字校對狀態保留。"}
+                      title={sourceHold?.message || (doc.context.timing_quality?.source_holds?.[p.index]?.reason === "transcript_content_ambiguity" ? "投影片與逐字稿仍有具體歧義，原文保留，請判決。" : "本段的起點或結尾尚待確認；文字校對狀態保留。")}
                     >
-                      {doc.context.timing_quality?.source_holds?.[p.index] ? "音源不清・粗稿未確認" : "時間待核對"}
+                      {sourceHold?.label || (doc.context.timing_quality?.source_holds?.[p.index]?.reason === "transcript_content_ambiguity" ? "文字疑點待判決" : "時間待核對")}
                     </span>
                   )}
                   {active && doc.can_edit && (
@@ -2133,6 +2070,69 @@ function TranscriptProofreader({
                         : "待核對"}
                   </span>
                 </div>
+                {doc.context.groups
+                  .filter(
+                    (g) =>
+                      !g.hidden &&
+                      (g.before_paragraph_id === p.index || g.member_ids.some(sid =>
+                        doc.slide_explanation_index?.[sid]?.includes(p.index))),
+                  )
+                  .map((g) => {
+                    const thumbAid = doc.context.occurrences[g.slide_id]?.asset_id;
+                    const expanded = inlineSlideOpen && active && activeGroup?.groupId === g.id;
+                    return (
+                      <div key={g.id} aria-label={`第 ${i + 1} 段投影片`}>
+                        <button
+                          type="button"
+                          className="mb-3 flex w-full items-center gap-2 rounded-md bg-slate-100 p-2 text-left text-sm"
+                          aria-expanded={expanded}
+                          aria-controls={expanded ? "transcript-inline-slide" : undefined}
+                          onClick={() => {
+                            if (expanded) {
+                              setInlineSlideOpen(false);
+                              return;
+                            }
+                            selectParagraph(p.index);
+                            setActiveGroup({ paragraphId: p.index, groupId: g.id });
+                            setInlineSlideOpen(true);
+                          }}
+                        >
+                          <img
+                            className="h-9 w-14 rounded bg-white object-contain"
+                            alt="投影片錨點"
+                            src={`${base}/assets/${thumbAid}`}
+                          />{" "}
+                          {g.before_paragraph_id === p.index ? "投影片插入位置" : "本段關聯投影片"} · 檢視原圖與文字
+                          {groupStatus(g) === "requires_review" && (
+                            <span className="ml-auto rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
+                              需人工核對
+                            </span>
+                          )}
+                        </button>
+                        {expanded && renderSlidePanel(true)}
+                      </div>
+                    );
+                  })}
+                {showScripture && scriptureReferences.filter((r) => r.before_paragraph_id === p.index).map((r) => (
+                  <details key={r.event_id} className="mb-3 rounded-lg border border-slate-200 bg-slate-50 p-2" aria-label="經文參考投影片">
+                    <summary className="flex cursor-pointer items-center gap-2 text-sm">
+                      經文參考 · 檢視原圖與文字
+                    </summary>
+                    <div className="mt-2"><SlideDetail imageUrl={r.href} markdown={r.markdown} /></div>
+                  </details>
+                ))}
+                {sourceHold && (
+                  <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+                    <p>{sourceHold.message}</p>
+                  </div>
+                )}
+                {doc.context.transcript_refinement?.issues.filter(q => q.paragraph_id === p.index && q.status === "needs_human").map(q => (
+                  <div key={q.id} className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+                    <p className="font-medium">原疑點：「{q.old}」</p><p className="mt-1">{q.reason}</p>
+                    {doc.can_edit && <button className="mt-2 rounded border bg-white px-3 py-2" disabled={disabled}
+                      onClick={() => void resolveTranscriptIssue(q.id, p.index)}>確認目前文字</button>}
+                  </div>
+                ))}
                 {active && doc.can_edit && !doc.context.timing_quality?.source_holds?.[p.index] && (
                   <div className="mb-3 text-sm">
                     {timingEdit?.id === p.index ? (
@@ -2151,8 +2151,8 @@ function TranscriptProofreader({
                         <label className="mt-2 grid gap-1">
                           播放位置 {timingInput(timingCursor)}
                           <input className="h-8 w-full" type="range" step={1}
-                            min={Math.max(0, Math.min(binding.start_ms - 15000, timingCursor))}
-                            max={Math.max(timingCursor, Math.min(mediaDuration, binding.end_ms + 15000))}
+                            min={Math.max(0, Math.min((binding?.start_ms ?? timingEdit.start_ms) - 15000, timingCursor))}
+                            max={Math.max(timingCursor, Math.min(mediaDuration, (binding?.end_ms ?? timingEdit.end_ms) + 15000))}
                             value={timingCursor} disabled={!mediaDuration}
                             onChange={(e) => seekTiming(e.currentTarget.valueAsNumber)} />
                         </label>
@@ -2193,9 +2193,11 @@ function TranscriptProofreader({
                     ) : (
                       <button className={button} disabled={disabled} onClick={() => {
                         setTimingError("");
-                        setTimingEdit({ id: p.index, start_ms: binding.start_ms, end_ms: binding.end_ms });
-                        setTimingCursor(binding.start_ms);
-                        if (mediaDuration) seekTiming(binding.start_ms);
+                        const start = binding?.start_ms ?? Math.round((video.current?.currentTime ?? 0) * 1000);
+                        const end = binding?.end_ms ?? Math.min(mediaDuration || start + 1000, start + 1000);
+                        setTimingEdit({ id: p.index, start_ms: start, end_ms: end });
+                        setTimingCursor(start);
+                        if (mediaDuration) seekTiming(start);
                       }}>調整時間</button>
                     )}
                   </div>
@@ -2256,7 +2258,7 @@ function TranscriptProofreader({
                       </button>
                       <button
                         className={button + " min-h-11 lg:min-h-0"}
-                        disabled={disabled || (!!doc.context.timing_quality?.source_holds?.[p.index] && pendingTiming.includes(p.index))}
+                        disabled={disabled || (!!doc.context.timing_quality?.source_holds?.[p.index] && pendingTiming.includes(p.index) && !sourceHold?.isTranscriptNotice)}
                         onClick={() =>
                           void confirm("paragraph_review", p.index, "confirmed")
                         }
@@ -2372,7 +2374,25 @@ const TranscriptText = memo(function TranscriptText({
 }: {
   text: string;
 }) {
-  return <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>;
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm, remarkEditorialSoftDeletion]}
+      urlTransform={(url, key) => {
+        if (key === "src" && url.startsWith("data%2F")) {
+          try {
+            const parts = decodeURIComponent(url).split("/");
+            if (parts[0] === "data" && parts.slice(1).every((part) => part && part !== "." && part !== ".." && !part.includes("\\")))
+              return `/web/${parts.map(encodeURIComponent).join("/")}`;
+          } catch {
+            return "";
+          }
+        }
+        return defaultUrlTransform(url);
+      }}
+    >
+      {text}
+    </ReactMarkdown>
+  );
 });
 
 function LegacyHistory({ base }: { base: string }) {
@@ -2508,10 +2528,10 @@ function HistoryDiff({ previous, snapshot }: { previous: HistorySnapshot; snapsh
   );
   const regions = Object.entries(snapshot.context.visual_assets).flatMap(
     ([aid, a]) =>
-      a.content.text_regions
+      (a.content?.text_regions || [])
         .filter(
           (r) =>
-            previous.context.visual_assets?.[aid]?.content.text_regions.find(
+            previous.context.visual_assets?.[aid]?.content?.text_regions.find(
               (v) => v.id === r.id,
             )?.text !== r.text,
         )
@@ -2520,7 +2540,7 @@ function HistoryDiff({ previous, snapshot }: { previous: HistorySnapshot; snapsh
           region: r,
           before: previous.context.visual_assets?.[
             aid
-          ]?.content.text_regions.find((v) => v.id === r.id)?.text,
+          ]?.content?.text_regions.find((v) => v.id === r.id)?.text,
         })),
   );
   const position = (id: string, c: Context) =>

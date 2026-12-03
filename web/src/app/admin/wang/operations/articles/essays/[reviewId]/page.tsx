@@ -59,7 +59,7 @@ export default async function EssayRunPage(props: { params: Promise<{ reviewId: 
   const registered = run.stages_done.includes("register");
   return (
     <main className="pb-20">
-      <Link href="/admin/wang/operations/articles" className="inline-flex items-center gap-2 text-sm font-semibold text-indigo-700 hover:underline">
+      <Link prefetch={false} href="/admin/wang/operations/articles" className="inline-flex items-center gap-2 text-sm font-semibold text-indigo-700 hover:underline">
         <ArrowLeft className="h-4 w-4" />返回文章
       </Link>
 
@@ -69,7 +69,7 @@ export default async function EssayRunPage(props: { params: Promise<{ reviewId: 
         {run.reader_question ? <p className="mt-4 text-base leading-8 text-slate-800"><span className="font-bold">读者问题：</span>{run.reader_question}</p> : null}
         {run.decision_basis ? <p className="mt-2 text-sm leading-7 text-slate-600"><span className="font-bold">讲什么、不讲什么：</span>{run.decision_basis}</p> : null}
         {registered ? (
-          <Link href={`/admin/wang/operations/articles/reviews/${encodeURIComponent(run.review_id)}`} className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-indigo-700 hover:underline">
+          <Link prefetch={false} href={`/admin/wang/operations/articles/reviews/${encodeURIComponent(run.review_id)}`} className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-indigo-700 hover:underline">
             打开审稿页<ArrowRight className="h-3.5 w-3.5" />
           </Link>
         ) : null}

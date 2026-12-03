@@ -77,7 +77,7 @@ export function SermonCatalog() {
                 <tr key={`${row.kind}:${row.item ?? row.file}`} className="border-t border-slate-100">
                   <td className="px-4 py-2">
                     {row.source_id ? (
-                      <Link className="font-medium text-indigo-700 hover:underline"
+                      <Link prefetch={false} className="font-medium text-indigo-700 hover:underline"
                         href={`/admin/wang/sermons/${encodeURIComponent(row.source_id)}`}>
                         {row.title}
                       </Link>

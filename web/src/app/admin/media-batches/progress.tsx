@@ -75,6 +75,9 @@ type Snapshot = {
   >;
 };
 const names: Record<string, string> = {
+  audio: "抽取音頻", transcribe: "Gemini 粗轉錄", flash: "原聲精修",
+  timing: "分段與時間定位", repetitions: "重複軟刪除", layout: "整理稿件",
+  editor: "Editor 交接", slides: "投影片核對與綁定", transcript_refinement: "投影片輔助文字精修", delivery: "交付核驗",
   rough_prepare: "準備粗轉錄音訊",
   rough_asr: "粗轉錄",
   rough_summary: "整理內容概要",
@@ -112,6 +115,7 @@ function Pill({ state }: { state: string }) {
 function Work({ task }: { task: Task }) {
   const p = task.progress;
   const measurable =
+    task.state !== "complete" &&
     typeof p.completed === "number" &&
     typeof p.total === "number" &&
     p.total > 0;

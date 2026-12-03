@@ -1,5 +1,8 @@
 """Use the actual template and rendered line widths to paginate scripture."""
 from functools import lru_cache
+from itertools import groupby
+from math import ceil
+from operator import itemgetter
 from pptx import Presentation
 from backend import ppt_text_layout as layout
 
@@ -61,35 +64,46 @@ def paginate(verses, frame=None):
 
 
 MAX_READERS = 4
-MAX_VERSES_PER_READER = 8
+MAX_VERSES_PER_READER = 7
+SINGLE_READER_VERSE_LIMIT = 5
 
 
-def reader_counts(verse_counts):
-    import math
-    counts=[math.ceil(n/MAX_VERSES_PER_READER) for n in verse_counts]
-    if sum(counts)>MAX_READERS:
-        raise ValueError('讀經安排超過上限：最多 4 位同工，每人最多 8 節；請管理員調整經文安排。')
-    return counts
+def minimum_readers(verse_counts):
+    total = sum(verse_counts)
+    if total == 0:
+        return 0
+    if total <= SINGLE_READER_VERSE_LIMIT:
+        return 1
+    count = max(2, ceil(total / MAX_VERSES_PER_READER))
+    if count > MAX_READERS:
+        raise ValueError('讀經安排超過上限：最多 4 位同工，每人最多 7 節；請管理員調整經文安排。')
+    return count
 
 
 def reader_groups(sections, reader_count):
-    passages=[(i,section.get('verses') or []) for i,section in enumerate(sections) if section.get('verses')]
-    counts=reader_counts([len(verses) for _,verses in passages])
-    minimum=sum(counts)
-    if reader_count>MAX_READERS:
+    verses = [
+        (index, verse)
+        for index, section in enumerate(sections)
+        for verse in (section.get('verses') or [])
+    ]
+    minimum = minimum_readers([len(verses)])
+    if reader_count > MAX_READERS:
         raise ValueError('讀經同工最多 4 位。')
-    if reader_count<minimum:
-        raise ValueError(f'讀經同工人數不足：每人最多 8 節，這些經文至少需要 {minimum} 位讀經同工。')
-    target=min(reader_count,sum(len(verses) for _,verses in passages))
-    while sum(counts)<target:
-        choices=[i for i,(_,verses) in enumerate(passages) if counts[i]<len(verses)]
-        index=max(choices,key=lambda i:len(passages[i][1])/counts[i])
-        counts[index]+=1
-    result=[]
-    for (section,verses),count in zip(passages,counts):
-        base,extra=divmod(len(verses),count);start=0
-        for number in range(count):
-            end=start+base+(number<extra)
-            result.append({'section':section,'verses':verses[start:end],'reader_index':len(result)})
-            start=end
+    if reader_count < minimum:
+        raise ValueError(f'讀經同工人數不足：這些經文至少需要 {minimum} 位讀經同工。')
+    if not verses:
+        return []
+
+    target = min(reader_count, len(verses))
+    base, extra = divmod(len(verses), target)
+    start = 0
+    result = []
+    for reader_index in range(target):
+        end = start + base + (reader_index < extra)
+        # A reader can continue across references. Keep each reference separate
+        # so the slide renderer retains the correct book and passage label.
+        for section, segment in groupby(verses[start:end], key=itemgetter(0)):
+            result.append({'section': section, 'verses': [verse for _, verse in segment],
+                           'reader_index': reader_index})
+        start = end
     return result

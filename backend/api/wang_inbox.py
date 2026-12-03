@@ -121,6 +121,8 @@ def viewpoint_disputes() -> list[dict[str, Any]]:
 
 @router.get("")
 def inbox() -> dict[str, Any]:
-    items = final_reviews() + essay_stops() + viewpoint_disputes() + legacy_viewpoint_exceptions()
+    # Owner 2026-12-02: temporarily pause only the inbox's CVP dispute read.
+    # The management page and CVP workers retain their existing behavior.
+    items = final_reviews() + essay_stops() + legacy_viewpoint_exceptions()
     items.sort(key=lambda item: item.get("at") or "", reverse=True)
-    return {"items": items}
+    return {"items": items, "cvp_disputes_paused": True}

@@ -506,15 +506,16 @@ class Models(JevPort):
     def preflight(self):
         self.gpt._verify_chatgpt_login()
 
-    def repair(self, request):
+    def repair(self, request, *, image_paths=None):
         from contextlib import nullcontext
         folder = self.root / 'gpt' / digest(request)
         self.gpt.call_artifacts = folder / 'transport'
         gate = self.capacity.call('gpt', self.gpt.call_artifacts) if self.capacity else nullcontext()
+        options = {'image_paths': image_paths} if image_paths else {}
         with gate:
             reply = self.gpt.generate_json(request['system'],
                 json.dumps({'items': request['input']}, ensure_ascii=False),
-                request['schema'])
+                request['schema'], **options)
         save(folder / 'provider.json', {'usage': self.gpt.last_usage,
              'raw': self.gpt.last_raw_response})
         return reply

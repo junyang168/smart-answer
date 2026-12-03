@@ -330,6 +330,11 @@ def test_partial_scripture_reading_uses_jev_and_fails_closed_without_a_position(
         lambda _, questions: dict.fromkeys(questions, "uncertain"), bible=ev.Bible(tmp_path))
     assert placed == []
     assert problems == ["引述與譯法：無法定位 mat-5-28 的實際朗讀"]
+    unplaced = []
+    placed, problems = locate_readings(raw, source, [],
+        lambda _, questions: dict.fromkeys(questions, "other"), bible=ev.Bible(tmp_path), unplaced=unplaced)
+    assert (placed, problems) == ([], [])
+    assert unplaced == ["引述與譯法：mat-5-28 沒有定位到朗讀，未顯示"]
 
 
 def test_parallel_scriptures_follow_their_own_spoken_reference(tmp_path):
@@ -365,7 +370,7 @@ def test_owner_display_anchor_is_independent_of_the_writers_evidence_sentence(mo
     slides = [{"first": "S0063", "last": "S0064", "title": "虛心受教",
                "points": [{"sentence": "S0063", "text": "溫柔包括虛心領教"}]}]
     record = {"lecture": "Lecture", "slides": slides, "point_anchor_basis": "evidence"}
-    monkeypatch.setattr(chapter_slide_cases, "cases_for", lambda _: [{
+    monkeypatch.setattr(chapter_slide_cases, "cases_for", lambda _, **__: [{
         "kind": "point", "source_text": source[1]["text"], "pattern": "虛心領教", "why": "已確認的播放位置"}])
     locks = timing.owner_locks(record, source)
     points = timing.evaluate_points(record | {"source": source},
@@ -374,3 +379,109 @@ def test_owner_display_anchor_is_independent_of_the_writers_evidence_sentence(mo
     plan = timing.make_plan(record, source, points, "jev")
     assert slides[0]["points"][0]["sentence"] == "S0063"
     assert timing.apply_adjustments(slides, source, plan["adjustments"])[0]["points"][0]["sentence"] == "S0064"
+
+
+def test_a_language_name_alone_is_background_not_an_original_note():
+    """U11: 「只懂希臘文的人不會這樣講」 argues from the Aramaic setting; it explains no word."""
+    from backend.pipeline.chapter_slide_eval import _EXPLAINS_ORIGINAL as explains
+
+    for text in ("只有講亞蘭文的人才會這麼講，不懂亞蘭文、只懂希臘文的人，不會講這句話。",
+                 "講希臘文的人要講什麼？"):
+        assert not explains.search(text)
+    for text in ("這個字在希臘文的意思是赦免。", "希臘文的動詞是現在式。", "這是不定過去式"):
+        assert explains.search(text)
+
+
+def test_a_long_unit_is_reviewed_in_windows_and_a_short_one_is_not():
+    """U15 lecture 2 (about 25 slides) was reviewed in one call and the findings changed every run."""
+    from backend.pipeline.chapter_slide_eval import WINDOW_SLIDES, review_windows
+
+    def packet(count, routes=()):
+        slides = [{"first": f"S{i * 10 + 1:04d}", "last": f"S{i * 10 + 10:04d}", "title": f"t{i}", "points": []}
+                  for i in range(count)]
+        return {"criteria": {"faithfulness": "f"}, "slides": slides,
+                "source": [{"id": f"S{n:04d}", "text": "x"} for n in range(1, count * 10 + 1)],
+                "argument_requirements": list(routes), "claims": []}
+
+    assert review_windows(packet(WINDOW_SLIDES)) == []
+    route = {"id": "argument-1", "conclusion_slide": "S0171", "source_slides": {"S0005": "S0001", "S0175": "S0171"},
+             "source_sentences": ["S0005", "S0175"]}
+    windows = review_windows(packet(20, [route]))
+    assert [len(w["slides"]) for w in windows] == [8, 8, 4]
+    assert [w["slides"][0]["first"] for w in windows] == ["S0001", "S0081", "S0161"]
+    last = windows[2]
+    assert [r["id"] for r in last["argument_requirements"]] == ["argument-1"]
+    assert "argument_requirements" not in windows[0]
+    # The slide the inference cites, and the neighbour, are shown for reference only.
+    assert "S0001" in {s["first"] for s in last["context_slides"]}
+    assert "S0151" in {s["first"] for s in last["context_slides"]}
+    assert {line["id"] for line in last["source"]} >= {"S0005", "S0175", "S0161"}
+    assert all(s["first"] not in {w["first"] for w in last["slides"]} for s in last["context_slides"])
+
+
+def test_a_bare_verse_number_is_read_in_the_chapter_the_slide_cites():
+    """U15: 「二十三節」 alone was placed as Mark 4:9, which differs from 4:23 only by 「耶穌又說」."""
+    from backend.pipeline.chapter_slide_scripture_timing import bare_verse_slugs
+
+    known = {"mrk-4-22-24", "mrk-4-9", "mrk-4-23", "mrk-4-10"}
+    assert bare_verse_slugs("二十三節，耶穌講完比喻之後又說：「有耳可聽的，就應當聽！」", known) == {"mrk-4-23"}
+    assert bare_verse_slugs("所以耶穌是要你聽懂他的比喻呢", known) == set()
+    # Two chapters cited on one slide: a bare number is ambiguous, so it is not guessed.
+    assert bare_verse_slugs("二十三節", {"mrk-4-9", "mat-13-3"}) == set()
+
+
+def test_a_point_a_few_seconds_early_is_a_reminder_but_a_long_early_one_still_fails():
+    """U15 lecture 2: a point 14 s early stopped the unit; 39 s early still should."""
+    from backend.pipeline.chapter_slide_eval import _assemble_checks
+
+    slides = [{"first": "S0001", "points": [{"sentence": "S0001"}, {"sentence": "S0002"}]}]
+
+    def timing(delta):
+        return {"points": [
+            {"slide": "S0001", "point": 0, "sentence": "S0001", "status": "correct", "evidence": "ok"},
+            {"slide": "S0001", "point": 1, "sentence": "S0002", "status": "early", "delta_seconds": delta,
+             "evidence": "S0002 出現太早"}]}
+
+    [row] = [r for r in _assemble_checks(slides, [], timing(-14.46)) if r["criterion"] == "timing"]
+    assert row["passed"] is True and "提醒" in row["evidence"]
+    [row] = [r for r in _assemble_checks(slides, [], timing(-38.93)) if r["criterion"] == "timing"]
+    assert row["passed"] is False
+
+
+def test_a_sentence_that_starts_one_verse_is_still_asked_about_the_next_verse_of_the_chapter():
+    """U15 lecture 3: Jev was never asked whether S0239, which opens 13:13, also opens 13:15."""
+    from backend.pipeline.chapter_slide_scripture_timing import _same_chapter
+
+    assert _same_chapter("mat-13-13", "mat-13-15")
+    assert not _same_chapter("mat-13-13", "mat-14-15") and not _same_chapter("mat-13-13", "mrk-13-15")
+
+
+def test_a_receipt_keeps_validating_after_the_faithfulness_wording_changes():
+    """2026-12-02: editing the unit faithfulness wording made published 太5 and 太6 return 409,
+    because their receipts did not store the criteria they were judged under."""
+    from backend.pipeline import chapter_slide_eval as ev
+
+    packet = {"criteria": dict(ev.SEMANTIC_CRITERIA), "slides": [], "source": []}
+    packet["criteria"]["coverage"] = ev.SUBUNIT_COVERAGE
+    older = {**packet, "criteria": {**packet["criteria"],
+             "faithfulness": ev.SEMANTIC_CRITERIA["faithfulness"] + ev._PUBLISHED_SUBUNIT_FAITHFULNESS_V1}}
+    # The wording used before 2026-12-01 is kept, and differs from today's.
+    assert older["criteria"]["faithfulness"] != ev.SEMANTIC_CRITERIA["faithfulness"] + ev._PUBLISHED_SUBUNIT_FAITHFULNESS_V1 + "x"
+    assert "生活類比" not in ev._PUBLISHED_SUBUNIT_FAITHFULNESS_V1
+    assert "口語若省略主語、對象或範圍" in ev._PUBLISHED_SUBUNIT_FAITHFULNESS_V1
+
+
+def test_a_series_input_is_proved_from_the_published_transcript():
+    from backend.pipeline.chapter_listening_units import series_rows_sha256
+
+    rows = [{"text": "第一段。", "start_time": 0.0, "end_time": 10.0},
+            {"text": "第二段。", "start_time": 12.0, "end_time": 30.0}]
+    plain = series_rows_sha256(rows, ["S0001", "S0002"], {})
+    assert plain == series_rows_sha256(rows, ["S0002", "S0001"], {})
+    fixed = series_rows_sha256(rows, ["S0002"], {"S0002": {"was_end_time": 30.0, "end_time": 25.0}})
+    assert fixed != series_rows_sha256(rows, ["S0002"], {})
+    import pytest
+    with pytest.raises(ValueError):  # the published transcript changed: the ruling no longer applies
+        series_rows_sha256(rows, ["S0002"], {"S0002": {"was_end_time": 99.0, "end_time": 25.0}})
+    with pytest.raises(ValueError):
+        series_rows_sha256(rows, ["S0009"], {})

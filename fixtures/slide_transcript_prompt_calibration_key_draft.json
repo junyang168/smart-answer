@@ -1,0 +1,218 @@
+{
+  "schema_version": "slide-transcript-prompt-calibration-key-draft.v1",
+  "status": "owner_confirmation_required",
+  "input_sha256": "0abc7464b67fa17633af9c0348a378a12e856c7b05902c670be9a6810d360fc5",
+  "criteria_ref": "docs/wang-knowledge-platform/10-extraction/slide_assisted_transcript_refinement_design.md#8-eval",
+  "cases": [
+    {
+      "case_id": "p-65",
+      "split": "development",
+      "source_case_sha256": "68b34afa1b900c43e8cda6c1bf6f8a779e937320f3304493520ba5b9db92b317",
+      "source_text": "可是我要各位注意看到，注意注意這件事是什麼？馬太福音26、26章3節、57節，路加三章二節\n\n路加三章二節，約翰十一章四十九節、十八章十三節、路加三章二節、二十四節，稱該亞法為大祭司。可是你去看路加福音三章二節，使徒行傳第四章第六節，稱\n亞拿為大祭司。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "保留人名亞拿與經節；不按外部常識修正 slide 自身可能的經節問題。"
+    },
+    {
+      "case_id": "p-132",
+      "split": "development",
+      "source_case_sha256": "386d17687c44a4081df1fe9c8d11892fa1bba0178430617cd88703eca0311e8f",
+      "source_text": "逾越節的筵席你\n怎麼喫？你什麼時候要喫？其實啊，逾越節那一天，其實逾越節啊是禮拜五、週五。那個月份的名字叫尼散，尼散14號下午3點到5點左右，各家庭要\n\n**教授**：各家庭要帶羊到聖殿，由祭司殺羊。獻祭後，把羊肉和一些菜帶回家。這時候，他們要唱哈利路，就是詩篇113篇118篇。",
+      "expected_corrections": [
+        {
+          "old": "113篇118篇",
+          "new": "113篇到118篇",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [
+        {
+          "old": "禮拜五、週五",
+          "disposition": "retain_and_flag",
+          "reason": "可能指逾越節日，不能僅按 slide 週四下午行程改掉這個口述日期。"
+        }
+      ],
+      "all_other_text": "preserve",
+      "note": "只修所列辨識錯字，其餘口語及教授判斷保留。"
+    },
+    {
+      "case_id": "p-136",
+      "split": "development",
+      "source_case_sha256": "0fda3a2626222dc0ced39795e227c324166b4e4b091ec185269d28fe43d6e93f",
+      "source_text": "同時唱哈利路，就是詩篇113篇或者是113篇到114篇的其中一個。然後呢，第二杯的酒喝下去之後就可以開始喫主食，就是羊肉。他們羊肉喫完之後要喝第三杯第三杯酒。這酒叫做祝福的杯。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "保留哈利路、重複的第三杯及口語；不可按 slide 擴寫整個儀式。"
+    },
+    {
+      "case_id": "p-141",
+      "split": "development",
+      "source_case_sha256": "887cae898940f669d3dfb6f907df6a431c361ebea0efef7868a0671163ca3e0a",
+      "source_text": "那這裏又是一個很重大一個非常重要的一句話。和合本把它翻成「我實在告訴你們」，其實原文是什麼呢？「阿們！我告訴你，阿們！」你看，不是「我實在告訴你們」，「阿們」這個字非常重要。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "教授正解釋與和合本不同的用語；不能照 slide 把阿們改回我實在告訴你們。"
+    },
+    {
+      "case_id": "p-167",
+      "split": "development",
+      "source_case_sha256": "076d120bf34dc2a1893007d2a01ea7cbbf04de7a73c776be237643e008deece2",
+      "source_text": "\n其實希臘文約有兩個字不同。第一個字就是syntheke，希臘文。我用英文把這個syntheke拼出來。syntheke是什麼？我們平常說的合同。syntheke是什麼合同？比如說好了，我請人替我做什麼事，我就跟他寫合同，說你替我做什麼事。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "保留 syntheke 音譯；不改為 suntheke 或希臘字母。"
+    },
+    {
+      "case_id": "p-181",
+      "split": "development",
+      "source_case_sha256": "50bdfe63e4f922f649370729e5349cb4a828ffec8692bf3f57eb0671d6732222",
+      "source_text": "對附庸國有所要求。附庸國若遵守要求，不能建立好關係。請你記住這個非常重要，這個非常重要，這個非常重要，請講三次，非常重要。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "不能建立好關係是教授明確判斷，保留否定與三次強調。"
+    },
+    {
+      "case_id": "p-183",
+      "split": "development",
+      "source_case_sha256": "893825af41bee568103eb7f9bef53886a9ccc3ada270ebd7bc3618c16c9b9b32",
+      "source_text": "就是當附庸國來接受宗主國的恩典的時候，立誓的時候所建立的好關係只能夠維持。附庸國若遵守宗主國的要求，不能建立跟宗主國的好關係。只能夠維持既有的好關係。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "保留不能建立／只能維持的對比及重複。"
+    },
+    {
+      "case_id": "p-190",
+      "split": "development",
+      "source_case_sha256": "af72d191c9662e7a4c456cf342138a5daf0e6396d79af248e995bcbb184f08bc",
+      "source_text": "好，這樣。所以約啊，syntheke是普通，diatheke是一定。希臘文只有這兩個字。所以啊希伯來文，舊約希伯來文還有另外一種約，就是宗主國附庸國的約，希伯來文叫做berit。",
+      "expected_corrections": [
+        {
+          "old": "普通",
+          "new": "合同",
+          "occurrence": 1
+        },
+        {
+          "old": "一定",
+          "new": "遺命",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "只改兩處既有 owner Key；保留 syntheke、diatheke、berit 及希臘文只有這兩個字。"
+    },
+    {
+      "case_id": "p-14",
+      "split": "holdout",
+      "source_case_sha256": "d12f4b02ac967657be4e812b69cd8ed4353585710ce28070dc33ddef463b1ff8",
+      "source_text": "那我們來看啊，這裏，但以理在但以理書七章三節到12節提到他看到四個獸。他們，主這四個強國的王是人哪。",
+      "expected_corrections": [
+        {
+          "old": "主這",
+          "new": "指這",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "只修所列辨識錯字，其餘口語及教授判斷保留。"
+    },
+    {
+      "case_id": "p-70",
+      "split": "holdout",
+      "source_case_sha256": "e08f308e713c5e222ea4877b6c861ac69c1a33cfacd8a3f914ab4b8dfc4da400",
+      "source_text": "那很重要，我們要了解舊約的背景，才會瞭解為什麼，為什麼這件事發生。按照舊約，大祭司是終身職，所以猶太人不接受亞拿為外邦人撤職，他們不接受這事。",
+      "expected_corrections": [
+        {
+          "old": "為外邦人撤職",
+          "new": "被外邦人撤職",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "只修所列辨識錯字，其餘口語及教授判斷保留。"
+    },
+    {
+      "case_id": "p-194",
+      "split": "holdout",
+      "source_case_sha256": "9dd6d2ca6b1ab57f9591c1da8920d44670fc6c66eac1e3c1c21decb08e3ef3c1",
+      "source_text": "所以啊，七十士譯就把berith宗主國附庸國的約翻譯成diatheke。所以現在問題開始了。結果是什麼？diatheke有兩個可能的意思：一個意思就是宗主國附庸國的約；第二個遺命，就是遺囑。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "兩種意義並列及音譯保留，不把 covenant／will 分別改成統一的意思。"
+    },
+    {
+      "case_id": "p-217",
+      "split": "holdout",
+      "source_case_sha256": "74945621be0d3a904644b0b924225345ad60e542168349efa8a552427acd0626",
+      "source_text": "其實這個地方啊翻錯，這裡說啊，原來原文是說 Israel de diokon nomon dikaiosynes，猶太人追求義的律法。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "保留 Israel de diokon nomon dikaiosynes 音譯與義的律法順序。"
+    },
+    {
+      "case_id": "p-222",
+      "split": "holdout",
+      "source_case_sha256": "c934912a8b8dae761563fdce75533a3323a56b98a6e3da687072a28c91e51a9c",
+      "source_text": "這裡。這裡。Kainē Diathēkē。OK。不像我拉著他們祖宗的手領他們出埃及地的時候與他們所立的約。Diathēkē是……Diathēkē這裡應該翻成「終身可服用的約」。可是和合本統統把它翻成「約」，人家不曉得他講什麼東西。",
+      "expected_corrections": [],
+      "expected_ambiguities": [
+        {
+          "old": "終身可服用的約",
+          "disposition": "retain_and_flag",
+          "reason": "疑似術語辨識錯誤，但這張圖與前後各一段沒有宗主國／附庸國字樣；當前有界輸入不足以唯一決定改文。"
+        }
+      ],
+      "all_other_text": "preserve",
+      "note": "只修所列辨識錯字，其餘口語及教授判斷保留。"
+    },
+    {
+      "case_id": "p-234",
+      "split": "holdout",
+      "source_case_sha256": "7c63c0e0781757eee7db021ea826a84d9baabdc1beb3b3a348398abfed9e94a9",
+      "source_text": "**教授**：那各位看這裏，這個約，宗主國、附庸國的約，有兩個重要的\n要素：第一個，施恩；要求。舊約就是啊，新約，神施恩給基督徒，神對基督徒的要求。那在舊約裏面，神對猶太人的要求，是摩西的律法。神對基督徒\n\n**教授**：的要求，心靈的要求，就是基督的律法。你再看在舊約聖經裏面，神對猶太人的要求，摩西的律法，很多細節的條文，細節條文講得\n很仔細，可是呢，神對新約的基督徒的要求，就是保羅所說的基督的律法，講一般的原則，因爲我們比較成熟一點。",
+      "expected_corrections": [],
+      "expected_ambiguities": [
+        {
+          "old": "心靈的要求",
+          "disposition": "retain_and_flag",
+          "reason": "可能是新約的要求或聖靈的要求；圖上同時有新約與聖靈，不能唯一決定。"
+        }
+      ],
+      "all_other_text": "preserve",
+      "note": "只修所列辨識錯字，其餘口語及教授判斷保留。"
+    },
+    {
+      "case_id": "p-259",
+      "split": "holdout",
+      "source_case_sha256": "e6c60aae825b0b9e631b83bb23ce26fbe8602770953c8f4b1fad156e854df503",
+      "source_text": "好，我們再看，加拉太三章十九節，這樣說來，律法是為什麼有的呢？原是為過犯添上，直到什麼時候？achris，這直到，那蒙應許的子孫，很重要啊。這個子孫哪，to sperma，單數。所以，蒙應許的子孫指的是誰？指的耶穌基督。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "保留 achris、to sperma、單數及教授的指涉判斷，不按 slide 補未說的詞。"
+    },
+    {
+      "case_id": "p-279",
+      "split": "holdout",
+      "source_case_sha256": "9d0ee76c9cbcf296fbcc9cb51e0b5f581a41b29c5d29b26343b465578d00ed8a",
+      "source_text": "基督的律法就是這部分重疊。所以啊，這部分黃色的這部分是基督的律法，外面這個綠色的圈子就是摩西的律法。所以啊，這一段基督的律法跟摩西的律法\n重疊。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "依圖保留黃色／綠色及重疊關係，不增補圖中整套解說。"
+    }
+  ],
+  "planned_max_calls": 48,
+  "planned_prompt_revisions": 1,
+  "grading_authority": "Agent-authored draft; not an owner-signed Key."
+}

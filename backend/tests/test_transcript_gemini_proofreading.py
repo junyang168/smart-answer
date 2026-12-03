@@ -44,6 +44,28 @@ def test_layout_preserves_preexisting_human_row():
     assert result["paragraphs"] == list(protected.values())
 
 
+def test_legacy_layout_is_not_reused_and_can_be_rebuilt_without_models(tmp_path, monkeypatch):
+    from backend.pipeline.slide_change_pilot import object_sha, read_json, save_json
+    media = tmp_path / 'source.mp3'; media.write_bytes(b'source')
+    cues = [{'id': '0-1', 'start': 0, 'end': 3, 'speaker': 'w0:p', 'text': '先說。'},
+            {'id': '0-2', 'start': 3, 'end': 8, 'speaker': 'w1:p', 'text': '再說。'}]
+    monkeypatch.setattr(flow, 'speaker_roles', lambda *_: {'w0:p': 'professor', 'w1:p': 'professor'})
+    monkeypatch.setattr(flow, 'repetition_proposals', lambda *_: [])
+    first = tmp_path / 'first'; flow.run(cues, media, first)
+    old = read_json(first / 'layout.json')
+    old['value'].pop('speaker_display_policy')
+    old['value']['paragraphs'][0]['text'] = '**教授**：先說。\n\n**教授**：再說。'
+    old['output_sha256'] = object_sha(old['value']); save_json(first / 'layout.json', old)
+    def forbidden(*_): raise AssertionError('Must reuse saved upstream answers')
+    monkeypatch.setattr(flow, 'speaker_roles', forbidden)
+    monkeypatch.setattr(flow, 'repetition_proposals', forbidden)
+    with pytest.raises(ValueError, match='Legacy speaker layout'):
+        flow.run(cues, media, first)
+    rebuilt = flow.run(cues, media, tmp_path / 'new', start='layout', prior=first)
+    assert rebuilt['paragraphs'][0]['text'] == '先說。再說。'
+    assert read_json(first / 'layout.json') == old
+
+
 def test_full_runner_can_restart_at_flash_without_transcribing_again(tmp_path, monkeypatch):
     media = tmp_path / "audio.mp3"
     media.write_bytes(b"source")

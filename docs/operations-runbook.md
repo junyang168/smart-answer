@@ -94,6 +94,26 @@ leaving a deployment that works until the next reboot. Deploying an already
 active, healthy commit also refreshes the saved state without restarting the
 frontend.
 
+### Wang listening slide previews
+
+Stage a saved, passing slide candidate from the active release. The existing
+chapter playback plan must identify the lecture and Sub-unit.
+
+```bash
+backend/.venv/bin/python -m backend.pipeline.chapter_subunit_publish \
+  PASSAGE SUB_UNIT SLIDES_JSON SELECTION_JSON EVAL_JSON --preview
+```
+
+Open the returned `href` in the editor account. The chapter picker reads the
+staged previews, and the preview uses the same listening player as the public
+chapter. The server stores the preview outside the public web directory at
+`realpath(DATA_BASE_DIR)/../../wang-slide-previews`.
+
+Use `--apply --preview-version VERSION` with the same files to publish the
+version that was reviewed. The publisher compares the current playback
+projection and file hashes to the saved version before switching the public
+pointer. A request without either mode remains a dry run.
+
 ### Wang article publication identity
 
 The manual publish and unpublish buttons fail closed unless both the frontend
@@ -707,3 +727,56 @@ mail. Verify provider-side delivery first. Administrator incident monitoring
 reports unresolved delivery failures; ordinary missing inputs are business
 pending states. Normal deploys must not interrupt an in-flight old reminder
 process before its legacy sent marker is recorded.
+
+### Series unit slide previews (#637)
+
+A series unit (U01–U16 of a series `segmentation.json`) has no listening plan, so
+`chapter_subunit_publish --preview` cannot stage it. After `chapter_subunit_slides` passes
+semantic Eval for a unit, stage it with:
+
+```bash
+backend/.venv/bin/python -m backend.pipeline.chapter_series_slide_preview PASSAGE UNIT RUN_DIR
+```
+
+`RUN_DIR` is the `--out` directory of the run. It writes one file to the same preview area
+(`realpath(DATA_BASE_DIR)/../../wang-slide-previews`), so the unit appears on
+`/admin/wang/slide-previews` for an editor account. It publishes nothing and changes no
+listening pointer, plan or bundle. Playback alignment problems are returned, not hidden.
+
+When staging a recording with long soft deletions, the preview prepares the recording's
+edited audio and projects the subtitle and slide times through its retained intervals.
+Verified audio files use content-addressed names in the website media folder. Preview
+manifests and audio evidence stay under the private preview root. A source interval
+with an unresolved boundary produces an error for the affected preview.
+
+To update an already generated series snapshot after preparing its audio, run the
+following against the saved version. A successful update returns the replacement
+version and keeps the previous snapshot under `superseded/`.
+
+```bash
+backend/.venv/bin/python -m backend.pipeline.chapter_preview_audio DATA_DIR SNAPSHOT_JSON
+```
+
+### Before changing the wording of the slide reviewer
+
+A published deck is re-validated every time its chapter page is requested. A receipt written before
+`run.criteria` was stored is judged against the wording it was written under. Changing the faithfulness
+wording on 2026-12-01 made 太5 and 太6 answer 409 (「單元材料已變更」) until the old wording was kept
+(`_PUBLISHED_SUBUNIT_FAITHFULNESS_V1`). After any change to `SEMANTIC_CRITERIA` or the unit wording in
+`semantic_packet`, run this against the production data root, and expect `OK` for each chapter:
+
+```bash
+backend/.venv/bin/python - <<'PY'
+from pathlib import Path
+from backend.api.config import DATA_BASE_PATH
+from backend.pipeline import chapter_listening_units as units
+for p in ("mat-5-1-48", "mat-6-1-34", "mat-7-1-29"):
+    print(p, len(units.build(Path(DATA_BASE_PATH), p)["sections"]), "sections")
+PY
+```
+
+### Publish reviewed series slides
+
+In the Wang admin **投影片審閱** page, editors and administrators can open a unit preview and select **發布此單元**, or expand the series on the review list and select **發布整個系列到公開聆聽頁**. The series action requires a selected preview for every unit. When a unit has multiple candidate versions, open the intended preview to publish that version individually.
+
+Publication uses the saved preview, its Eval receipt and the reviewed recording revision. A stale version or changed edited recording stops the update. The public listener reads the immutable snapshots selected by the catalog under `wang-slide-previews/published/`. A series release switches the catalog in one operation. Deploying the application and publishing content are separate operations.

@@ -1,0 +1,66 @@
+{
+  "book": "MAT",
+  "series": "2012-nysc-matthew-3",
+  "unit": "U16",
+  "unit_revision": "unit-argument-2012-nysc-matthew-3-U16-65b2567faf7d",
+  "audio_passage": "mat-15-1-39",
+  "index_version": "06222f7e34cc39d8a37dd67f5a97a5d012e860c0fbe1c06fbf889755934f343f",
+  "chapter": 13,
+  "first_verse": 54,
+  "last_verse": 58,
+  "title": "拿撒勒人為何拒絕耶穌？",
+  "slug": "hometown",
+  "entries": [
+    {
+      "id": "hometown",
+      "title": "拿撒勒人為何拒絕耶穌？",
+      "intro": "從拿撒勒人熟悉耶穌的家世，聽他們為何由驚奇轉為拒絕。",
+      "verses": [
+        54,
+        58
+      ],
+      "positions": [
+        2,
+        11
+      ],
+      "nodes": [
+        "C001"
+      ],
+      "section": "mat-15-1-39-2012-nysc-matthew-3-U16",
+      "extension_of": "",
+      "source": "2012 NYSC 專題：馬太福音釋經（三）6",
+      "listening_unit": {
+        "unit_id": "2012-nysc-matthew-3-U16",
+        "unit_label": "太13:53–58；太14；太15:21–28；可1 · 從家鄉拒絕到迦南婦人的信心：救恩與醫治的優先次序",
+        "sub_unit_id": "U16",
+        "continued": false,
+        "passage": "mat-15-1-39-2012-nysc-matthew-3-U16",
+        "label": "從家鄉拒絕到迦南婦人的信心：救恩與醫治的優先次序"
+      },
+      "slide_refs": [
+        {
+          "at": 2298.13,
+          "title": "熟知背景卻拒絕耶穌"
+        }
+      ],
+      "outline_sha256": "4295d80b074543ba0f5ed3f31a2711950ac7366bdaf672c4967ec389790908cc",
+      "recording": "2012 NYSC 專題：馬太福音釋經（三）6",
+      "unit_label": "從家鄉拒絕到迦南婦人的信心：救恩與醫治的優先次序",
+      "body_sha256": "74fb9d0e3a8a9631ae4616db076637ec216b0961d3edf0a14e96188ecc470502",
+      "audio_revision": null,
+      "at": 2456.38,
+      "end": 2539.74,
+      "sentence_ids": [
+        "S0013#251",
+        "S0013#260"
+      ]
+    }
+  ],
+  "text": {
+    "54": "來到自己的家鄉，在會堂裏教訓人，甚至他們都希奇，說：「這人從那裏有這等智慧和異能呢？",
+    "55": "這不是木匠的兒子嗎？他母親不是叫馬利亞嗎？他弟兄們不是叫雅各、約西〔有古卷作：約瑟〕、西門、猶大嗎？",
+    "56": "他妹妹們不是都在我們這裏嗎？這人從那裏有這一切的事呢？」",
+    "57": "他們就厭棄他〔厭棄他：原文作因他跌倒〕。耶穌對他們說：「大凡先知，除了本地本家之外，沒有不被人尊敬的。」",
+    "58": "耶穌因為他們不信，就在那裏不多行異能了。"
+  }
+}

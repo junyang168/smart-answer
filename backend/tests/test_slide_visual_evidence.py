@@ -159,13 +159,20 @@ def test_native_png_and_jpeg_mime_types_are_preserved():
     assert parts[2]['image_url'].startswith('data:image/jpeg;base64,')
 
 
-def test_extract_resume_reuses_response_without_new_count_or_generation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("reject_pair", [False, True])
+def test_extract_resume_reuses_response_without_new_count_or_generation(tmp_path, monkeypatch, reject_pair):
     slides, out = tmp_path / 'slides', tmp_path / 'extracted'
     slides.mkdir()
     cv2.imwrite(str(slides / 's0.png'), np.full((100, 100, 3), 255, np.uint8))
     save_json(slides / 'report.json', {'source_sha256': 'a' * 64, 'events': [
         {'id': 's0', 'time_ms': 0, 'capture_ms': 0, 'kind': 'new_slide', 'slide_image': 's0.png',
          'slide_sha256': file_sha(slides / 's0.png')}]})
+    if reject_pair:
+        cv2.imwrite(str(slides/'s1.png'), np.zeros((100, 100, 3), np.uint8))
+        report = read_json(slides/'report.json')
+        report['events'].append({**report['events'][0], 'id':'s1', 'slide_image':'s1.png',
+                                 'slide_sha256':file_sha(slides/'s1.png')})
+        save_json(slides/'report.json', report)
     calls = {'count': 0, 'generate': 0}
     class FakeReviewer:
         model, input_rate, output_rate = 'fake-test-only', .75, 3.75
@@ -177,6 +184,8 @@ def test_extract_resume_reuses_response_without_new_count_or_generation(tmp_path
             return 10
         def generate(self, contents):
             calls['generate'] += 1
+            if reject_pair and len(contents) > 1:
+                return {'results': []}
             results = []
             for asset_id in contents:
                 row = content(False)
@@ -186,14 +195,15 @@ def test_extract_resume_reuses_response_without_new_count_or_generation(tmp_path
         def text(self, raw): return json.dumps(raw, ensure_ascii=False)
         def usage(self, raw): return {'estimated_usd_upper': .01}
     monkeypatch.setattr(visual, 'VisionReviewer', FakeReviewer)
-    visual.extract(slides, out)
-    visual.extract(slides, out)
-    assert calls == {'count': 1, 'generate': 1}
+    first = visual.extract(slides, out, repair_invalid_output=True)
+    assert visual.extract(slides, out, repair_invalid_output=True) == first
+    assert len(first['assets']) == (2 if reject_pair else 1)
+    assert calls == {'count': 3 if reject_pair else 1, 'generate': 4 if reject_pair else 1}
     assert read_json(out / 'slide_evidence.json')['diagram_count'] == 0
     (slides / 's0.png').write_bytes(b'changed')
     with pytest.raises(ValueError, match='changed'):
         visual.extract(slides, out)
-    assert calls['generate'] == 1
+    assert calls['generate'] == (4 if reject_pair else 1)
 
 
 def test_independent_sample_disagreement_is_disclosed_without_rewriting_source(tmp_path):
@@ -218,14 +228,14 @@ def test_independent_sample_disagreement_is_disclosed_without_rewriting_source(t
         build(transcript, evidence, out)
 
 
-def test_visual_stage_rejects_different_video_before_any_paid_call(tmp_path, monkeypatch):
+def test_retired_visual_cli_refuses_before_any_paid_call(tmp_path, monkeypatch):
     import sys
     from backend.pipeline import transcript_audio_pilot as audio
     save_json(tmp_path / 'speech/illustrated_transcript.json', {'source_sha256': 'a'})
     save_json(tmp_path / 'slides/report.json', {'source_sha256': 'b'})
     monkeypatch.setattr(sys, 'argv', ['pilot', 'visual', '--out', str(tmp_path / 'speech'), '--slides', str(tmp_path / 'slides')])
     monkeypatch.setattr(visual, 'extract', lambda *a, **kw: pytest.fail('must not send a paid call'))
-    with pytest.raises(ValueError, match='no visual calls sent'):
+    with pytest.raises(ValueError, match='已退役'):
         audio.main()
 
 
@@ -265,3 +275,76 @@ def test_diagram_peer_labels_share_size_despite_bad_ocr_rectangle():
     root = ET.fromstring(visual.render_svg(value, 642, 480, 'a'*64))
     sizes = [float(t.get('font-size')) for t in root.findall('s:text', ns)]
     assert len(set(sizes)) == 1 and 27 < sizes[0] < 30
+
+
+def test_white_background_svg_remaps_light_colors_with_wcag_contrast():
+    value = content(False)
+    value['background'] = '#001B54'
+    value['text_regions'] = [
+        {'id': 'r1', 'text': '神集體地揀選', 'bbox': [40, 40, 900, 140], 'color': '#FFFF00', 'uncertain': False},
+        {'id': 'r2', 'text': '不因信接受福音', 'bbox': [40, 160, 900, 260], 'color': '#00FF00', 'uncertain': False},
+        {'id': 'r3', 'text': 'ἡ ἐκλογή', 'bbox': [40, 280, 900, 380], 'color': '#FFFFFF', 'uncertain': False},
+    ]
+    svg = visual.render_svg(value, 854, 480, 'b' * 64, allow_text_only=True, white_background=True)
+    root = ET.fromstring(svg)
+    ns = {'s': 'http://www.w3.org/2000/svg'}
+    assert root.get('data-background-mode') == 'white'
+    bg_rect = root.find('s:rect', ns)
+    assert bg_rect.get('fill') == '#FFFFFF'
+    colors = [t.get('fill') for t in root.findall('s:text', ns)]
+    assert len(set(colors)) == 3
+    for c in colors:
+        assert visual.contrast_ratio_against_white(c) >= 4.5
+
+
+def test_extract_dhash_deduplication_and_all_white_svg(tmp_path, monkeypatch):
+    slides, out = tmp_path / 'slides', tmp_path / 'extracted'
+    slides.mkdir()
+    img1 = np.full((120, 160, 3), 20, np.uint8)
+    cv2.putText(img1, 'Mat 5', (20, 70), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+    img2 = img1.copy()
+    img2[0, 0] = (21, 20, 20)  # 1-pixel noise -> different sha256, same dhash
+    cv2.imwrite(str(slides / 's0.png'), img1)
+    cv2.imwrite(str(slides / 's1.png'), img2)
+    save_json(slides / 'report.json', {'source_sha256': 'c' * 64, 'events': [
+        {'id': 's0', 'time_ms': 0, 'capture_ms': 0, 'kind': 'new_slide', 'slide_image': 's0.png', 'slide_sha256': file_sha(slides / 's0.png')},
+        {'id': 's1', 'time_ms': 5000, 'capture_ms': 5000, 'kind': 'return', 'slide_image': 's1.png', 'slide_sha256': file_sha(slides / 's1.png')},
+    ]})
+    calls = {'generate': 0}
+    class FakeReviewer:
+        model, input_rate, output_rate = 'fake-test-only', .75, 3.75
+        def __init__(self, *args): self.config, self.prompt = {'response_json_schema': visual.SCHEMA}, visual.PROMPT
+        def contents(self, ids, paths): return ids
+        def count(self, contents): return 10
+        def generate(self, contents):
+            calls['generate'] += 1
+            row = content(False); row['asset_id'] = contents[0]
+            return {'results': [row]}
+        def text(self, raw): return json.dumps(raw, ensure_ascii=False)
+        def usage(self, raw): return {'estimated_usd_upper': .01}
+    monkeypatch.setattr(visual, 'VisionReviewer', FakeReviewer)
+    record = visual.extract(slides, out, render_all_svg=True, white_background=True, deduplicate_dhash=True)
+    assert calls['generate'] == 1
+    assert len(record['assets']) == 1
+    assert record['deduplicated_occurrence_count'] == 1
+    assert record['svg_count'] == 1
+    assert record['assets'][0]['svg']['background_mode'] == 'white'
+
+
+def test_render_svg_recovers_swapped_yx_bboxes_and_caps_same_line_width():
+    value = content(False)
+    value['background'] = '#001B54'
+    value['text_regions'] = [
+        {'id': 'tr_0', 'text': '神集體地(collectively)揀選以色', 'bbox': [10, 19, 982, 109], 'color': '#FFFF00', 'uncertain': False},
+        {'id': 'tr_1', 'text': '列人(羅9:4-5; 11:1, 28),為他們預', 'bbox': [128, 17, 213, 975], 'color': '#FFFF00', 'uncertain': False},
+        {'id': 'tr_2', 'text': '梗不化的。', 'bbox': [11, 372, 301, 447], 'color': '#FFFFFF', 'uncertain': False},
+        {'id': 'tr_3', 'text': '神就趁這時機', 'bbox': [318, 372, 678, 447], 'color': '#E2DF3B', 'uncertain': False},
+    ]
+    svg = visual.render_svg(value, 854, 480, 'd' * 64, allow_text_only=True, white_background=True)
+    root = ET.fromstring(svg)
+    ns = {'s': 'http://www.w3.org/2000/svg'}
+    tspans = {t.get('id'): t.find('s:tspan', ns) for t in root.findall('s:text', ns)}
+    assert float(tspans['tr_1'].get('y')) > float(tspans['tr_0'].get('y')) + 40
+    assert float(tspans['tr_1'].get('x')) < 30
+    texts = {t.get('id'): t for t in root.findall('s:text', ns)}
+    assert float(texts['tr_2'].get('font-size')) <= float(texts['tr_0'].get('font-size'))

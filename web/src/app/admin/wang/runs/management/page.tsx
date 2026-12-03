@@ -46,7 +46,7 @@ export default async function ManagementRunsPage() {
   if (!data) return null;
   return (
     <main className="space-y-6 pb-16">
-      <Link href="/admin/wang/runs" className="inline-flex items-center gap-2 text-sm font-semibold text-indigo-700 hover:underline">
+      <Link prefetch={false} href="/admin/wang/runs" className="inline-flex items-center gap-2 text-sm font-semibold text-indigo-700 hover:underline">
         <ArrowLeft className="h-4 w-4" />返回运行
       </Link>
       <header>

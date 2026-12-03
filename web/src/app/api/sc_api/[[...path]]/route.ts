@@ -1,3 +1,4 @@
+import { reviewActor } from "@/app/utils/review-actor";
 import { NextRequest, NextResponse } from "next/server";
 import { createHash, createHmac } from "node:crypto";
 import { getServerSession } from "next-auth";
@@ -63,10 +64,12 @@ async function proxy(request: NextRequest, params: { path?: string[] }) {
     [
       "media_batches",
       "review_document",
+      "review_items",
       "review_candidate",
       "review_mode",
       "review_public",
       "argument_review",
+      "slide_sources",
     ].includes(reviewEndpoint || "");
   if (guarded && !["GET", "HEAD"].includes(request.method)) {
     const origin = request.headers.get("origin");
@@ -87,17 +90,14 @@ async function proxy(request: NextRequest, params: { path?: string[] }) {
     guarded || process.env.TRANSCRIPT_REVIEW_ACTION_SECRET
       ? await getServerSession(authConfig)
       : null;
-  const actor =
-    session?.user?.email ??
-    (process.env.NODE_ENV === "development"
-      ? process.env.TRANSCRIPT_REVIEW_DEV_ACTOR
-      : undefined);
+  const actor = reviewActor(session?.user?.email, process.env.NODE_ENV, process.env.TRANSCRIPT_REVIEW_DEV_ACTOR);
   if (guarded && !actor)
     return NextResponse.json({ detail: "請登入後再操作" }, { status: 401 });
   if (
     guarded &&
     process.env.NODE_ENV === "production" &&
-    (reviewEndpoint === "media_batches" || reviewEndpoint === "argument_review"
+    (reviewEndpoint === "media_batches" || reviewEndpoint === "argument_review" || reviewEndpoint === "slide_sources" ||
+      (process.env.TRANSCRIPT_EDITOR_CUTOVER === "1" && params.path?.[0] !== "beta")
       ? !hasEditorAccess(session?.user?.role)
       : !hasTranscriptBetaAccess(actor, session?.user?.role))
   )

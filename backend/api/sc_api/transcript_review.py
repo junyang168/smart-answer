@@ -285,8 +285,25 @@ class ReviewStore:
                 and "assign_item" in permissions
                 and "assign_any_item" not in permissions,
                 "published": self.active_publication(item, meta),
+                **self.slide_review_projection(item, rows, context),
                 **self.target_shas(rows, context),
             }
+
+    def explanation_index(self, item, rows, context, *, committed_imports=None):
+        from backend.pipeline.slide_explanation_bindings import resolve_explanation_bindings, explanation_members
+        from .slide_review_policy import committed_slide_imports
+        bindings = resolve_explanation_bindings(item,rows,context,committed_slide_imports(self,item) if committed_imports is None else committed_imports)
+        return {sid: [b['paragraph_id'] for b in explanation_members(value)] for sid,value in bindings.items()}
+
+    def slide_review_projection(self, item, rows, context):
+        from .slide_review_policy import committed_slide_imports
+        imports = committed_slide_imports(self,item)
+        return {"slide_review_status": self.slide_review_status(item,rows,context,committed_imports=imports),
+                "slide_explanation_index": self.explanation_index(item,rows,context,committed_imports=imports)}
+
+    def slide_review_status(self, item, rows, context, *, committed_imports=None):
+        from .slide_review_policy import slide_review_status
+        return slide_review_status(self, item, rows, context, committed_imports=committed_imports)
 
     def document_value(self, rows, c):
         return {"script": rows, "context": c, **self.target_shas(rows, c)}
@@ -335,7 +352,8 @@ class ReviewStore:
         before_script_sha256 = context["script_sha256"]
         context = copy.deepcopy(context)
         context["revision"] += 1
-        context["script_sha256"] = digest(rows)
+        if kind != "import_slide_bindings":
+            context["script_sha256"] = digest(rows)
         revision = context["revision"]
         folder = self.folder(item)
         if (folder / "revisions" / f"{revision:08}.json").exists():
@@ -372,16 +390,31 @@ class ReviewStore:
             "revision_sha256": digest(snapshot),
             **self.target_shas(rows, context),
             "reviews": context["reviews"],
+            **self.slide_review_projection(item, rows, context),
         }
+        if any(op.get("kind") == "resolve_slide_material" for op in request.get("operations", [])):
+            result["visual_assets"] = context["visual_assets"]
         if any(op.get("kind") == "paragraph_timing" for op in request.get("operations", [])):
             result["paragraph_bindings"] = context["paragraph_bindings"]
             result["timing_quality"] = context.get("timing_quality")
-        files = {
-            self.root / "script_review" / f"{item}.json": rows,
+        if any(op.get("kind") == "resolve_transcript_refinement_issue" for op in request.get("operations", [])):
+            result["transcript_refinement"] = context.get("transcript_refinement")
+            result["timing_quality"] = context.get("timing_quality")
+        if any(op.get("kind") in ("text", "paragraph_review") for op in request.get("operations", [])):
+            result["timing_quality"] = context.get("timing_quality")
+        files = {}
+        if kind != "import_slide_bindings":
+            files[self.root / "script_review" / f"{item}.json"] = rows
+        files.update({
+            folder / "pipeline-document-version.json": {
+                "version": result["version"],
+                "script_sha256": context["script_sha256"],
+                "timings_sha256": digest(context.get("paragraph_bindings", {})),
+            },
             folder / "context.json": context,
             folder / "revisions" / f"{revision:08}.json": snapshot,
             **(extra or {}),
-        }
+        })
         op = {
             "state": "prepared",
             "actor": actor,
@@ -413,9 +446,12 @@ class ReviewStore:
                     if key not in by_id or not isinstance(op.get("text"), str):
                         raise ReviewError(400, "無效段落")
                     if by_id[key]["text"] != op["text"]:
+                        before_content_sha256 = digest({"text": by_id[key]["text"], **c["paragraph_bindings"].get(key, {})})
                         by_id[key]["text"] = op["text"]
                         by_id[key]["user_id"] = actor
                         c["reviews"].pop("p:" + key, None)
+                        from .transcript_source_review import resolve_asr_notice
+                        resolve_asr_notice(c, rows, actor, key, 'human_text_edit', before_content_sha256=before_content_sha256)
                 elif kind == "subtitles":
                     from backend.pipeline.sermon_subtitle_persistence import apply_insertions, SubtitlePersistenceError
                     if op.get("source_version") != request.get("version"):
@@ -443,6 +479,9 @@ class ReviewStore:
                     rows[:] = [p for p in rows if p["index"] != key]
                     by_id.pop(key)
                     c["reviews"].pop("p:" + key, None)
+                elif kind == "resolve_transcript_refinement_issue":
+                    from backend.pipeline.transcript_slide_refinement import resolve_issue
+                    resolve_issue(c, rows, key, actor, op.get("decision"), op.get("content_sha256"))
                 elif kind == "paragraph_timing":
                     self.confirm_paragraph_timing(item, actor, c, by_id.get(key), op)
                 elif kind == "paragraph_review":
@@ -452,22 +491,52 @@ class ReviewStore:
                         "pending",
                     ):
                         raise ReviewError(400, "無效確認")
-                    if op.get('decision')=='confirmed' and key in pending_source_ids(rows,c):
-                        raise ReviewError(409,'此段音源不清，粗稿仍未確認；不能用一般確認略過來源問題。原音與粗稿會保留。')
                     target = {
                         "text": by_id[key]["text"],
                         **c["paragraph_bindings"].get(key, {}),
                     }
                     if op.get("content_sha256") != digest(target):
                         raise ReviewError(412, "確認內容已改變")
+                    if op.get('decision')=='confirmed':
+                        from .transcript_source_review import resolve_asr_notice
+                        resolve_asr_notice(c, rows, actor, key, 'human_paragraph_review')
+                        if key in pending_source_ids(rows,c):
+                            raise ReviewError(409,'本段仍有音源不清或實質來源疑點，請先處理對應問題。')
                     c["reviews"]["p:" + key] = {
                         "decision": op["decision"],
                         "sha256": digest(target),
                         "actor": actor,
                         "time": datetime.now(timezone.utc).isoformat(),
                     }
+                elif kind == "resolve_slide_material":
+                    from backend.pipeline.slide_change_pilot import object_sha
+                    from backend.pipeline.original_slide_extraction import validate_markdown
+                    asset = c["visual_assets"].get(key)
+                    material = (asset or {}).get("source_material")
+                    if not material or op.get("decision") not in ("confirm_markdown", "use_original_png"):
+                        raise ReviewError(400, "無效投影片人工裁決")
+                    if op.get("material_sha256") != object_sha(material):
+                        raise ReviewError(412, "待裁決材料版本已改變")
+                    if file_hash(self.root / asset["image"]) != asset["image_sha256"]:
+                        raise ReviewError(412, "待裁決原圖版本已改變")
+                    text = op.get("markdown", "")
+                    if not isinstance(text, str) or op["decision"] == "confirm_markdown" and not text.strip():
+                        raise ReviewError(400, "請填寫人工裁決後的文字")
+                    if op["decision"] == "use_original_png": text = ""
+                    try: validate_markdown(text)
+                    except ValueError as exc: raise ReviewError(400, "請核對標色範圍的起止標記") from exc
+                    asset["manual_resolution"] = {"decision": op["decision"], "markdown": text,
+                        "markdown_sha256": hashlib.sha256(text.encode()).hexdigest(),
+                        "material_sha256": object_sha(material), "image_sha256": asset["image_sha256"],
+                        "actor": actor, "time": datetime.now(timezone.utc).isoformat()}
+                    for g in c["groups"]:
+                        if any(c["occurrences"][sid]["asset_id"] == key for sid in g["member_ids"]):
+                            old = c["reviews"].get("g:" + g["id"], {})
+                            if old.get("decision") == "confirmed": c["reviews"].pop("g:" + g["id"], None)
                 elif kind == "ocr":
                     asset = c["visual_assets"].get(key)
+                    if asset and asset.get("source_material"):
+                        raise ReviewError(409, "此附件使用原圖與覆核 Markdown，不能經舊 OCR 區域操作改寫")
                     region = next(
                         (
                             r
@@ -519,6 +588,11 @@ class ReviewStore:
                             )
                         ):
                             raise ReviewError(400, "請先指定有效閱讀位置或隱藏原因")
+                        from backend.pipeline.slide_material_resolution import valid_resolution
+                        if op.get("decision") == "confirmed" and not group["hidden"] and any(
+                            c["visual_assets"][c["occurrences"][sid]["asset_id"]].get("source_material", {}).get("human_review")
+                            and not valid_resolution(c["visual_assets"][c["occurrences"][sid]["asset_id"]]) for sid in group["member_ids"]):
+                            raise ReviewError(409, "關鍵疑點須先完成人工裁決，不能用一般確認略過")
                         target = self.group_target(c, group)
                         if op.get("content_sha256") != digest(target):
                             raise ReviewError(412, "圖片核對版本已改變")
@@ -617,7 +691,8 @@ class ReviewStore:
             "assets": {
                 c["occurrences"][sid]["asset_id"]: c["visual_assets"][
                     c["occurrences"][sid]["asset_id"]
-                ]["content"]
+                ].get("source_material") and {"source_material": c["visual_assets"][c["occurrences"][sid]["asset_id"]]["source_material"],
+                   "manual_resolution": c["visual_assets"][c["occurrences"][sid]["asset_id"]].get("manual_resolution")} or c["visual_assets"][c["occurrences"][sid]["asset_id"]].get("content")
                 for sid in g["member_ids"]
             },
         }
@@ -701,6 +776,8 @@ class ReviewStore:
                 raise ReviewError(409,f'還有 {count} 段時間邊界尚未通過原聲核對，不能發佈。')
             missing = []
             for p in rows:
+                if p.get("type") == "comment":
+                    continue
                 if p.get("type") == "subtitle":
                     if not p["text"].lstrip("#").strip():
                         raise ReviewError(409, "小標題不能留空，請填寫或移除")
@@ -714,11 +791,9 @@ class ReviewStore:
                     "sha256"
                 ) != digest(target):
                     missing.append("p:" + p["index"])
+            slide_status = self.slide_review_status(item, rows, c)
             for g in c["groups"]:
-                review = c["reviews"].get("g:" + g["id"], {})
-                if review.get("decision") != "confirmed" or review.get(
-                    "sha256"
-                ) != digest(self.group_target(c, g)):
+                if slide_status[g["id"]]["status"] == "requires_review":
                     missing.append("g:" + g["id"])
             if missing:
                 raise ReviewError(
@@ -729,7 +804,7 @@ class ReviewStore:
 
             script = copy.deepcopy(rows)
             for row in script:
-                if row.get("type") == "subtitle":
+                if row.get("type") in {"subtitle", "comment"}:
                     continue
                 binding = c["paragraph_bindings"][row["index"]]
                 row.update(
@@ -746,6 +821,17 @@ class ReviewStore:
                         continue
                     asset_id = c["occurrences"][g["slide_id"]]["asset_id"]
                     a = c["visual_assets"][asset_id]
+                    if a.get("source_material"):
+                        material = a["source_material"]
+                        if file_hash(self.root / a["image"]) != a["image_sha256"]:
+                            raise ReviewError(409, "原始投影片版本已改變，不能發佈")
+                        image_url = f"{self.public_api_base}/{quote(item, safe='')}/assets/{asset_id}"
+                        visuals.append(f'<figure data-transcript-slide="v1" data-source-image-sha256="{a["image_sha256"]}">\n<img src="{image_url}" alt="原始投影片（非口述）" />\n<figcaption>原始投影片（非口述）</figcaption>\n</figure>')
+                        from backend.pipeline.slide_material_resolution import consumer_markdown
+                        markdown = consumer_markdown(a)
+                        if markdown is not None:
+                            visuals.append("投影片轉錄（非口述）：\n\n" + markdown)
+                        continue
                     content = copy.deepcopy(a["content"])
                     content["text_regions"] = [
                         r for r in content["text_regions"] if r["text"].strip()
@@ -760,13 +846,26 @@ class ReviewStore:
                         )
                     ]
                     try:
-                        svg = render_svg(
-                            content,
-                            a["width"],
-                            a["height"],
-                            a["image_sha256"],
-                            allow_text_only=True,
-                        )
+                        if slide_status[g["id"]]["status"] == "automatic":
+                            # Publish the exact automatically checked postimage, not a new rendering.
+                            svg = (self.root / a["svg_path"]).read_text(encoding="utf-8")
+                            if hashlib.sha256(svg.encode()).hexdigest() != a["svg_sha256"]:
+                                raise ValueError("Reviewed SVG changed")
+                        elif (a.get("display_renderer") == "source-glyphs.v1"
+                                and a.get("display_content_sha256") == digest(a["content"])):
+                            from backend.pipeline.slide_source_ink import source_ink_svg
+                            import cv2
+                            path = self.root / a["image"]
+                            if file_hash(path) != a["image_sha256"]:
+                                raise ValueError("Source image changed")
+                            svg = source_ink_svg(cv2.imread(str(path)), content, a["image_sha256"])
+                            if not svg or hashlib.sha256(svg.encode()).hexdigest() != a["svg_sha256"]:
+                                raise ValueError("Cannot reproduce reviewed source-colour SVG")
+                        else:
+                            svg = render_svg(
+                                content, a["width"], a["height"], a["image_sha256"],
+                                allow_text_only=True, white_background=bool(a.get("display_renderer")),
+                            )
                     except ValueError as exc:
                         raise ReviewError(
                             422,
@@ -917,6 +1016,26 @@ class ReviewStore:
             path = self.root / asset["image"]
             if file_hash(path) != asset["image_sha256"]:
                 raise ReviewError(409, "原圖版本不一致")
+            return path
+
+    def svg_path(self, item, asset_id, *, actor=None, public=False):
+        if public:
+            self.meta(item)
+        with self.lock(item):
+            if public:
+                _, snapshot = self.published_snapshot(item)
+                c = snapshot["context"]
+            else:
+                self.require(actor, item)
+                _, c = self.load(item)
+            asset = c["visual_assets"].get(asset_id)
+            if asset is None or not asset.get("svg_path"):
+                raise ReviewError(404, "找不到白底 SVG")
+            path = self.root / asset["svg_path"]
+            if not path.exists():
+                raise ReviewError(404, "找不到白底 SVG")
+            if asset.get("svg_sha256") and file_hash(path) != asset["svg_sha256"]:
+                raise ReviewError(409, "SVG 版本不一致")
             return path
 
     def candidate_path(self, item):

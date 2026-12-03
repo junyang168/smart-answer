@@ -164,6 +164,31 @@ def chapter_pages() -> dict[tuple[str, int], dict[str, Any]]:
             "label": label,
             "href": f"{original_audio_index.PASSAGE_URL_PREFIX}/{passage}",
         })
+    from backend.pipeline.chapter_preview_publish import catalog, chapter_entries
+    root = Path(DATA_BASE_PATH)
+    records = catalog(root)
+    for units in records.values():
+        for entry in units.values():
+            passage = entry["chapter"]
+            reference = parse_reference(passage)
+            key = str(reference["slug"]).lower(), int(reference["chapter"])
+            if pages.get(key, {}).get("kind") != "chapter":
+                pages[key] = {"kind": "chapter", "passage": passage, "source": entry["source"],
+                              "media": "audio", "title": ""}
+    for page in pages.values():
+        passage = page.get("passage")
+        if not passage:
+            continue
+        entries = chapter_entries(passage, records)
+        plan = root / "chapter_exposition" / passage / "listening-units.json"
+        existing = plan.is_file()
+        page["published_slides"] = bool(entries or existing)
+        if entries:
+            page["published_unit_count"] = len(entries)
+            titles = [entry["title"] for _, _, entry in entries]
+            if existing and page.get("title"):
+                titles.append(page["title"])
+            page["title"] = "、".join(titles)
     return pages
 
 
@@ -249,13 +274,16 @@ def book_chapters(materials: list[dict[str, Any]], slug: str, articles: list[dic
         for book, chapter in item["chapters"]:
             if book == slug:
                 by_chapter.setdefault(chapter, []).append(item)
-    numbers = set(by_chapter)
+    numbers = set(by_chapter) | {n for (b, n), p in pages.items() if b == slug and p.get("published_unit_count")}
     if slug == "mat":
         numbers.update(number for book, number in notes if book == slug)
     rows = []
     for number in sorted(numbers):
         key = slug, number
         sources = _count(by_chapter.get(number, []))
+        page = pages.get(key)
+        if page and page.get("published_unit_count") and not any(s["name"] == page["source"] for s in sources):
+            sources.append({"name": page["source"], "count": 0, "unit": "講"})
         if key in notes and not any(source["name"] == NOTES for source in sources):
             sources.append({"name": NOTES, "count": 0, "unit": "講"})
         rows.append({
@@ -298,6 +326,8 @@ def chapter(materials: list[dict[str, Any]], slug: str, number: int, articles: l
         elif entry["name"] == NOTES and (slug, number) in notes:
             source["page"] = notes[(slug, number)]
         sources.append(source)
+    if page and page.get("published_unit_count") and not any(s["name"] == page["source"] for s in sources):
+        sources.append({"name": page["source"], "count": 0, "unit": "講", "items": [], "page": page})
     if slug == "mat" and (slug, number) in notes and not any(source["name"] == NOTES for source in sources):
         sources.append({"name": NOTES, "count": 0, "unit": "講", "items": [], "page": notes[(slug, number)]})
     if not sources:
@@ -354,6 +384,9 @@ def has_current_reader_slides(data_root: Path, passage: str) -> bool:
     """Check the same released plan and source-bound slides used by the listener."""
     from backend.pipeline import chapter_listening_catalog, chapter_listening_units, chapter_unit_publish
 
+    from backend.pipeline.chapter_preview_publish import catalog, chapter_entries
+    if chapter_entries(passage, catalog(data_root)):
+        return True
     path = chapter_unit_publish.path_for(data_root, passage)
     try:
         plan = _read(path)

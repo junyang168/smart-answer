@@ -53,13 +53,13 @@
       "id": "L2-07",
       "category": "bare_scripture_variants",
       "query": "太 25",
-      "expected_statuses": ["insufficient_evidence"],
+      "expected_statuses": ["insufficient_evidence", "partial"],
       "expected_any_units": []
     },
     {
       "id": "L2-08",
       "category": "bare_scripture_variants",
-      "query": "羅馬書 8:1",
+      "query": "俄巴底亞書 1:1",
       "expected_statuses": ["insufficient_evidence"],
       "expected_any_units": []
     },

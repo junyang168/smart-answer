@@ -28,7 +28,7 @@ export default function LecturesPage() {
       <ul className="mt-6 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
         {lectures?.map((l) => (
           <li key={l.id}>
-            <Link href={`/admin/wang/lectures/${encodeURIComponent(l.id)}`} className="block px-4 py-3 text-slate-800 hover:bg-slate-50">
+            <Link prefetch={false} href={`/admin/wang/lectures/${encodeURIComponent(l.id)}`} className="block px-4 py-3 text-slate-800 hover:bg-slate-50">
               {l.title}
             </Link>
           </li>

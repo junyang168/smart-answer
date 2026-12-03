@@ -7,6 +7,77 @@ from backend.api.sc_api.transcript_recovery import prepare_recovery
 ITEM='講道 test'
 
 
+def issue_document(setup):
+    from backend.pipeline.source_projection import spoken_source_rows
+    from backend.pipeline.slide_explanation_bindings import text_sha
+    store,_,_=setup;adopted(setup)
+    with store.lock(ITEM):
+        rows,c=store.load(ITEM);c=copy.deepcopy(c)
+        text=next(p['text'] for p in spoken_source_rows(rows) if p['index']=='1')
+        c['transcript_refinement']={'issues':[{'id':'test-issue','paragraph_id':'1','old':text,
+            'status':'needs_human','text_sha256':text_sha(text)}]}
+        c['timing_quality']={'status':'qualified','source_holds':{'1':{'reason':'transcript_content_ambiguity','prior_paragraph_state':{'status':'qualified'}}},
+                             'paragraph_states':{'1':{'status':'withheld'}}}
+        store.commit(ITEM,'a','issue-fixture-create',{},rows,c,'edit')
+    return store,store.document('a',ITEM)
+
+
+def test_edit_then_explicit_current_text_decision_unblocks_paragraph_confirmation(setup):
+    store,base=issue_document(setup)
+    store.mutate('a',ITEM,op(base,operations=[{'kind':'text','id':'1','text':'人工修訂~~重複~~目前文字。'}]))
+    current=store.document('a',ITEM)
+    with pytest.raises(ReviewError,match='確認目前文字'):
+        store.mutate('a',ITEM,op(current,operations=[{'kind':'resolve_transcript_refinement_issue','id':'test-issue','decision':'keep_original'}]))
+    result=store.mutate('a',ITEM,op(current,operations=[{'kind':'resolve_transcript_refinement_issue','id':'test-issue',
+        'decision':'confirm_current','content_sha256':current['paragraph_shas']['1']}]))
+    assert result['transcript_refinement']['issues'][0]['decision']=='confirm_current'
+    assert '1' not in result['timing_quality']['source_holds']
+    d=store.document('a',ITEM)
+    store.mutate('a',ITEM,op(d,operations=[{'kind':'paragraph_review','id':'1','decision':'confirmed','content_sha256':d['paragraph_shas']['1']}]))
+    d=store.document('a',ITEM)
+    assert d['context']['reviews']['p:1']['decision']=='confirmed'
+    assert d['script'][0]['text']=='人工修訂~~重複~~目前文字。'
+
+
+def test_current_text_verdict_cannot_use_a_pre_edit_content_hash(setup):
+    store,base=issue_document(setup)
+    store.mutate('a',ITEM,op(base,operations=[{'kind':'text','id':'1','text':'已經改了。'}]))
+    current=store.document('a',ITEM)
+    with pytest.raises(ReviewError):
+        store.mutate('a',ITEM,op(current,operations=[{'kind':'resolve_transcript_refinement_issue','id':'test-issue',
+            'decision':'confirm_current','content_sha256':base['paragraph_shas']['1']}]))
+    assert store.document('a',ITEM)==current
+
+
+def test_failed_old_issue_queue_is_read_only_recovered_without_content_approval(setup):
+    store,base=issue_document(setup)
+    store.mutate('a',ITEM,op(base,operations=[{'kind':'text','id':'1','text':'已修正。'}]))
+    current=store.document('a',ITEM)
+    pending={'kind':'resolve_transcript_refinement_issue','id':'test-issue','decision':'keep_original'}
+    packet=op(current,operations=[pending])
+    result=plan(store,current,current,[pending],pending_packet=packet)
+    assert result['operations']==[] and result['only_inapplicable_issue_decisions']
+    assert result['recheck_refinement_issue_ids']==['test-issue']
+    assert result['recheck_paragraph_ids']==['1']
+    assert store.document('a',ITEM)==current
+
+
+def test_recovery_keeps_unsaved_words_and_requires_new_issue_decision(setup):
+    store,base=issue_document(setup)
+    ops=[{'kind':'text','id':'1','text':'本機尚未同步的改字。'},
+         {'kind':'resolve_transcript_refinement_issue','id':'test-issue','decision':'keep_original'}]
+    result=plan(store,base,base,ops)
+    assert result['operations']==ops[:1] and not result['only_inapplicable_issue_decisions']
+    assert result['recheck_refinement_issue_ids']==['test-issue']
+    assert store.document('a',ITEM)==base
+
+
+def test_unknown_but_still_applicable_issue_decision_is_not_auto_dismissed(setup):
+    store,base=issue_document(setup)
+    result=plan(store,base,base,[{'kind':'resolve_transcript_refinement_issue','id':'test-issue','decision':'keep_original'}])
+    assert not result['only_inapplicable_issue_decisions']
+
+
 def timing_change(store,doc):
     with store.lock(ITEM):
         rows,c=store.load(ITEM);c=copy.deepcopy(c)

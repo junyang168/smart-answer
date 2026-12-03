@@ -527,7 +527,7 @@ def test_inline_note_tracks_its_verse_when_displayed_range_is_split(tmp_path):
 def test_runtime_model_packet_contains_resolved_owner_golden_with_source(monkeypatch):
     from backend.pipeline import chapter_slide_cases as cases
     owner={'kind':'not_before','at':'S9999','pattern':'答案','source_text':chapter_slides.sentences(KEPT)[1]['text'],'why':'答案不能跟問題一起提前出現'}
-    monkeypatch.setattr(cases,'cases_for',lambda lecture:[owner])
+    monkeypatch.setattr(cases,'cases_for',lambda lecture, **_:[owner])
     decisions={'pieces':KEPT,'decisions':[{'id':p['id'],'keep':True} for p in KEPT]}
     context={'schema_version':'chapter-slide-outline-context.v1','groups':[],'claims':[]}
     packet=chapter_slides.user_prompt('L',decisions,context)
@@ -542,7 +542,7 @@ def test_runtime_model_packet_contains_resolved_owner_golden_with_source(monkeyp
 def test_owner_packet_does_not_silently_reuse_missing_source_anchor(monkeypatch):
     from backend.pipeline import chapter_slide_cases as cases
     import pytest
-    monkeypatch.setattr(cases,'cases_for',lambda lecture:[{'kind':'point','at':'S0001','source_text':'本講沒有這句','pattern':'答案','why':'old case'}])
+    monkeypatch.setattr(cases,'cases_for',lambda lecture, **_:[{'kind':'point','at':'S0001','source_text':'本講沒有這句','pattern':'答案','why':'old case'}])
     decisions={'pieces':KEPT,'decisions':[{'id':p['id'],'keep':True} for p in KEPT]}
     with pytest.raises(ValueError,match='missing or ambiguous'):
         chapter_slides.user_prompt('L',decisions,{'schema_version':'chapter-slide-outline-context.v1','groups':[],'claims':[]})
