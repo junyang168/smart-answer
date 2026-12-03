@@ -425,7 +425,8 @@ def _model_checks(raw):
         if isinstance(raw, str):
             raw = json.loads(raw)
     elif "structured_output" in raw:
-        if raw.get("is_error") or (raw.get("status") not in (None, "completed", "success")):
+        status = raw.get("status")
+        if raw.get("is_error") or (status is not None and str(status).lower() not in ("completed", "success")):
             raise ValueError("Review transport returned an error")
         raw = raw["structured_output"]
         if isinstance(raw, str):
