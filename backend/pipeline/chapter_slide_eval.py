@@ -378,11 +378,28 @@ def review_windows(packet: dict, size: int = WINDOW_SLIDES) -> list[dict]:
         shown = [*window, *reference]
         low, high = min(s["first"] for s in shown), max(s["last"] for s in shown)
         needed = {sid for route in routes for sid in route.get("source_sentences", [])}
+        window_source = [line for line in packet["source"] if low <= line["id"] <= high or line["id"] in needed]
+        window_sids = {line["id"] for line in window_source}
+        cited_sources = {pt.get("source") for s in shown for pt in s.get("points", []) if pt.get("source")}
+        window_claims = None
+        if isinstance(packet.get("claims"), list):
+            window_claims = [
+                claim for claim in packet["claims"]
+                if claim.get("claim_id") in cited_sources
+                or claim.get("stated") in window_sids
+                or any(sid in window_sids for p in claim.get("own_passages", []) for sid in p.get("sentences", []))
+                or any(
+                    step.get("evidence_step_id") in cited_sources
+                    or any(sid in window_sids for a in step.get("anchors", []) for sid in a.get("sentences", []))
+                    for step in claim.get("evidence_steps", [])
+                )
+            ]
         windows.append({
             **{key: value for key, value in packet.items()
-               if key not in ("argument_requirements", "source", "slides")},
+               if key not in ("argument_requirements", "source", "slides", "claims")},
+            **({"claims": window_claims} if window_claims is not None else {}),
             **({"argument_requirements": routes} if routes else {}),
-            "source": [line for line in packet["source"] if low <= line["id"] <= high or line["id"] in needed],
+            "source": window_source,
             "slides": window,
             "context_slides": reference,
         })
