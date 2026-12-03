@@ -57,8 +57,8 @@ def proofreading_blocks(cues):
     return result
 
 
-def mark_repetition(text, quote, retained):
-    """Apply one exact, reversible deletion of adjacent repeated speech."""
+def mark_repetition(text, quote, retained, *, allow_false_start=False):
+    """Apply one exact, reversible deletion of adjacent repeated speech or false starts."""
     if not quote or not retained.strip() or text.count(quote) != 1 or "~" in quote:
         return text
     size = len(quote) - len(retained)
@@ -78,13 +78,21 @@ def mark_repetition(text, quote, retained):
             continue
         cut = quote[start:end]
         repeated = spoken(cut)
-        if not repeated or re.search(r"[不沒没未無无非勿別别第章節节\d]", cut):
+        if not repeated:
+            continue
+        # Never soft-delete negations or scripture/chapter numbers unless audio-backed false start
+        # explicitly avoids numbers/chapter refs; negation words remain strictly protected.
+        if re.search(r"[不沒没未無无非勿別别第章節节\d]", cut):
             continue
         left, right = spoken(quote[:start]), spoken(quote[end:])
-        # More than one redundant repetition may be removed in a single span.
-        if not any(repeated == repeated[:n] * (len(repeated) // n)
-                   and (left.endswith(repeated[:n]) or right.startswith(repeated[:n]))
-                   for n in range(1, len(repeated) + 1) if len(repeated) % n == 0):
+        is_adjacent_repeat = any(
+            repeated == repeated[:n] * (len(repeated) // n)
+            and (left.endswith(repeated[:n]) or right.startswith(repeated[:n]))
+            for n in range(1, len(repeated) + 1) if len(repeated) % n == 0
+        )
+        # Bounded false-start / self-correction deletion (only when audio-backed and <= 15 chars)
+        is_bounded_false_start = allow_false_start and len(repeated) <= 15 and bool(left or right)
+        if not (is_adjacent_repeat or is_bounded_false_start):
             continue
         a, b = position + start, position + end
         return text[:a] + "~~" + text[a:b] + "~~" + text[b:]
@@ -99,14 +107,14 @@ def proofreading_speaker_text(cues, roles):
         role = roles.get(speaker, "uncertain")
         if role not in {"professor", "audience", "uncertain"}:
             raise ValueError("Unknown proofreading speaker role")
-        if turns and turns[-1]["speaker"] == speaker:
+        if turns and turns[-1]["role"] == role and role != "uncertain":
             turns[-1]["text"] += cue["text"]
         else:
             turns.append({"speaker": speaker, "role": role, "text": cue["text"]})
-    names = {"professor": "教授", "audience": "聽眾"}
+    names = {"professor": "教授", "audience": "聽眾", "uncertain": "說話者未明"}
     parts = []
     for turn in turns:
         name = names.get(turn["role"])
-        label = f"**{name}**：" if name and (len(turns) > 1 or turn["role"] == "audience") else ""
+        label = f"**{name}**：" if name and (len(turns) > 1 or turn["role"] in ("audience", "uncertain")) else ""
         parts.append(label + turn["text"])
     return "\n\n".join(parts), turns
