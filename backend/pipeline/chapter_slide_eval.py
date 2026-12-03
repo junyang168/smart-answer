@@ -424,6 +424,12 @@ def _model_checks(raw):
         raw = envelope["structured_output"]
         if isinstance(raw, str):
             raw = json.loads(raw)
+    elif "structured_output" in raw:
+        if raw.get("is_error") or (raw.get("status") not in (None, "completed", "success")):
+            raise ValueError("Review transport returned an error")
+        raw = raw["structured_output"]
+        if isinstance(raw, str):
+            raw = json.loads(raw)
     elif "content" in raw:
         if raw.get("stop_reason") != "end_turn":
             raise ValueError("Review transport returned an incomplete answer")
