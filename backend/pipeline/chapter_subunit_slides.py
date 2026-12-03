@@ -138,8 +138,10 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
     if context_path.exists():
         context = json.loads(context_path.read_text())
         if prepared is not None:
-            original = {k: v for k, v in context.items()
-                        if k not in {"diagram_spans", chapter_slide_arguments.PLAN_KEY}}
+            ignored = {chapter_slide_arguments.PLAN_KEY}
+            if "diagram_spans" not in prepared_context:
+                ignored.add("diagram_spans")
+            original = {k: v for k, v in context.items() if k not in ignored}
             if original != prepared_context:
                 raise ValueError(f"{out} holds a different outline for {sub_id}")
     elif prepared is not None:
