@@ -83,9 +83,10 @@ def revision_request(previous: Path, passage: str) -> str:
     The writer gets its own answer and the review's findings and changes only what they name;
     the original run directory, its receipt and its verdict stay as they are. The revision is
     written and fully reviewed again in a new directory (one review per revision)."""
-    answers = sorted((previous / "calls").glob("*/answer.json"))
-    if len(answers) != 1:
-        raise ValueError("The previous run must hold exactly one recorded writer answer")
+    answers = sorted((previous / "calls").glob("*/answer.json"), key=lambda p: (p.stat().st_mtime, str(p)))
+    if not 1 <= len(answers) <= 1 + chapter_slides.SUBUNIT_REPAIRS:
+        raise ValueError("The previous run must hold a recorded writer answer")
+    latest_answer = answers[-1]
     slides_path = next(p for p in sorted((previous / "data" / "chapter_slides" / passage).glob("*.json"))
                        if p.name.count(".") == 1)
     selection_path = previous / "data" / "chapter_exposition" / passage / slides_path.name
@@ -93,7 +94,7 @@ def revision_request(previous: Path, passage: str) -> str:
         slides_path, selection_path, previous / "round1.semantic-eval.json", allow_published_policy=True)
     if not found:
         raise ValueError("The previous run passed; there is nothing to revise")
-    return ("\n\n上一份投影片（JSON）：\n" + answers[0].read_text(encoding="utf-8")
+    return ("\n\n上一份投影片（JSON）：\n" + latest_answer.read_text(encoding="utf-8")
             + "\n\n獨立評審與程式核對指出下面的意見。請整份交回，只改這些意見指出的地方，其他照舊；"
               "意見與原文不符時保留原樣：\n" + "\n".join(f"- {line}" for line in found))
 

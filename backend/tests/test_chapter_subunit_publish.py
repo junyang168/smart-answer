@@ -156,3 +156,23 @@ def test_production_apply_requires_running_release(prepared_subunit, monkeypatch
     with pytest.raises(ValueError, match='active deployed release'):
         chapter_subunit_publish.publish(data, passage, sub_id, **files, apply=True)
     assert not chapter_listening_units.published_subunit_path(plan.parent, sub_id).exists()
+
+
+def test_supersede_older_previews_keeps_only_latest_for_same_unit(tmp_path):
+    root = tmp_path / 'wang-slide-previews'
+    root.mkdir()
+    old_same = root / 'old111.json'
+    new_same = root / 'new222.json'
+    other_unit = root / 'oth333.json'
+    old_same.write_text(json.dumps({'chapter': 'mat-16-1-28', 'sub_unit': 'U06', 'source': '紐約靈命進深會', 'version': 'old111'}))
+    new_same.write_text(json.dumps({'chapter': 'mat-16-1-28', 'sub_unit': 'U06', 'source': '紐約靈命進深會', 'version': 'new222'}))
+    other_unit.write_text(json.dumps({'chapter': 'mat-16-1-28', 'sub_unit': 'U05', 'source': '紐約靈命進深會', 'version': 'oth333'}))
+
+    archived = chapter_subunit_publish.supersede_older_previews(
+        root, chapter='mat-16-1-28', sub_unit='U06', source='紐約靈命進深會', keep_version='new222'
+    )
+    assert archived == ['old111']
+    assert not old_same.exists()
+    assert (root / 'superseded' / 'old111.json').is_file()
+    assert new_same.is_file()
+    assert other_unit.is_file()

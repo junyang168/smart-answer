@@ -22,7 +22,7 @@ from backend.pipeline import chapter_slides
 from backend.pipeline import original_audio_index as audio
 from backend.pipeline.chapter_listening_units import align_playback_intervals
 from backend.pipeline.chapter_slide_claims import digest
-from backend.pipeline.chapter_subunit_publish import preview_root
+from backend.pipeline.chapter_subunit_publish import preview_root, supersede_older_previews
 from backend.pipeline.source_projection import LOCATOR_SPACE, project_script
 
 
@@ -119,6 +119,7 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path], *, 
         staged = Path(directory) / "preview.json"
         staged.write_text(json.dumps({**snapshot, "version": version}, ensure_ascii=False))
         os.replace(staged, root / f"{version}.json")
+    supersede_older_previews(root, chapter=shown, sub_unit=unit_id, source=index["source"], keep_version=version)
     return {"status": "preview", "sub_unit": unit_id, "version": version, "recordings": len(runs),
             "href": f"/admin/wang/slide-previews?chapter={shown}&version={version}",
             "playback_problems": problems}

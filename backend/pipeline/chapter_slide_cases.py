@@ -45,12 +45,17 @@ def resolve_cases(cases, source_sentences, *, partial=False):
     made per sub-unit), so its sentence numbers differ from the lecture's; every case
     is bound to his words. With partial=True a case whose words are not in this part
     is not this part's case; an ambiguous quote is still an error."""
+    by_id = {line['id']: line['text'] for line in (source_sentences or [])}
     resolved = []
     for case in cases:
         bound = {'source_text': 'at', 'from_text': 'from', 'to_text': 'to'}
         found = {}
         for field, key in bound.items():
             if not case.get(field):
+                continue
+            explicit_id = case.get(key) if case.get('owner') == 'argument' else None
+            if explicit_id and by_id.get(explicit_id) == case[field]:
+                found[key] = explicit_id
                 continue
             matches = [line['id'] for line in (source_sentences or []) if line['text'] == case[field]]
             if len(matches) > 1 or (not matches and not partial):

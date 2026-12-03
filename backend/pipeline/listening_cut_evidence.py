@@ -20,6 +20,7 @@ replayed, never sent again.
 from __future__ import annotations
 
 import argparse
+from difflib import SequenceMatcher
 import hashlib
 import json
 import subprocess
@@ -32,6 +33,7 @@ LOCATE_WINDOW = 29.0       # seconds of audio around each side of a deletion
 LOCATE_BEFORE = 14.0       # the candidate boundary sits this far into its window
 LEFT_CLIP, REMOVED_CLIP = 7.0, 3.0
 EXPECTED_CHARS = 60
+GAP_SHIFT_SECONDS = 5.0    # shift locate window to retained/paragraph edge when editor hard-deleted >5s adjacent speech
 
 LOCATE_PROMPT = (
     "Listen to actual continuous Mandarin audio. For every ID, locate the boundary immediately before the "
@@ -78,6 +80,60 @@ def _sha(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def _gap_adjusted_bounds(row: dict, marks: list, ordinal: int, cues: dict, duration: float,
+                         candidate_interval: list) -> tuple[list, bool, bool]:
+    """Extend locate bounds across hard-deleted speech adjacent to a soft deletion."""
+    low, high = candidate_interval
+    first = row.get("start_index", row.get("index"))
+    last = row.get("end_index", first)
+    if not (isinstance(first, int) and isinstance(last, int) and first <= last and first in cues and last in cues):
+        return [low, high], False, False
+    begin = cues[first]["start_ms"] / 1000
+    end = min(duration, cues[last]["end_ms"] / 1000)
+    if not 0 <= begin < end <= duration:
+        return [low, high], False, False
+    normalized = lambda value: "".join(ch.lower() for ch in value if ch.isalnum())
+    heard, anchors = [], []
+    for key in range(first, last + 1):
+        cue = cues.get(key)
+        if not cue:
+            continue
+        words = normalized(cue.get("text") or "")
+        heard.append(words)
+        anchors.extend([(cue["start_ms"] / 1000, cue["end_ms"] / 1000)] * len(words))
+    text = row.get("text") or ""
+    edited = normalized(cuts.SOFT_DELETION.sub(r"\1", text))
+    blocks = [block for block in SequenceMatcher(None, edited, "".join(heard),
+                                                 autojunk=False).get_matching_blocks() if block.size >= 3]
+    idx_m = next((idx for idx, (mark_ord, _) in enumerate(marks) if mark_ord == ordinal), None)
+    if idx_m is None or not blocks:
+        return [low, high], False, False
+    _, mark = marks[idx_m]
+    start = len(normalized(cuts.SOFT_DELETION.sub(r"\1", text[:mark.start()])))
+    stop = start + len(normalized(mark.group(1)))
+    prev_cut_end = marks[idx_m - 1][1].end() if idx_m > 0 else 0
+    next_cut_start = marks[idx_m + 1][1].start() if idx_m + 1 < len(marks) else len(text)
+    span = lambda lo, hi: [anchors[b.b + ch - b.a] for b in blocks for ch in range(max(lo, b.a), min(hi, b.a + b.size))]
+
+    if not text[prev_cut_end:mark.start()].strip() and idx_m == 0:
+        anchor_left = begin
+    else:
+        prev_lo = len(normalized(cuts.SOFT_DELETION.sub(r"\1", text[:prev_cut_end])))
+        prev_m = span(prev_lo, start)
+        anchor_left = max(begin, prev_m[-1][1]) if prev_m and prev_m[-1][1] <= low else low
+
+    if not text[mark.end():next_cut_start].strip() and idx_m + 1 == len(marks):
+        anchor_right = end
+    else:
+        next_hi = len(normalized(cuts.SOFT_DELETION.sub(r"\1", text[:next_cut_start])))
+        next_m = span(stop, next_hi)
+        anchor_right = min(end, next_m[0][0]) if next_m and next_m[0][0] >= high else high
+
+    left_gap = low - anchor_left > GAP_SHIFT_SECONDS
+    right_gap = anchor_right - high > GAP_SHIFT_SECONDS
+    return [anchor_left if left_gap else low, anchor_right if right_gap else high], left_gap, right_gap
+
+
 def candidates(data_root: Path, title: str) -> dict:
     """The long soft deletions of a lecture with the retained words on each side of every one."""
     proposed = cuts.suggest(data_root, title)
@@ -86,21 +142,38 @@ def candidates(data_root: Path, title: str) -> dict:
     rows = [row for row in script if "index" in row and not str(row["index"]).startswith("subtitle-")
             and row.get("type") not in ("subtitle", "comment")]
     position = {str(row["index"]): n for n, row in enumerate(rows)}
+    raw = data_root / "script" / f"{title}.json"
+    entries = json.loads(raw.read_text()).get("entries", []) if raw.is_file() else []
+    cues = {entry["index"]: entry for entry in entries
+            if isinstance(entry.get("index"), int) and entry.get("start_ms") is not None
+            and entry.get("end_ms") is not None}
+    duration = cuts._duration(cuts._source(data_root, title))[0] if cues else 0.0
     found = []
     for decision in proposed["decisions"]:
         n = position[str(decision["paragraph"])]
         text = rows[n].get("text") or ""
-        mark = next(m for i, m in cuts._playback_marks(text) if i == decision["ordinal"])
+        marks = cuts._playback_marks(text)
+        mark = next(m for i, m in marks if i == decision["ordinal"])
         before = text[:mark.start()].split("~~")[-1]
         after = text[mark.end():].split("~~")[0]
         if not text[:mark.start()].strip() and n > 0:   # the deletion opens the paragraph
             before = cuts.SOFT_DELETION.sub(r"\1", rows[n - 1].get("text") or "").replace("~~", "")
         if not text[mark.end():].strip() and n + 1 < len(rows):   # it closes the paragraph
             after = cuts.SOFT_DELETION.sub(r"\1", rows[n + 1].get("text") or "").replace("~~", "")
-        found.append({**decision, "id": f"{decision['paragraph']}-{decision['ordinal']}",
-                      "deleted_head": mark.group(1)[:32], "deleted_tail": mark.group(1)[-32:],
-                      "expected_left": before.strip()[-EXPECTED_CHARS:],
-                      "expected_right": after.strip()[:EXPECTED_CHARS]})
+        item = {**decision, "id": f"{decision['paragraph']}-{decision['ordinal']}",
+                "deleted_head": mark.group(1)[:32], "deleted_tail": mark.group(1)[-32:],
+                "expected_left": before.strip()[-EXPECTED_CHARS:],
+                "expected_right": after.strip()[:EXPECTED_CHARS]}
+        if cues and duration > 0:
+            locate_interval, left_gap, right_gap = _gap_adjusted_bounds(
+                rows[n], marks, decision["ordinal"], cues, duration, decision["candidate_interval"])
+            if left_gap or right_gap:
+                item["locate_interval"] = locate_interval
+                if left_gap:
+                    item["left_gap"] = True
+                if right_gap:
+                    item["right_gap"] = True
+        found.append(item)
     return {"transcript_sha256": proposed["transcript_sha256"], "audio_sha256": proposed["audio_sha256"],
             "candidates": found}
 
@@ -117,7 +190,7 @@ def clip(media: Path, start: float, length: float) -> bytes:
 
 def locate(candidate: dict, media: Path, duration: float, reviewer: Reviewer) -> dict | None:
     """The left and right cut seconds of one deletion, or None when the audio does not settle them."""
-    low, high = candidate["candidate_interval"]
+    low, high = candidate.get("locate_interval", candidate["candidate_interval"])
     left_start = min(max(0.0, low - LOCATE_BEFORE), max(0.0, duration - LOCATE_WINDOW))
     right_start = min(max(0.0, high - LOCATE_BEFORE), max(0.0, duration - LOCATE_WINDOW))
     prompt = (f"{LOCATE_PROMPT}\n\nID {candidate['id']}\nretained text before the deletion (left): "
@@ -133,13 +206,19 @@ def locate(candidate: dict, media: Path, duration: float, reviewer: Reviewer) ->
                   "Use elapsed seconds within each clip and quote retained words only.\n"
                   f"Before: {candidate['expected_left']}\nStart of deleted text: {candidate['deleted_head']}"
                   f"\nEnd of deleted text: {candidate['deleted_tail']}\nAfter: {candidate['expected_right']}")
+        if candidate.get("left_gap"):
+            prompt += ("\nNote: The editor also omitted spoken words between Before and the printed start of "
+                       "deleted text; at the left, cut right after Before ends.")
+        if candidate.get("right_gap"):
+            prompt += ("\nNote: The editor also omitted spoken words between the printed end of deleted text "
+                       "and After; at the right, cut right before After begins.")
     reply = reviewer(prompt, LOCATE_SCHEMA, [(f"{candidate['id']}-left", clip(media, left_start, LOCATE_WINDOW)),
                                              (f"{candidate['id']}-right", clip(media, right_start, LOCATE_WINDOW))])
     row = next((j for j in reply.get("joins", []) if j.get("id") == candidate["id"]), None)
     # A deletion at the recording edge has retained words on only one side.
-    # Require both the transcript boundary and the media boundary to agree.
-    at_start = low == 0 and not candidate["expected_left"].strip()
-    at_end = abs(high - duration) < .001 and not candidate["expected_right"].strip()
+    # Require both the transcript boundary and the media boundary (allowing brief leading/trailing silence) to agree.
+    at_start = low <= LOCATE_BEFORE and not candidate["expected_left"].strip()
+    at_end = duration - high <= LOCATE_BEFORE and not candidate["expected_right"].strip()
     if row and at_start:
         row = {**row, "left": {"status": "clear", "elapsed": 0.0}}
     if row and at_end:
@@ -179,6 +258,12 @@ def verify(candidate: dict, interval: list, media: Path, reviewer: Reviewer, *, 
                   "file edge passes that side. Quote only actual retained words.\n"
                   f"Before: {candidate['expected_left']}\nStart of deletion: {candidate['deleted_head']}"
                   f"\nEnd of deletion: {candidate['deleted_tail']}\nAfter: {candidate['expected_right']}")
+        if candidate.get("left_gap"):
+            prompt += ("\nNote: The editor also omitted spoken words between Before and the printed start of "
+                       "deletion; pass LEFT if all of Before survives in L and LE starts omitted/deleted speech.")
+        if candidate.get("right_gap"):
+            prompt += ("\nNote: The editor also omitted spoken words between the printed end of deletion and "
+                       "After; pass RIGHT if RE ends omitted/deleted speech and all of After survives in R.")
     clips = [(f"{candidate['id']}-L", clip(media, start - LEFT_CLIP, LEFT_CLIP)),
              (f"{candidate['id']}-LE", clip(media, start, REMOVED_CLIP)),
              (f"{candidate['id']}-RE", clip(media, end - REMOVED_CLIP, REMOVED_CLIP)),

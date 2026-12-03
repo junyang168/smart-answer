@@ -41,8 +41,20 @@ _EXPLAINS_ORIGINAL = re.compile(
     rf"|{_ABOUT_WORDS}[^。？！]{{0,8}}{_LANGUAGE}")
 
 
+_S2T = None
+
+
+def _to_traditional(text: str) -> str:
+    global _S2T
+    if _S2T is None:
+        from opencc import OpenCC
+
+        _S2T = OpenCC("s2t")
+    return _S2T.convert(text)
+
+
 def _bigrams(text: str) -> set[str]:
-    han = "".join(re.findall(r"[㐀-鿿]", text))
+    han = "".join(re.findall(r"[㐀-鿿]", _to_traditional(text)))
     return {han[i:i + 2] for i in range(len(han) - 1)}
 
 
@@ -640,6 +652,51 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
     return problems
 
 
+def semantic_eval_findings(slide_path: Path, selection_path: Path, receipt_path: Path, *,
+                           published_legacy_sha256s=(), allow_published_policy=False) -> list[dict[str, str]]:
+    """Return structured failed findings with severity (minor|major); missing severity fails closed to major."""
+    problems = semantic_eval_problems(
+        slide_path,
+        selection_path,
+        receipt_path,
+        published_legacy_sha256s=published_legacy_sha256s,
+        allow_published_policy=allow_published_policy,
+    )
+    if not problems:
+        return []
+    checks_by_key: dict[tuple[str, str], dict] = {}
+    try:
+        receipt = json.loads(receipt_path.read_text())
+        for row in receipt.get("checks") or []:
+            if isinstance(row, dict) and not row.get("passed", True):
+                checks_by_key[(str(row.get("slide") or ""), str(row.get("criterion") or ""))] = row
+    except (OSError, ValueError):
+        checks_by_key = {}
+
+    findings: list[dict[str, str]] = []
+    for line in problems:
+        matched_row = None
+        slide = ""
+        criterion = "program"
+        evidence = line
+        if ": " in line:
+            head, body = line.split(": ", 1)
+            parts = head.split(" ", 1)
+            if len(parts) == 2 and (parts[0], parts[1]) in checks_by_key:
+                slide, criterion = parts[0], parts[1]
+                matched_row = checks_by_key[(slide, criterion)]
+                evidence = body
+        raw_sev = matched_row.get("severity") if matched_row else None
+        severity = raw_sev if raw_sev in {"minor", "major"} else "major"
+        findings.append({
+            "slide": slide,
+            "criterion": criterion,
+            "severity": severity,
+            "evidence": evidence,
+        })
+    return findings
+
+
 def _raw_sha256(raw) -> str:
     return hashlib.sha256(json.dumps(raw, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
@@ -709,7 +766,15 @@ def run_semantic_eval(slide_path: Path, selection_path: Path, receipt_path: Path
     row["properties"]["criterion"]["enum"].extend(route["id"] for route in requirements)
     if subunit:
         row["properties"]["slide"]["enum"] = [slide["first"] for slide in packet["slides"]]
+        row["properties"]["severity"] = {"type": "string", "enum": ["none", "minor", "major"]}
+        row["required"] = ["slide", "criterion", "passed", "severity", "evidence"]
     system = SEMANTIC_SYSTEM
+    if subunit:
+        system += (
+            "\n每筆 check 另填 severity：passed=true 填 none；"
+            "僅局部措辭精簡、格式小錯且不涉及論證結構或立場變化填 minor；"
+            "遺漏核心論據、立場歸屬錯誤、經文或時間錯配、或與論證層衝突填 major。"
+        )
     if requirements:
         system += "\n" + ARGUMENT_REVIEW_SYSTEM
     schema = {"type": "object", "additionalProperties": False, "required": ["checks"],

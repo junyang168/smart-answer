@@ -154,6 +154,7 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
             last = max(max(span) for _, span in leaves.values())
             cases.append({
                 "kind": "one_slide", "owner": "argument", "node": parent,
+                "from": positions[first], "to": positions[last],
                 "from_text": sentences[first - 1]["text"], "to_text": sentences[last - 1]["text"],
                 **({"listed": True} if len(set(leaves) & examples) >= 2 else {}),
                 "why": f"{parent} 底下的 {len(leaves)} 項各自沒有下層論證，留在同一張，隨原聲逐條顯示。",
@@ -169,10 +170,43 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
             starts.add(begin)
             cases.append({
                 "kind": "branch_start", "owner": "argument", "node": kid,
+                "at": positions[begin],
                 "source_text": sentences[begin - 1]["text"],
                 "why": f"{parent} 的一支論證（{kid}）從這一句開始，畫面要在這時換張或出現新的要點。",
             })
     return cases
+
+
+_CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _cn_int(token: str) -> int:
+    if token == "十":
+        return 10
+    if "十" in token:
+        left, right = token.split("十", 1)
+        tens = _CN_DIGITS[left] if left else 1
+        ones = _CN_DIGITS[right] if right else 0
+        return tens * 10 + ones
+    val = 0
+    for ch in token:
+        val = val * 10 + _CN_DIGITS[ch]
+    return val
+
+
+def _normalize_passage_numerals(text: str) -> str:
+    """Convert Chinese chapter numerals like '太十六1–4' -> '太16:1-4' for reference_slugs."""
+    text = text.replace("–", "-").replace("—", "-")
+    text = re.sub(
+        r"([零〇一二三四五六七八九十]+)\s*章?\s*(\d+)",
+        lambda m: f"{_cn_int(m.group(1))}:{m.group(2)}",
+        text,
+    )
+    return re.sub(
+        r"([零〇一二三四五六七八九十]+)章",
+        lambda m: str(_cn_int(m.group(1))),
+        text,
+    )
 
 
 def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str | None = None) -> tuple[dict, dict]:
@@ -186,9 +220,13 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
     unit = next((item for item in segmentation["units"] if item["unit_id"] == unit_id), None)
     if unit is None:
         raise ValueError(f"Unknown unit: {unit_id}")
-    verses = reference_slugs(unit["passage"].split("；", 1)[0].replace("–", "-"))
+    normalized_first = _normalize_passage_numerals(unit["passage"].split("；", 1)[0])
+    verses = reference_slugs(normalized_first)
     if not verses:
-        raise ValueError(f"Unrecognized unit passage: {unit['passage']}")
+        if passage and re.fullmatch(r"[a-z0-9]+-\d+-\d+-\d+", passage):
+            verses = [passage]
+        else:
+            raise ValueError(f"Unrecognized unit passage: {unit['passage']}")
     saved = (series_dir / "units" / unit_id / "unit-argument.json").read_bytes()
     argument = json.loads(saved)
     sources = {row["source_id"]: row for row in segmentation["sources"]}
