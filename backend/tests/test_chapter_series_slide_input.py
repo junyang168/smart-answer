@@ -271,6 +271,24 @@ def test_a_unit_spanning_chapters_may_label_verses_in_any_of_them():
     assert parse_unit_verses("13:5-6:9", chapter, unit) is None and parse_unit_verses("沒有經節", chapter, unit) is None
 
 
+def test_compile_recording_clamps_small_asr_boundary_overlap():
+    from backend.pipeline.chapter_series_slide_input import _compile_recording
+    from backend.pipeline.source_projection import project_script
+
+    projection = project_script([
+        {"index": 1, "start_time": 100.0, "end_time": 110.0, "text": "第一段十個字。"},
+        {"index": 2, "start_time": 108.5, "end_time": 120.0, "text": "第二段十個字。"},
+    ])
+    rows = [
+        (0, {"paragraph": "S0001", "start": 0, "end": 7, "text": "第一段十個字。", "sentence_id": "s1"}),
+        (1, {"paragraph": "S0002", "start": 0, "end": 7, "text": "第二段十個字。", "sentence_id": "s2"}),
+    ]
+    selection, _ = _compile_recording(rows, projection, "L1", "mat-19-1-30", "U01", "T", "sha", ["19:1-2"])
+    assert selection["pieces"][0]["end"] == 110.0
+    assert selection["pieces"][1]["start"] == 110.0
+    assert selection["pieces"][1]["end"] == 120.0
+
+
 def test_context_survives_a_json_round_trip_for_a_resumed_run():
     """A resumed run compares the saved outline with a fresh compile; tuples would never match."""
     import json
