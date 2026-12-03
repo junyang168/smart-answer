@@ -263,3 +263,20 @@ def test_parallel_three_workers_thread_safe_and_quota_interrupt(tmp_path, monkey
     assert active["max"] >= 2  # actually ran units in parallel
     state = json.loads((run_root / "state.json").read_text(encoding="utf-8"))
     assert len(state["units"]) == 3
+
+
+def test_auto_infer_chapters_and_series_dir_cli_without_config(tmp_path):
+    series_dir, _ = _make_series_fixture(tmp_path)
+    seg_path = series_dir / "segmentation.json"
+    seg = json.loads(seg_path.read_text(encoding="utf-8"))
+    # Leading non-Matthew unit, middle unconfigured Matthew unit (太17), trailing topical unit
+    seg["units"][0]["passage"] = "神國、永生與得救"
+    seg["units"][1]["passage"] = "路9:28–31；太17:3–5"
+    seg["units"][2]["passage"] = "無特定主解經文"
+    seg_path.write_text(json.dumps(seg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Dry-run via --series-dir with no slides-config.json
+    rc = orch.main(["--series-dir", str(series_dir), "--run-root", str(tmp_path / "run")])
+    assert rc == 1  # pending units not run yet
+    plan = orch.plan_series({"series": series_dir.name, "series_dir": str(series_dir)}, run_root=tmp_path / "run")
+    assert [u["as_chapter"] for u in plan["units"]] == ["mat-17-1-27", "mat-17-1-27", "mat-17-1-27"]

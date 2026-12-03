@@ -138,6 +138,33 @@ class _Chapters(MutableMapping):
 
 CHAPTERS = _Chapters()
 
+#: 马太福音每章的节数（和合本），用于按章号补全尚未配置公开聆听页的章。
+MATTHEW_VERSES = (
+    25, 23, 17, 25, 48, 34, 29, 34, 38, 42, 30, 50, 58, 36,
+    39, 28, 27, 35, 30, 34, 46, 46, 39, 51, 46, 75, 66, 20,
+)
+
+
+def matthew_chapter_slug(chapter_number: int) -> str:
+    """Return the configured ``CHAPTERS`` slug for Matthew ``chapter_number``, or its CUV whole-chapter slug."""
+    if not 1 <= chapter_number <= len(MATTHEW_VERSES):
+        raise ValueError(f"Matthew chapter out of range: {chapter_number}")
+    prefix = f"mat-{chapter_number}-"
+    for key in CHAPTERS:
+        if key.startswith(prefix):
+            return key
+    return f"mat-{chapter_number}-1-{MATTHEW_VERSES[chapter_number - 1]}"
+
+
+def resolve_chapter(passage: str) -> Chapter:
+    """Look up ``passage`` in ``CHAPTERS``, synthesizing a minimal ``Chapter`` for Matthew 1–28."""
+    if passage in CHAPTERS:
+        return CHAPTERS[passage]
+    book, number, start, end = verse_range(passage)
+    if book == "mat" and 1 <= number <= len(MATTHEW_VERSES) and start == 1 and end == MATTHEW_VERSES[number - 1]:
+        return Chapter(passage=passage, series="", lectures=(), sections=())
+    raise KeyError(passage)
+
 
 def verse_range(slug: str) -> tuple[str, int, int, int]:
     """`mat-5-27-30` → (`mat`, 5, 27, 30)。"""

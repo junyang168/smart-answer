@@ -227,3 +227,14 @@ def test_chapter_16_retires_the_three_prototype_audio_entries(monkeypatch):
     assert dict(original_audio_index.passages())["mat-16-24-27"]
     monkeypatch.setattr(original_audio_index.chapter_material, "CHAPTERS", {"mat-16-1-28": None})
     assert original_audio_index.passages() == (("mat-16-1-28", "太16:1–28"),)
+
+
+def test_resolve_chapter_synthesizes_unconfigured_matthew_chapters_without_polluting_chapters(monkeypatch):
+    from backend.pipeline import chapter_material
+
+    monkeypatch.setattr(chapter_material, "CHAPTERS", {})
+    assert chapter_material.matthew_chapter_slug(17) == "mat-17-1-27"
+    assert chapter_material.matthew_chapter_slug(28) == "mat-28-1-20"
+    ch = chapter_material.resolve_chapter("mat-17-1-27")
+    assert ch.passage == "mat-17-1-27"
+    assert "mat-17-1-27" not in chapter_material.CHAPTERS
