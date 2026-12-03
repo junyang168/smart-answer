@@ -52,19 +52,34 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
     matches = {}
     explicit = {}
     previous = set()
+    active = set()
     for sid, text in source.items():
         said = [slug for _, slug in spoken_references(_SPOKEN_FILLER.sub("", text))]
-        said += sorted(bare_verse_slugs(text, known))
+        said += sorted(bare_verse_slugs(text, known) or bare_verse_slugs(text, active))
         explicit[sid] = {slug for slug in known if any(_related(slug, ref) for ref in said)}
         quoted = _QUOTED_WORDS.findall(text)
         matches[sid] = {slug for slug in known if reads_scripture(text, slug, bible)
                         or any(reads_scripture(quote, slug, bible) for quote in quoted)}
         if explicit[sid]:
             matches[sid] &= explicit[sid]
-        elif len(matches[sid]) > 1:
-            scores = {slug: _overlap(text, texts[slug]) for slug in matches[sid]}
-            best = {slug for slug, score in scores.items() if score == max(scores.values())}
-            matches[sid] = best if len(best) == 1 else set()
+            active = set(explicit[sid])
+        elif matches[sid]:
+            # When the professor is already reading a passage and quotes a short clause
+            # shared by a parallel Gospel (e.g. Luke 20:10 vs Mark 12:3), keep the active
+            # passage instead of flipping to a shorter parallel verse.
+            best_overlap = max(_overlap(text, texts[m]) for m in matches[sid])
+            if active and (continuing := {a for a in active
+                                          if a in matches[sid]
+                                          or any(_same_chapter(m, a) for m in matches[sid])
+                                          or (_spoken_coverage(text, texts[a]) >= 0.75
+                                              and _overlap(text, texts[a]) >= best_overlap)}):
+                matches[sid] = continuing
+            if len(matches[sid]) > 1:
+                scores = {slug: _overlap(text, texts[slug]) for slug in matches[sid]}
+                best = {slug for slug, score in scores.items() if score == max(scores.values())}
+                matches[sid] = best if len(best) == 1 else set()
+        if matches[sid]:
+            active = set(matches[sid])
         for slug in matches[sid] - previous:
             placements.add((sid, slug))
             found.add(slug)
@@ -141,6 +156,13 @@ def _overlap(text, verse):
     verse_pairs = _bigrams(verse)
     quotes = _QUOTED_WORDS.findall(text)
     return max(len(_bigrams(part) & verse_pairs) for part in (text, *quotes))
+
+
+def _spoken_coverage(text: str, verse: str) -> float:
+    pairs = _bigrams(text)
+    if len(pairs) < 4:
+        return 0.0
+    return len(pairs & _bigrams(verse)) / len(pairs)
 
 
 def _scripture_text(slug, bible):

@@ -1059,9 +1059,18 @@ def decide(
     for _ in range(repair_limit):
         if result["status"] != "rejected":
             break
+        hint_lines = []
+        if claim_context is not None and any("但它的 source " in p for p in result["problems"]):
+            from backend.pipeline.chapter_slide_claims import source_context_index
+
+            ctx_index = source_context_index(claim_context, sentences(kept))
+            for sid in sorted(set(re.findall(r"綁在 (S\d{4,})", "\n".join(result["problems"])))):
+                covering = sorted(k for k, v in ctx_index.items() if v["first"] <= sid <= v["last"])
+                if covering:
+                    hint_lines.append(f"- 提示：涵蓋 {sid} 的有效 source 為 {', '.join(covering[:8])}")
         repair = (prompt + "\n\n上一份投影片（JSON）：\n" + json.dumps(response, ensure_ascii=False)
                   + "\n\n程序核對不通過，請整份交回並改正這些問題（其他照舊）：\n"
-                  + "\n".join(f"- {p}" for p in result["problems"]))
+                  + "\n".join([*(f"- {p}" for p in result["problems"]), *hint_lines]))
         response = client.generate_json(system, repair, schema)
         result = save(chapter, lecture, data_base_dir, response, prompt, kept, getattr(client, "model", ""), claim_context)
     return result
