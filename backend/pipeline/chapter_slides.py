@@ -245,6 +245,17 @@ MOST_POINT_CHARS = 40
 SUBUNIT_MOST_POINT_CHARS = 60
 
 
+def is_renderable_diagram(diagram: dict[str, Any]) -> bool:
+    """True for legacy inline SVGs and new content-addressed PNG structural diagrams."""
+    if "svg" in diagram:
+        return True
+    return (
+        diagram.get("media_type") == "image/png"
+        and isinstance(diagram.get("image_url"), str)
+        and bool(diagram["image_url"].strip())
+    )
+
+
 def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
     """Claim 提綱模式下，每條要點多一個 source（它呈現的 Claim 或論證步驟）。"""
     if not claim_context or claim_context.get("schema_version") != "chapter-slide-outline-context.v1":
@@ -273,7 +284,7 @@ def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
         if claim_context["diagram_spans"]:
             schema["properties"]["slides"]["items"]["properties"]["points"].pop("maxItems", None)
     elif refs := sorted({d["sha256"] for claim in claim_context["claims"]
-                         for d in claim.get("diagrams", []) if "svg" in d}):
+                         for d in claim.get("diagrams", []) if is_renderable_diagram(d)}):
         slide = schema["properties"]["slides"]["items"]
         slide["properties"]["diagram_ref"] = {"type": "string", "enum": ["", *refs]}
         slide["required"].append("diagram_ref")
@@ -462,12 +473,20 @@ def user_prompt(lecture: str, decisions_record: dict[str, Any], claim_context: d
                      "綁在他引用、念出的那一句（anchors 的句子）所在的投影片；同一段經文在同一張已放過就不必重複。"),
                   "- 標題和要點的論證不得與 evidence_steps 相違：opposed_position 是他反駁的看法，只能寫成「有人說…」並交代他怎麼反駁，"
                   "不可寫成他的主張；理由與結論的方向照 Claim 和它的證據，不倒過來、不寫出與證據相反的推論。",
-                  json.dumps({**{k: v for k, v in claim_context.items() if k != chapter_slide_arguments.PLAN_KEY}, "claims": [
+                  json.dumps({**{k: v for k, v in claim_context.items() if k not in {chapter_slide_arguments.PLAN_KEY, "professor_slide_notes"}}, "claims": [
                       {**{k: v for k, v in claim.items() if k != "diagrams"},
                        **({"diagrams": [{k: d[k] for k in ("title", "origin", "kind", "sha256")}
-                                        for d in claim["diagrams"] if "svg" in d]} if claim.get("diagrams") else {})}
+                                        for d in claim["diagrams"] if is_renderable_diagram(d)]} if claim.get("diagrams") else {})}
                       for claim in claim_context["claims"]
                   ]}, ensure_ascii=False)]
+        if notes := claim_context.get("professor_slide_notes"):
+            lines += [
+                "",
+                "# 教授投影片參考素材（Markdown，僅供準確拼寫原文詞彙與對照結構，非逐字稿原話）",
+                "以下整理自教授錄影畫面上的投影片。只有當逐字稿中教授實際講到該詞或該結構時，"
+                "才採用其中的正確原文拼寫或對照用語；不可憑投影片補入逐字稿沒講的新主張。",
+                json.dumps(notes, ensure_ascii=False),
+            ]
         if claim_context.get("verified_scriptures"):
             lines += ["verified_scriptures 是論證層已驗證的引文，程式依句子顯示。保留含這些句子的原文，"
                       "不必重新辨認出處，也不必另外為同一處填 scriptures。"]
@@ -480,7 +499,7 @@ def user_prompt(lecture: str, decisions_record: dict[str, Any], claim_context: d
                           json.dumps(spans, ensure_ascii=False)]
             else:
                 lines += ["本段未確認有連續的整圖講解。圖由程式處理，不填 diagram_ref。"]
-        elif any("svg" in d for claim in claim_context["claims"] for d in claim.get("diagrams", [])):
+        elif any(is_renderable_diagram(d) for claim in claim_context["claims"] for d in claim.get("diagrams", [])):
             lines += ["每張投影片的 diagram_ref 只填這張要顯示的一張圖的 sha256。"
                       "圖須連到本張實際講述的 Claim；有圖也要保留講論要點。沒有圖就填空字串。"]
     elif claim_context is not None:
@@ -924,7 +943,7 @@ def timed_diagrams(slides: list[dict], lines: list[dict], context: dict, timings
         on_slide = lambda sentence: sentence in by_id and slide["first"] <= sentence <= slide["last"]
         matches = []
         for claim in claims:
-            found = [d for d in claim.get("diagrams", []) if d["sha256"] == ref and "svg" in d]
+            found = [d for d in claim.get("diagrams", []) if d["sha256"] == ref and is_renderable_diagram(d)]
             if not found:
                 continue
             if timings is None and legacy_clock:
@@ -955,12 +974,21 @@ def timed_diagrams(slides: list[dict], lines: list[dict], context: dict, timings
             if sentence is None:
                 continue
             at = by_id[sentence]
-        image = base64.b64encode(item["svg"].encode()).decode("ascii")
-        placed[slide["first"]] = {
-            "at": at, "title": item["title"], "origin": item["origin"], "kind": item["kind"],
-            "sha256": ref, "image_src": "data:image/svg+xml;base64," + image,
-            **({"layout": item["layout"], "labels": item["labels"]} if legacy_clock and item.get("layout") else {}),
-        }
+        if item.get("media_type") == "image/png":
+            placed[slide["first"]] = {
+                "at": at, "title": item["title"], "origin": item["origin"], "kind": item["kind"],
+                "sha256": ref, "media_type": "image/png", "image_src": item["image_url"],
+                **({"width": item["width"], "height": item["height"]}
+                   if isinstance(item.get("width"), int) and isinstance(item.get("height"), int) else {}),
+                **({"alt": item["alt"]} if isinstance(item.get("alt"), str) and item["alt"].strip() else {}),
+            }
+        else:
+            image = base64.b64encode(item["svg"].encode()).decode("ascii")
+            placed[slide["first"]] = {
+                "at": at, "title": item["title"], "origin": item["origin"], "kind": item["kind"],
+                "sha256": ref, "image_src": "data:image/svg+xml;base64," + image,
+                **({"layout": item["layout"], "labels": item["labels"]} if legacy_clock and item.get("layout") else {}),
+            }
     return placed
 
 
