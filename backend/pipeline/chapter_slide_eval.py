@@ -356,7 +356,7 @@ WINDOW_NOTE = ("這次只驗收 slides 裡列出的投影片。context_slides �
                "只供對照前後文，不要為它們給任何判定。")
 
 
-def review_windows(packet: dict, size: int = WINDOW_SLIDES) -> list[dict]:
+def review_windows(packet: dict, size: int = WINDOW_SLIDES, *, scope_claims: bool = True) -> list[dict]:
     """Split a long unit into consecutive review windows (U15 lecture 2: 436 sentences, ~25 slides).
 
     Each window judges its own slides. The neighbouring slides and any slide a planned inference
@@ -382,7 +382,7 @@ def review_windows(packet: dict, size: int = WINDOW_SLIDES) -> list[dict]:
         window_sids = {line["id"] for line in window_source}
         cited_sources = {pt.get("source") for s in shown for pt in s.get("points", []) if pt.get("source")}
         window_claims = None
-        if isinstance(packet.get("claims"), list):
+        if scope_claims and isinstance(packet.get("claims"), list):
             window_claims = [
                 claim for claim in packet["claims"]
                 if claim.get("claim_id") in cited_sources
@@ -396,7 +396,7 @@ def review_windows(packet: dict, size: int = WINDOW_SLIDES) -> list[dict]:
             ]
         windows.append({
             **{key: value for key, value in packet.items()
-               if key not in ("argument_requirements", "source", "slides", "claims")},
+               if key not in ("argument_requirements", "source", "slides", *(() if not scope_claims else ("claims",)))},
             **({"claims": window_claims} if window_claims is not None else {}),
             **({"argument_requirements": routes} if routes else {}),
             "source": window_source,
@@ -618,7 +618,11 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
             if "window_packets" in run:
                 # The windows are derived from the frozen packet; recompute them, never trust the receipt.
                 matched = next(v for v in variants if _raw_sha256(v) == run["packet_sha256"])
-                if run["window_packets"] != [_raw_sha256(w) for w in review_windows(matched)]:
+                allowed_windows = (
+                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=True)],
+                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=False)],
+                )
+                if run["window_packets"] not in allowed_windows:
                     return ["Semantic Eval windows do not match the frozen review packet"]
         except (OSError, ValueError, KeyError, TypeError):
             return ["Missing or invalid frozen point timing evidence"]

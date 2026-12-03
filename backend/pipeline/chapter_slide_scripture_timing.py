@@ -70,7 +70,6 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
             best_overlap = max(_overlap(text, texts[m]) for m in matches[sid])
             if active and (continuing := {a for a in active
                                           if a in matches[sid]
-                                          or any(_same_chapter(m, a) for m in matches[sid])
                                           or (_spoken_coverage(text, texts[a]) >= 0.75
                                               and _overlap(text, texts[a]) >= best_overlap)}):
                 matches[sid] = continuing
