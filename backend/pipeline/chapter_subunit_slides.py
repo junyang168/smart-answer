@@ -101,7 +101,7 @@ def revision_request(previous: Path, passage: str) -> str:
 
 def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
         opus_api_spend_root: Path | None = None, prepared: tuple[dict, dict] | None = None,
-        revise_from: Path | None = None) -> dict:
+        revise_from: Path | None = None, review_model: str = REVIEW_MODEL) -> dict:
     """Generate and review one sub-unit's slides in `out`."""
     from backend.pipeline.chapter_slide_claims import compile_instance_context, validate_context
 
@@ -175,7 +175,7 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
         if diagram_problems:
             return {"sub_unit": sub_id, "status": "unresolved", "rounds": 0, "problems": diagram_problems}
         chapter_slide_point_timing.prepare_record(slides_path, selection_path, out / "point-timing")
-        chapter_slide_eval.run_semantic_eval(slides_path, selection_path, receipt, REVIEW_MODEL,
+        chapter_slide_eval.run_semantic_eval(slides_path, selection_path, receipt, review_model,
                                              opus_api_spend_root=opus_api_spend_root)
     problems = chapter_slide_eval.semantic_eval_problems(slides_path, selection_path, receipt)
     if problems:
@@ -229,6 +229,8 @@ def main() -> int:
     parser.add_argument("--series-dir", type=Path, help="series argument directory for the supplied unit ID")
     parser.add_argument("--recording", help="source ID when the series unit spans multiple recordings")
     parser.add_argument("--opus-api-spend-root", type=Path, help="Use the billed Opus API for Eval")
+    parser.add_argument("--review-model", default=REVIEW_MODEL,
+                        help="Reviewer model for semantic Eval (e.g. gemini-4-neon-high or claude-opus-5-5)")
     parser.add_argument("--revise-from", type=Path,
                         help="the --out of a run the review stopped: write its one revision here")
     args = parser.parse_args()
@@ -240,7 +242,8 @@ def main() -> int:
 
         prepared = compile_unit(args.series_dir, args.sub_unit, args.passage, source_id=args.recording)
         result = run(data_root, args.passage, args.sub_unit, args.out, prepared=prepared,
-                     opus_api_spend_root=args.opus_api_spend_root, revise_from=args.revise_from)
+                     opus_api_spend_root=args.opus_api_spend_root, revise_from=args.revise_from,
+                     review_model=args.review_model)
     else:
         import psycopg
         from backend.pipeline.argument_review import database_url
@@ -249,7 +252,7 @@ def main() -> int:
             parser.error("--recording requires --series-dir")
         with psycopg.connect(database_url()) as conn:
             result = run(data_root, args.passage, args.sub_unit, args.out, conn=conn,
-                         opus_api_spend_root=args.opus_api_spend_root)
+                         opus_api_spend_root=args.opus_api_spend_root, review_model=args.review_model)
     (args.out / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result["status"] == "passed" else 1
