@@ -54,6 +54,19 @@ flowchart LR
     G --> H
 ```
 
+### 2.1 在聆聽 PPT 中的實際呈現方式
+
+聽眾看到的始終是一套統一、高清的現代同步投影片，而不是「網頁排版與 360p 藍底截圖交替拼貼」。教授原版 PPT 的四類頁面分別以如下方式融入我們的投影片畫面：
+
+1. **二維結構圖頁（`diagram`）**：如 `太 23` 的 `Xism` 交叉箭頭、`太 23:13-32` 的 `A-B-C-D-C-B-A` 四色對稱結構、`可 13:5 / 13:23` 的 `Inclusio`。
+   - **呈現方式**：轉為深色高清重製版 PNG（去滑鼠與播放列），在教授講到該結構時出現於**共用展示區**（桌面為右欄、手機為下方，可點擊全屏放大）；左欄同步逐條亮起我們整理的口頭推論要點。
+2. **經文＋括弧希臘文頁（`markdown_reference`）**：如 `林前 9:21`（`ἔννομος χριστοῦ`）、`太 24:34`（`ἡ γενεὰ αὕτη`、`ταῦτα`、`γένηται`）、`太 5:17-18`（`καταλῦσαι / πληρῶσαι`）。
+   - **呈現方式**：**不貼截圖**（避免同時出現圖片經文與和合本經文卡）。由共用展示區照常顯示清晰和合本經文，並把教授原圖高亮的詞對應標亮，**節下短註 `inline_notes` 逐字採用教授原圖的希臘文原詞（含重音）與譯註**；左欄要點補齊教授口頭展開的論證。
+3. **詞義對照／條列論點頁（`markdown_reference`）**：如 `約：συνθήκη 合同 / διαθήκη 遺命`、`時代論對太 24 解釋的困難 1. 2.`。
+   - **呈現方式**：不貼截圖，保留教授原圖的精確希臘文、音譯與措辭，直接融進要點區，並接續補全教授口頭往下推的結論。
+4. **口頭長段推論／問答／故事（原 PPT 停在舊頁不動）**：
+   - **呈現方式**：完全由我們的同步投影片按話題正常換張、逐條亮出問答與結論，不再如原影片般停在同一節經文 3–5 分鐘不動。
+
 ## 3. PNG 結構圖的產出、儲存與資料契約
 
 ### 3.1 視覺清理與高清產出
@@ -137,11 +150,17 @@ flowchart LR
 | `backend/pipeline/chapter_listening_eval.py` | `diagram_index_problems()` 同時驗證 PNG 圖檔：路徑必為 `/web/slide-diagrams/<sha256>.png`、磁碟檔案存在、位元組開頭為合法 PNG magic bytes（`\x89PNG\r\n\x1a\n`）、且實際 SHA-256 等於 `diagram["sha256"]`。 |
 | `backend/pipeline/professor_slide_ingest.py`（新增） | 可重跑的系列級工具：讀取 `transcript_review/<lecture>/context.json` → 分類（`diagram` / `markdown_reference` / `ignore`）→ 產出 PNG 與 Markdown 清單 → 產出可綁入 `unit-argument.json` 的結構化索引，所有步驟皆可緩存與斷點續跑。 |
 
-### 5.2 前端播放器
+### 5.2 前端播放器與版面調整（經文與結構圖共用展示區）
+
+現行 `ChapterSlide.tsx` 在有圖時將 `<Diagram>` 放右欄、又將 `<Verse>` 疊在兩欄正下方，造成縱向空間浪費；實務上結構圖與逐節經文極少需要同時佔滿畫面。本設計一併將版面改為**「主欄（標題＋要點）＋ 共用展示區（結構圖／經文二選一）」**：
+
+- **只有要點（無圖、無已讀經文）**：主欄全寬顯示，保持大字閱讀體驗。
+- **有結構圖或有已讀經文（絕大多數情況僅其一有效）**：桌面採左右雙欄（左欄標題＋逐條要點，右欄為**共用展示區**，顯示 `<Diagram>` 或 `<Verse>`）；手機維持上下分區（上方標題＋當前要點，下方共用展示區）。
+- **少數同一張同時存在結構圖與已讀經文時**：共用展示區自動顯示**較晚出現／教授此刻正在講的那一個**（比較最新經文 `at` 與圖的 `at`，或當下正在朗讀經節時優先顯示經文），並在該區右上角提供輕量切換膠囊（`結構圖 | 經文`），讓聽眾可隨時一鍵切換、不再上下堆疊擠爆版面。
 
 | 檔案 | 改動內容 |
 | --- | --- |
-| `web/src/app/resources/wang-repository/audio/ChapterSlide.tsx` | 1. `SlideDiagram` 型別新增可選 `media_type?: "image/svg+xml" | "image/png"`；<br>2. `<Diagram>` 的 `default` 分支：允許 `image_src` 為 `/web/slide-diagrams/` 開頭的 `.png`（或 `data:image/png;base64,`）；<br>3. **關鍵**：PNG 分支**不套用** `invert hue-rotate-180 mix-blend-screen`（該濾鏡僅留給舊版白底 `data:image/svg+xml;base64,`），改以原色 `rounded-lg border border-slate-700/80 object-contain` 呈現，並支援點擊放大檢視。 |
+| `web/src/app/resources/wang-repository/audio/ChapterSlide.tsx` | 1. 將 `<Diagram>` 與 `<Verse>` 整合進同一個共用展示區（桌面右欄、手機下方），僅在兩者同時有效時顯示 `結構圖 \| 經文` 切換膠囊；<br>2. `SlideDiagram` 型別新增可選 `media_type?: "image/svg+xml" \| "image/png"`；<br>3. `<Diagram>` 的 `default` 分支：允許 `image_src` 為 `/web/slide-diagrams/` 開頭的 `.png`（或 `data:image/png;base64,`），**不套用**舊白底 SVG 的 `invert hue-rotate-180 mix-blend-screen` 反色濾鏡，原色深底呈現並支援點擊放大檢視。 |
 | 靜態資源路由（`web/` 或 nginx） | 確認 `/web/slide-diagrams/<sha256>.png` 在開發、預覽與生產環境皆可正確回傳 `image/png` 與長快取標頭（不可變雜湊檔名）。 |
 
 ## 6. 失敗模式與 Fail-Closed 防護
