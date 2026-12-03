@@ -29,7 +29,7 @@ import shutil
 from pathlib import Path
 
 from backend.pipeline import chapter_exposition, chapter_slide_arguments, chapter_slide_diagram_timing, chapter_slide_eval, chapter_slide_point_timing, chapter_slides
-from backend.pipeline.chapter_material import CHAPTERS
+from backend.pipeline.chapter_material import CHAPTERS, resolve_chapter
 
 SLIDE_MODEL = "gpt-6.1-sol"
 REVIEW_MODEL = "claude-opus-5-5"
@@ -105,7 +105,7 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
     """Generate and review one sub-unit's slides in `out`."""
     from backend.pipeline.chapter_slide_claims import compile_instance_context, validate_context
 
-    chapter = CHAPTERS[passage]
+    chapter = resolve_chapter(passage)
     if prepared is None:
         plan = json.loads(plan_path(data_root, passage).read_text())
         lecture, selection = subunit_selection(plan, passage, sub_id)

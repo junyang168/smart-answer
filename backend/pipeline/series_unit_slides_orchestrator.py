@@ -34,7 +34,7 @@ from backend.pipeline import chapter_series_slide_preview as slide_preview
 from backend.pipeline import chapter_slide_eval as slide_eval
 from backend.pipeline import chapter_subunit_slides as subunit_slides
 from backend.pipeline import failover_judge_client as failover
-from backend.pipeline.chapter_material import CHAPTERS
+from backend.pipeline.chapter_material import CHAPTERS, matthew_chapter_slug
 
 MAX_WORKERS = 3
 STATE_VERSION = "series_unit_slides_state_v1"
@@ -45,20 +45,49 @@ def _now_iso() -> str:
 
 
 def _chapter_for_passage(passage_text: str) -> str:
-    """Resolve default chapter key in ``CHAPTERS`` from a unit's Chinese passage string."""
+    """Resolve default chapter slug from a unit's Chinese passage string."""
     from backend.api.scripture import reference_slugs
 
-    first_part = slide_input._normalize_passage_numerals(passage_text.split("；", 1)[0])
-    slugs = reference_slugs(first_part) or []
-    if not slugs:
-        raise ValueError(f"Cannot resolve chapter from passage: {passage_text!r}")
-    parts = slugs[0].split("-")
-    book, chap = parts[0], parts[1]
-    prefix = f"{book}-{chap}-"
-    for key in CHAPTERS:
-        if key.startswith(prefix):
-            return key
-    raise ValueError(f"No CHAPTERS entry matches {prefix!r} (from {passage_text!r})")
+    normalized = slide_input._normalize_passage_numerals(passage_text)
+    parts = [p.strip() for p in re.split(r"[；;、,，]", normalized) if p.strip()]
+    for part in parts:
+        for slug in reference_slugs(part) or []:
+            if slug.startswith("mat-"):
+                return matthew_chapter_slug(int(slug.split("-")[1]))
+    match = re.search(r"(?:馬太福音|馬太|太)\s*(\d+)", normalized)
+    if match:
+        return matthew_chapter_slug(int(match.group(1)))
+    for part in parts:
+        for slug in reference_slugs(part) or []:
+            book, chap = slug.split("-")[:2]
+            prefix = f"{book}-{chap}-"
+            for key in CHAPTERS:
+                if key.startswith(prefix):
+                    return key
+    raise ValueError(f"Cannot resolve chapter from passage: {passage_text!r}")
+
+
+def _infer_unit_chapters(units: list[dict[str, Any]]) -> list[str | None]:
+    """Infer a chapter slug per unit, inheriting from neighboring units when a passage has no chapter."""
+    resolved: list[str | None] = []
+    for u in units:
+        try:
+            resolved.append(_chapter_for_passage(str(u.get("passage") or "")))
+        except ValueError:
+            resolved.append(None)
+    last: str | None = None
+    for idx, ch in enumerate(resolved):
+        if ch is not None:
+            last = ch
+        elif last is not None:
+            resolved[idx] = last
+    nxt: str | None = None
+    for idx in range(len(resolved) - 1, -1, -1):
+        if resolved[idx] is not None:
+            nxt = resolved[idx]
+        elif nxt is not None:
+            resolved[idx] = nxt
+    return resolved
 
 
 def _slug_recording(source_id: str, index: int) -> str:
@@ -211,12 +240,13 @@ def plan_series(
     existing_runs: dict[str, list[str]] = config.get("existing_runs") or {}
 
     seg_data = json.loads((series_dir / "segmentation.json").read_text(encoding="utf-8"))
+    inferred_chapters = _infer_unit_chapters(seg_data["units"])
     planned_units: list[dict[str, Any]] = []
     skip_count = 0
     run_count = 0
     stale_count = 0
 
-    for u in seg_data["units"]:
+    for u, inferred_chapter in zip(seg_data["units"], inferred_chapters, strict=True):
         uid = u["unit_id"]
         if only_units and uid not in only_units:
             continue
@@ -224,10 +254,11 @@ def plan_series(
         if override.get("chapter"):
             as_chapter = str(override["chapter"])
             passage = str(override.get("run_passage") or as_chapter)
+        elif inferred_chapter:
+            as_chapter = inferred_chapter
+            passage = str(override.get("run_passage") or inferred_chapter)
         else:
-            default_chapter = _chapter_for_passage(u["passage"])
-            as_chapter = default_chapter
-            passage = str(override.get("run_passage") or default_chapter)
+            raise ValueError(f"Cannot resolve chapter for {series_id}/{uid} from passage: {u.get('passage')!r}")
 
         unit_arg_path = series_dir / "units" / uid / "unit-argument.json"
         if not unit_arg_path.is_file():
@@ -624,7 +655,8 @@ def orchestrate(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Series unit listening slides orchestrator")
-    parser.add_argument("--config", type=Path, required=True, help="Path to series slides config JSON")
+    parser.add_argument("--config", type=Path, default=None, help="Path to series slides config JSON")
+    parser.add_argument("--series-dir", type=Path, default=None, help="Series directory under unit_argument_series (no config file needed)")
     parser.add_argument("--run-root", type=Path, default=None, help="Override orchestrator run directory")
     parser.add_argument("--data-dir", type=Path, default=None, help="Override DATA_BASE_PATH")
     parser.add_argument("--run", dest="do_run", action="store_true", help="Execute generation/review for pending units")
@@ -634,7 +666,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check-db", action="store_true", help="Verify local unit-argument.json matches DB change_set")
     args = parser.parse_args(argv)
 
-    config = json.loads(args.config.read_text(encoding="utf-8"))
+    if args.config is not None:
+        config = json.loads(args.config.read_text(encoding="utf-8"))
+    elif args.series_dir is not None:
+        series_dir = args.series_dir.resolve()
+        default_cfg = series_dir / "slides-config.json"
+        if default_cfg.is_file():
+            config = json.loads(default_cfg.read_text(encoding="utf-8"))
+        else:
+            config = {"series": series_dir.name, "series_dir": str(series_dir)}
+    else:
+        parser.error("Provide --series-dir or --config")
     rc, summary = orchestrate(
         config,
         run_root=args.run_root,
