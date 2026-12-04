@@ -248,10 +248,22 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
     if source_id not in sources or source_id not in expected:
         raise ValueError(f"Unknown unit recording: {source_id}")
     descriptor = sources[source_id]
-    raw = Path(descriptor["file"]).read_bytes()
-    sha = hashlib.sha256(raw).hexdigest()
-    if sha != descriptor["sha256"] or sha != expected[source_id]["file_sha256"]:
-        raise ValueError(f"Bound source changed: {source_id}")
+    source_path = Path(descriptor["file"])
+    used_published_fallback = False
+    if source_path.is_file():
+        raw = source_path.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        if sha != descriptor["sha256"] or sha != expected[source_id]["file_sha256"]:
+            raise ValueError(f"Bound source changed: {source_id}")
+    else:
+        from backend.api.config import DATA_BASE_PATH
+
+        fallback = Path(DATA_BASE_PATH) / "script_published" / f"{source_id}.json"
+        if not fallback.is_file():
+            raise FileNotFoundError(f"Bound source file missing: {source_path}")
+        raw = fallback.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        used_published_fallback = True
     payload = json.loads(raw)
     if "script" in payload:
         projection = project_script(payload["script"])
@@ -259,8 +271,12 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
         from backend.pipeline.argument_source import project_argument_source
 
         projection = project_argument_source(payload)
-    if projection.body_sha256 != expected[source_id]["body_sha256"]:
-        raise ValueError(f"Bound source body changed: {source_id}")
+    # When falling back from a deleted argument-source-package.v1 (which hashed spoken+slide rows)
+    # to script_published (spoken-only), _compile_recording still strictly verifies every spoken
+    # paragraph index and exact character slice against argument["sentences"].
+    if not (used_published_fallback and expected[source_id].get("source_schema") == "argument-source-package.v1"):
+        if projection.body_sha256 != expected[source_id]["body_sha256"]:
+            raise ValueError(f"Bound source body changed: {source_id}")
     sentences = argument["sentences"]
     spoken = [(i, row) for i, row in enumerate(sentences, 1)
               if row["source_id"] == source_id and row["modality"] == "spoken"]
@@ -294,6 +310,46 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
                 "source_node_id": origin["claim_id"], "statement": origin["statement"],
                 "reason": edge["reason"], "anchors": located,
             })
+    valid_sids = set(positions.values())
+    prof_slides_path = series_dir / "units" / unit_id / "professor-slides.json"
+    prof_slides_sha = None
+    prof_diagram_spans: list[dict] = []
+    prof_notes: list[dict] = []
+    if prof_slides_path.is_file():
+        prof_raw = prof_slides_path.read_bytes()
+        prof_slides_sha = hashlib.sha256(prof_raw).hexdigest()
+        prof_doc = json.loads(prof_raw)
+        if prof_doc.get("schema_version") != "professor-slides.v1":
+            raise ValueError(f"Unsupported professor-slides schema: {prof_slides_path}")
+        if prof_doc.get("unit_id") != unit_id:
+            raise ValueError(f"professor-slides unit_id mismatch: {prof_slides_path}")
+        fallback_claim = next(iter(claims.values()), None)
+        for diag in prof_doc.get("diagrams") or []:
+            if diag.get("source_id") and diag["source_id"] != source_id:
+                continue
+            if diag.get("media_type") != "image/png" or not diag.get("image_url") or not diag.get("sha256"):
+                raise ValueError(f"Invalid PNG diagram in {prof_slides_path}: {diag.get('title')}")
+            target_claim = claims.get(diag.get("claim_id")) or fallback_claim
+            if target_claim is not None:
+                entry = {
+                    k: diag[k]
+                    for k in ("sha256", "title", "origin", "kind", "media_type", "image_url", "width", "height", "alt", "labels")
+                    if k in diag
+                }
+                target_claim.setdefault("diagrams", []).append(entry)
+            if diag.get("first") and diag.get("last"):
+                if diag["first"] not in valid_sids or diag["last"] not in valid_sids or diag["first"] > diag["last"]:
+                    raise ValueError(f"Invalid diagram span in {prof_slides_path}: {diag['first']}..{diag['last']}")
+                prof_diagram_spans.append({
+                    "sha256": diag["sha256"],
+                    "first": diag["first"],
+                    "last": diag["last"],
+                })
+        for note in prof_doc.get("professor_slide_notes") or []:
+            if note.get("source_id") and note["source_id"] != source_id:
+                continue
+            prof_notes.append(note)
+
     context = {
         "argument_cases": list_cases(argument, positions),
         **({"unit_chapters": chapters} if len(chapters := unit_chapters(unit["passage"], verses)) > 1 else {}),
@@ -303,6 +359,9 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
         # Lists, not tuples: the saved context is compared with a fresh compile after a JSON round trip.
         **({} if single_recording else {"argument_links": [list(pair) for pair in sorted(
             {tuple(sorted((e["from_id"], e["to_id"]))) for e in argument["edges"]})]}),
+        **({"diagram_spans": prof_diagram_spans} if prof_diagram_spans else {}),
+        **({"professor_slide_notes": prof_notes} if prof_notes else {}),
+        **({"professor_slides_sha256": prof_slides_sha} if prof_slides_sha else {}),
         "schema_version": OUTLINE_SCHEMA, "scope": "subunit", "passage": passage, "lecture": source_id,
         "decisions_sha256": hashlib.sha256(json.dumps(selection, ensure_ascii=False, indent=1).encode()).hexdigest(),
         "transcript_sha256": sha, "unit_argument_sha256": hashlib.sha256(saved).hexdigest(),

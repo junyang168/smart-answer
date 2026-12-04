@@ -11,15 +11,36 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 
 from backend.api.config import DATA_BASE_PATH
 from backend.api.canonical_repository.postgres_store import PostgresKnowledgeStore
 from backend.pipeline import original_audio_index
 
 router = APIRouter(prefix="/public/original-audio", tags=["original-audio"])
+_DIAGRAM_FILENAME_RE = re.compile(r"^[0-9a-f]{64}\.png$")
+
+
+@router.get("/diagrams/{filename}")
+def slide_diagram(filename: str) -> FileResponse:
+    """Serve content-addressed PNG structural diagrams for listening slides."""
+    if not _DIAGRAM_FILENAME_RE.fullmatch(filename):
+        raise HTTPException(status_code=404, detail="Diagram not found.")
+    path = Path(DATA_BASE_PATH) / "slide_diagrams" / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Diagram not found.")
+    return FileResponse(
+        path,
+        media_type="image/png",
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/passages")

@@ -142,7 +142,11 @@ def catalog_checks(catalog, selected, evidence):
     return {'status': 'failed' if problems else 'passed', 'problems': problems}
 
 
-def diagram_index_problems(index):
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+_PNG_URL_PREFIXES = ("/api/public/original-audio/diagrams/", "/web/slide-diagrams/")
+
+
+def diagram_index_problems(index, *, data_root: Path | None = None):
     problems = []
     for section in index['sections']:
         for recording in section['sermons']:
@@ -155,6 +159,25 @@ def diagram_index_problems(index):
                         or not any(s['start'] <= at < s['end'] for s in recording['stretches'])
                         or not any(abs(line['at'] - at) < .03 for line in recording['transcript'])):
                     problems.append(f"Diagram is outside its spoken anchor: {slide['title']}")
+                if diagram.get('media_type') == 'image/png':
+                    sha = diagram.get('sha256', '')
+                    src = diagram.get('image_src', '')
+                    expected_suffix = f"{sha}.png"
+                    if (not isinstance(src, str)
+                            or not any(src.startswith(prefix) for prefix in _PNG_URL_PREFIXES)
+                            or not src.endswith(expected_suffix)
+                            or len(sha) != 64):
+                        problems.append(f"PNG diagram URL or sha256 is invalid: {slide['title']}")
+                    elif data_root is not None:
+                        png_path = Path(data_root) / "slide_diagrams" / expected_suffix
+                        if not png_path.is_file():
+                            problems.append(f"PNG diagram file is missing: {slide['title']} ({expected_suffix})")
+                        else:
+                            raw = png_path.read_bytes()
+                            if not raw.startswith(_PNG_MAGIC):
+                                problems.append(f"PNG diagram file has invalid PNG header: {slide['title']}")
+                            elif hashlib.sha256(raw).hexdigest() != sha:
+                                problems.append(f"PNG diagram file sha256 mismatch: {slide['title']}")
     return problems
 
 

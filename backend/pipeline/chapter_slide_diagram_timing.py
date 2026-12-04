@@ -15,9 +15,14 @@ _EDITORIAL_OVERVIEW = "登山寶訓的文學結構"
 
 
 def _questions(diagram, source):
-    svg = ElementTree.fromstring(diagram["svg"])
-    labels = [" ".join("".join(node.itertext()).split()) for node in svg.iter()
-              if node.tag.rsplit("}", 1)[-1] in {"text", "title", "desc"}]
+    if "svg" in diagram:
+        svg = ElementTree.fromstring(diagram["svg"])
+        labels = [" ".join("".join(node.itertext()).split()) for node in svg.iter()
+                  if node.tag.rsplit("}", 1)[-1] in {"text", "title", "desc"}]
+    else:
+        labels = list(diagram.get("labels") or [])
+        if not labels and diagram.get("alt"):
+            labels = [diagram["alt"]]
     state = {"圖名": diagram["title"], "圖中文字": [label for label in labels if label],
              "這一張投影片的依序原文": source}
     focus = _FOCUS.get(diagram["title"], "圖整體要說明的關係或結構。")
@@ -43,10 +48,12 @@ def _questions(diagram, source):
 
 def resolve(record, lines, ask):
     """Return timings plus issues. Each request sees exactly one slide's source."""
+    from backend.pipeline.chapter_slides import is_renderable_diagram
+
     slides = record["slides"]
     context = record.get("claim_context") or {}
     diagrams = {item["sha256"]: item for claim in context.get("claims", [])
-                for item in claim.get("diagrams", []) if "svg" in item}
+                for item in claim.get("diagrams", []) if is_renderable_diagram(item)}
     timings = {}
     problems = []
     for slide in slides:
@@ -93,9 +100,11 @@ def plan_spans(context, lines, ask):
                    for sid in anchor["sentences"])
         if ids.isdisjoint(order):
             continue
+        from backend.pipeline.chapter_slides import is_renderable_diagram
+
         for diagram in claim.get("diagrams", []):
             ref = diagram["sha256"]
-            if "svg" not in diagram or ref in excluded:
+            if not is_renderable_diagram(diagram) or ref in excluded:
                 continue
             candidates.setdefault(ref, diagram)
 
