@@ -211,3 +211,22 @@ def test_argument_one_slide_case_dropped_when_crossing_diagram_or_recording_boun
     }
     cases = chapter_slide_cases.cases_for("nonexistent-lecture", context=ctx)
     assert [c["why"] for c in cases] == ["stays inside diagram"]
+
+
+def test_evaluate_ignores_transcript_editor_note_for_original_language_check():
+    kept = [
+        {"id": "U001", "start": 0.0, "end": 5.0,
+         "text": "（註：此處牧師引用意思，原文為「因為不知道你們的主是哪一天來到」）所以我不能告訴你什麼時候再來。",
+         "sentences": [{"start": 0.0, "end": 5.0,
+                        "text": "（註：此處牧師引用意思，原文為「因為不知道你們的主是哪一天來到」）所以我不能告訴你什麼時候再來。"}]},
+    ]
+    slides = [
+        {
+            "first": "S0001",
+            "title": "警醒預備",
+            "points": [{"sentence": "S0001", "text": "主再來的日子無法預知，須隨時預備。"}],
+            "scriptures": [],
+        }
+    ]
+    res = chapter_slide_eval.evaluate(slides, kept, candidates=[])
+    assert res["problems"] == []

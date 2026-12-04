@@ -152,7 +152,8 @@ def evaluate(
                 missing.add(best[0])
         for slug in sorted(missing):
             problems.append(f"{slide['title']}（{line['id']}）: 他在念 {slug}，畫面沒有顯示這節經文")
-        if _ORIGINAL_SCRIPT.search(line["text"]) or _EXPLAINS_ORIGINAL.search(line["text"]):
+        spoken_only = re.sub(r"（註：[^）]*）", "", line["text"])
+        if _ORIGINAL_SCRIPT.search(spoken_only) or _EXPLAINS_ORIGINAL.search(spoken_only):
             notes = [n for n in slide.get("inline_notes", []) if n.get("original") or n.get("explanation")]
             mentioned = any(_ORIGINAL_SCRIPT.search(p["text"]) or _GRAMMAR_WORDS.search(p["text"])
                             or "原" in p["text"] for p in slide["points"])
