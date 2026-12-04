@@ -120,11 +120,40 @@ def reading_matches(sentences, target):
             if len(matches := lookup.get(key(sentence["text"]), [])) == 1]
 
 
+def omitted_markers(graph, audio):
+    """Identify sentence positions and nodes that fall outside playable (non-left_out) stretches."""
+    sentences = graph["sentences"]
+    recordings_by_source = defaultdict(list)
+    for section in audio["sections"]:
+        for recording in section["sermons"]:
+            if recording.get("media_url"):
+                recordings_by_source[recording["transcript_id"]].append(recording)
+    omitted_positions = set()
+    for pos, sentence in enumerate(sentences, 1):
+        recs = recordings_by_source.get(sentence["source_id"], [])
+        if len(recs) != 1:
+            continue
+        recording = recs[0]
+        audible_stretches = [(c["start"], c["end"]) for c in recording["stretches"] if not c.get("left_out")]
+        try:
+            line = boundary(sentences, pos, recording["transcript"], edge="inside")
+        except ValueError:
+            omitted_positions.add(pos)
+            continue
+        if not any(lo <= line["at"] < line["end"] <= hi for lo, hi in audible_stretches):
+            omitted_positions.add(pos)
+    omitted_nodes = sorted(
+        nid for nid, node in graph["nodes"].items()
+        if node.get("at") and all(p in omitted_positions for p in node["at"])
+    )
+    return sorted(omitted_positions), omitted_nodes
+
+
 def study_packet(spec, graph, audio, verses):
     passage = f"{spec['book'].lower()}-{spec['chapter']}-{spec['first_verse']}-{spec['last_verse']}"
     sections = listening_outline(graph, audio, passage)
     target = {str(v): verses[str(v)] for v in range(spec["first_verse"], spec["last_verse"] + 1)}
-    return {
+    packet = {
         "target": target, "reading_matches": reading_matches(graph["sentences"], target),
         "unit_revision": graph["change_set_id"], "listening_version": audio["resume_version"],
         "sections": sections, "nodes": graph["nodes"], "edges": graph["edges"],
@@ -132,6 +161,12 @@ def study_packet(spec, graph, audio, verses):
         "sentences": [{"position": i, "source": s["source_id"], "time": s.get("time"), "text": s["text"]}
                       for i, s in enumerate(graph["sentences"], 1)],
     }
+    omitted_positions, omitted_nodes = omitted_markers(graph, audio)
+    if omitted_positions:
+        packet["omitted_positions"] = omitted_positions
+    if omitted_nodes:
+        packet["omitted_nodes"] = omitted_nodes
+    return packet
 
 
 EXTRACT_PROMPT = (
@@ -144,7 +179,7 @@ EXTRACT_PROMPT = (
     "換頁、投影片要點、只提一句或單獨聽不懂的論據與旁證本身不構成新入口，留在主題內。"
     "同一講解在大綱、投影片、論證及口述中反覆出現，只輸出一次；每個入口的 id 必須唯一，交卷前逐項核對，不得換 id 重列同一題。"
     "不得在主入口已涵蓋的口述範圍內，再把其中一段論據或旁引另切出重疊入口；只有確有各自獨立展開的不同問題時才分列，且各自的範圍、標題、導讀與節點須與實際口述一致。\n"
-    "verses 只填該段實際展開講解的目標章起訖節。嚴禁把與目標經文無關的旁引他章或他卷講解掛到目標章經節上；但若講者由目標經文直接引出核心神學命題或爭議，並藉他卷經文與神學辨析持續論證、回應本段經文的主旨（如由經文引出預定論、自由意志或不可抗拒恩典的完整展開），此類回扣本段主旨的專題展開應收錄為本段的主入口延續或延伸入口（extension_of），不可只截開頭兩三分鐘就把核心神學論證丟棄。讀經但明確延後、未實際展開講解的經節不計入 verses；僅因簡短回顧前文詞句而提及前節時，不得把中間跳過或未展開的經節拉進 verses。"
+    "verses 只填該段實際展開講解的目標章起訖節。嚴禁把與目標經文無關的旁引他章或他卷講解掛到目標章經節上；但若講者由目標經文直接引出核心神學命題或爭議，並藉他卷經文與神學辨析持續論證、回應本段經文的主旨（如由經文引出預定論、自由意志或不可抗拒恩典的完整展開），此類回扣本段主旨的專題展開應收錄為本段的主入口延續或延伸入口（extension_of），不可只截開頭兩三分鐘就把核心神學論證丟棄；即使本單元未直接朗讀目標章經文（reading_matches 為空），只要講者明確承接目標章脈絡、以他卷經文展開核心釋經或神學論證並回扣目標章主旨，仍屬目標章的有效專題入口，不可誤回空陣列。讀經但明確延後、未實際展開講解的經節不計入 verses；僅因簡短回顧前文詞句而提及前節時，不得把中間跳過或未展開的經節拉進 verses。"
     "reading_matches 列出整節讀經與口述序號的文字匹配提示，未匹配不代表沒讀，有匹配也不代表必有獨立講解。"
     "若明示連續讀完一段並作為同一主解事件展開，包含構成事件收束的經節，verses 填完整讀段的首節與末節（含末節），即使重點只在其中一句；核對所讀節數與末節減首節加一是否相符。"
     "但若開頭先通讀一大段、後續拆成多個入口分段講解，各入口的 verses 只填該入口實際展開講解的經節，首題不可把留待後段講解或從未講解的經節一併填入。"
@@ -153,7 +188,7 @@ EXTRACT_PROMPT = (
     "同一單元的 sentences 可能橫跨多堂錄音（不同 source）；每個入口的 positions 首末句必須全部落在同一個 source 內，嚴禁跨越不同 source 的邊界。"
     "若同一主題橫跨多堂錄音續講（不同 source），因每個入口只能綁定單一 source，續講那一堂的實質展開必須另立屬於該 source 的入口（可以 extension_of 接在前堂主題之後，或各自針對該堂展開的子問題立題），不可因「不重列同題」而遺漏續講錄音；但若新堂只是簡短前情回顧（如開場幾句銜接上堂、未展開新論證），不另立續講入口。"
     "輸出 section 使用對應實際播放段的 passage（包括續講），一個 section 可有多個獨立問題。"
-    "nodes 列出的每一個節點，其 at 必須至少有一個句號落在該入口自己的 positions[0]..positions[1] 閉區間內（且位於可聽段內，非 left_out）；延伸題也不可引用只出現在父題範圍內的節點。\n"
+    "nodes 列出的每一個節點，其 at 必須至少有一個句號落在該入口自己的 positions[0]..positions[1] 閉區間內（且位於可聽段內，非 left_out）；延伸題也不可引用只出現在父題範圍內的節點；若輸入含有 omitted_positions 或 omitted_nodes，這些句號與節點位於已剪除片段，不可選作 positions 邊界，也不可列入 nodes。\n"
     "先定主解起訖節 verses、同講單一 source 內的口述首末句序號 positions 和區間內依據的 nodes，再擬繁體中文短題 title（可獨立理解且實際回答的原問題可摘用，其餘用中性主題）。"
     "intro 給一句緊扣該段實際口述與經文的聆聽線索，嚴禁超出原話或引入本段未提及的人物、經句與推論；來自他講或編輯整理的圖只作導航，頁面用語不能當作本講原話。"
     "只作延伸的題列在主題之後，以 extension_of 指向排在前面的既有 id，其餘填空字串。"

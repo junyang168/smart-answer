@@ -5,9 +5,11 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -208,62 +210,145 @@ def review_payload(review_input):
     return payload
 
 
+def _build_review_slice(review_input, src, part_sentences, full_src_count, part_candidates, other_candidates, scope_meta):
+    source = review_input["source"]
+    recording_ids = {r["recording"] for sec in source["sections"]
+                     for r in sec["recordings"] if r["source"] == src}
+    pos_set = {s["position"] for s in part_sentences}
+    lo_pos, hi_pos = part_sentences[0]["position"], part_sentences[-1]["position"]
+    is_subchunk = len(part_sentences) < full_src_count
+    times = [s["time"] for s in part_sentences if isinstance(s.get("time"), (int, float))]
+    min_t = min(times) if times else None
+    max_t = max(times) if times else None
+
+    def keep_slide(slide):
+        if not is_subchunk:
+            return True
+        mp = slide.get("matched_positions") or []
+        if mp:
+            return any(lo_pos <= p <= hi_pos for p in mp)
+        if min_t is not None and max_t is not None:
+            end = slide["at"] + slide.get("seconds", 0)
+            return end >= min_t - 5 and slide["at"] <= max_t + 5
+        return True
+
+    part_sections = []
+    for sec in source["sections"]:
+        recs = []
+        for r in sec["recordings"]:
+            if r["source"] != src:
+                continue
+            recs.append({**r, "slides": [sl for sl in r["slides"] if keep_slide(sl)]})
+        if recs:
+            part_sections.append({**sec, "recordings": recs})
+
+    part_texts = {s["text"] for s in part_sentences}
+    part_transcripts = []
+    for t in review_input["published_transcripts"]:
+        if t["recording"] not in recording_ids:
+            continue
+        if not is_subchunk:
+            part_transcripts.append(t)
+        else:
+            lines = [
+                line for line in t["lines"]
+                if line["text"] in part_texts or (
+                    min_t is not None and max_t is not None and min_t <= line["at"] <= max_t
+                )
+            ]
+            part_transcripts.append({**t, "lines": lines})
+
+    part_nodes = {nid: node for nid, node in source["nodes"].items()
+                  if any(p in pos_set for p in node.get("at", []))}
+    part_edges = [e for e in source["edges"]
+                  if e.get("from_id") in part_nodes or e.get("to_id") in part_nodes]
+    return {
+        "review_scope": {
+            **scope_meta,
+            "source": src,
+            "positions": [lo_pos, hi_pos],
+            "note": "本單元材料較長，已按單堂或連續段落無損分段送審；只核對本段口述、逐字稿與本段候選入口，"
+                    "並對照 other_recording_candidates 檢查有無重複立題。"
+                    "若候選入口的 positions 延伸至本段範圍之外，其餘部分會在相鄰分片核對，勿因分段邊界誤判缺漏首尾。",
+            "other_recording_candidates": [
+                {k: e[k] for k in ("id", "title", "verses", "source", "positions", "extension_of") if k in e}
+                for e in other_candidates
+            ],
+        },
+        "source": {
+            **source,
+            "reading_matches": [m for m in source["reading_matches"] if m["position"] in pos_set],
+            "sections": part_sections,
+            "nodes": part_nodes,
+            "edges": part_edges,
+            "question_states": [q for q in source["question_states"] if q.get("question_id") in part_nodes],
+            "sentences": part_sentences,
+        },
+        "published_transcripts": part_transcripts,
+        "candidate": part_candidates,
+    }
+
+
+def _split_recording_chunks(review_input, src, part_sentences, part_candidates, all_candidates, depth=0):
+    """Fit a single recording into <= REVIEW_MAX_BYTES, splitting only between candidate spans."""
+    full_count = sum(1 for s in review_input["source"]["sentences"] if s["source"] == src)
+    part_ids = {id(e) for e in part_candidates}
+    other_candidates = [e for e in all_candidates if id(e) not in part_ids]
+    part_input = _build_review_slice(
+        review_input, src, part_sentences, full_count, part_candidates, other_candidates, {"chunk_depth": depth}
+    )
+    try:
+        return [(src, review_payload(part_input))]
+    except ValueError:
+        if depth >= 3 or len(part_sentences) < 2:
+            raise
+    intervals = sorted((e["positions"][0], e["positions"][1]) for e in part_candidates if e.get("positions"))
+    valid_cuts = [
+        idx for idx in range(1, len(part_sentences))
+        if not any(a <= part_sentences[idx - 1]["position"] and part_sentences[idx]["position"] <= b
+                   for a, b in intervals)
+    ]
+    cut = (min(valid_cuts, key=lambda idx: abs(idx - len(part_sentences) / 2))
+           if valid_cuts else len(part_sentences) // 2)
+    left_sents, right_sents = part_sentences[:cut], part_sentences[cut:]
+    left_lo, left_hi = left_sents[0]["position"], left_sents[-1]["position"]
+    right_lo, right_hi = right_sents[0]["position"], right_sents[-1]["position"]
+    left_cands = [e for e in part_candidates
+                  if not e.get("positions") or (e["positions"][0] <= left_hi and e["positions"][1] >= left_lo)]
+    right_cands = [e for e in part_candidates
+                   if e.get("positions") and e["positions"][0] <= right_hi and e["positions"][1] >= right_lo]
+    return (
+        _split_recording_chunks(review_input, src, left_sents, left_cands, all_candidates, depth + 1)
+        + _split_recording_chunks(review_input, src, right_sents, right_cands, all_candidates, depth + 1)
+    )
+
+
 def review_payloads(review_input, *, prefix="review"):
-    """Return one payload when it fits, or lossless per-recording slices for multi-lecture units."""
+    """Return one payload when it fits, or lossless per-recording / per-segment slices."""
     try:
         return [(prefix, None, review_payload(review_input))]
     except ValueError:
         pass
     source = review_input["source"]
     sources = list(dict.fromkeys(s["source"] for s in source["sentences"]))
-    if len(sources) <= 1:
+    if not sources:
         raise ValueError("完整審閱材料超出可驗證的傳送範圍，未送出")
-    slices = []
+    raw_slices = []
     covered_recordings = set()
     covered_candidates = 0
-    for index, src in enumerate(sources, 1):
+    all_candidates = review_input["candidate"]
+    for src in sources:
         recording_ids = {r["recording"] for sec in source["sections"]
                          for r in sec["recordings"] if r["source"] == src}
         covered_recordings |= recording_ids
         part_sentences = [s for s in source["sentences"] if s["source"] == src]
-        pos_set = {s["position"] for s in part_sentences}
-        part_nodes = {nid: node for nid, node in source["nodes"].items()
-                      if any(p in pos_set for p in node.get("at", []))}
-        part_edges = [e for e in source["edges"]
-                      if e.get("from_id") in part_nodes or e.get("to_id") in part_nodes]
-        part_candidates = [e for e in review_input["candidate"] if e["source"] == src]
+        part_candidates = [e for e in all_candidates if e["source"] == src]
         covered_candidates += len(part_candidates)
-        part_input = {
-            "review_scope": {
-                "part": index,
-                "total": len(sources),
-                "source": src,
-                "note": "本單元跨多堂錄音，按單堂完整送審；只核對本堂口述、逐字稿與本堂候選入口，"
-                        "並對照 other_recording_candidates 檢查有無跨堂重複立題。",
-                "other_recording_candidates": [
-                    {k: e[k] for k in ("id", "title", "verses", "source", "extension_of") if k in e}
-                    for e in review_input["candidate"] if e["source"] != src
-                ],
-            },
-            "source": {
-                **source,
-                "reading_matches": [m for m in source["reading_matches"] if m["position"] in pos_set],
-                "sections": [{**sec, "recordings": [r for r in sec["recordings"] if r["source"] == src]}
-                             for sec in source["sections"] if any(r["source"] == src for r in sec["recordings"])],
-                "nodes": part_nodes,
-                "edges": part_edges,
-                "question_states": [q for q in source["question_states"] if q.get("question_id") in part_nodes],
-                "sentences": part_sentences,
-            },
-            "published_transcripts": [t for t in review_input["published_transcripts"]
-                                      if t["recording"] in recording_ids],
-            "candidate": part_candidates,
-        }
-        slices.append((f"{prefix}-{index}", src, review_payload(part_input)))
+        raw_slices.extend(_split_recording_chunks(review_input, src, part_sentences, part_candidates, all_candidates))
     all_recordings = {t["recording"] for t in review_input["published_transcripts"]}
-    if covered_recordings != all_recordings or covered_candidates != len(review_input["candidate"]):
+    if covered_recordings != all_recordings or covered_candidates != len(all_candidates):
         raise ValueError("分堂審閱無法無損涵蓋全部錄音與候選，未送出")
-    return slices
+    return [(f"{prefix}-{index}", label, payload) for index, (label, payload) in enumerate(raw_slices, 1)]
 
 
 def _run_review(reviewer, directory, review_input, *, prefix="review"):
@@ -424,6 +509,39 @@ def backfill(data, series, chapters):
         write_json(dest / "catalog.json", records)
 
 
+def retry_units(data, series, units):
+    """Archive previous study attempts for selected units and re-queue them for fresh processing."""
+    dest = preview_root(data) / "published"
+    versions = {}
+    with (dest / "catalog.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        records = catalog(data)
+        rows = records.get(series, {})
+        missing = [u for u in units if u not in rows]
+        if missing:
+            raise ValueError(f"指定單元尚未發布聆聽：{', '.join(missing)}")
+        for unit in units:
+            row = rows[unit]
+            versions[unit] = row["version"]
+            for key in ("study", "study_input", "study_receipt"):
+                row.pop(key, None)
+            row["study_prepare"] = True
+        write_json(dest / "catalog.json", records)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    for unit, version in versions.items():
+        directory = StudyRelease(series, unit, version).directory(data)
+        if not directory.is_dir():
+            continue
+        items = [p for p in directory.iterdir()
+                 if p.name == "status.json" or p.name.startswith(("selection", "review"))]
+        if not items:
+            continue
+        archive = directory / f"archive-{stamp}"
+        archive.mkdir(exist_ok=True)
+        for item in items:
+            shutil.move(str(item), str(archive / item.name))
+
+
 REVIEW_MODEL = "gemini-4-neon-high"
 
 
@@ -441,6 +559,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path)
     parser.add_argument("--backfill", nargs="+", metavar=("SERIES", "CHAPTER"))
+    parser.add_argument("--retry", nargs="+", metavar=("SERIES", "UNIT"))
     args = parser.parse_args()
     data = (args.data or data_base_dir()).resolve()
     if args.backfill:
@@ -448,6 +567,11 @@ def main():
         if not chapters:
             parser.error("--backfill requires at least one chapter")
         backfill(data, series, {int(ch) for ch in chapters})
+    if args.retry:
+        series, *units = args.retry
+        if not units:
+            parser.error("--retry requires at least one unit")
+        retry_units(data, series, units)
     clients = None
     reviewer = os.getenv("WANG_STUDY_EVAL_APPROVED_REVIEWER")
     if reviewer:
