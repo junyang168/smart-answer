@@ -125,7 +125,13 @@ def _split_unit_by_source(selection: dict, slides: dict) -> list[tuple[dict, dic
         if not rec_slides:
             raise ValueError(f"No slides assigned to recording in unit mode: {sid}")
         rec_adjustments = [
-            {**adj, "slide": remap(adj["slide"]), "sentence": remap(adj["sentence"])}
+            {
+                **adj,
+                "slide": remap(adj["slide"]),
+                **({"from": remap(adj["from"])} if adj.get("from") else {}),
+                **({"to": remap(adj["to"])} if adj.get("to") else {}),
+                **({"sentence": remap(adj["sentence"])} if adj.get("sentence") else {}),
+            }
             for adj in (slides.get("point_timing_adjustments") or [])
             if first_s <= adj["slide"] <= last_s
         ]

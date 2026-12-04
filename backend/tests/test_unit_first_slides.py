@@ -79,7 +79,7 @@ def test_split_unit_by_source_preserves_legacy_and_splits_unit_mode():
              "points": [{"sentence": "S0004", "text": "點二"}], "scriptures": [], "verses": ["mat-20-1-16"]},
         ],
         "point_timing_adjustments": [
-            {"slide": "S0003", "point": 0, "sentence": "S0003"},
+            {"slide": "S0003", "point": 0, "from": "S0004", "to": "S0003"},
         ],
         "claim_context": {"claims": []},
     }
@@ -91,7 +91,7 @@ def test_split_unit_by_source_preserves_legacy_and_splits_unit_mode():
     assert sl1["slides"][0]["first"] == "S0001" and sl1["slides"][0]["last"] == "S0002"
     assert sl2["slides"][0]["first"] == "S0001" and sl2["slides"][0]["last"] == "S0002"
     assert sl2["slides"][0]["points"][0]["sentence"] == "S0002"
-    assert sl2["point_timing_adjustments"] == [{"slide": "S0001", "point": 0, "sentence": "S0001"}]
+    assert sl2["point_timing_adjustments"] == [{"slide": "S0001", "point": 0, "from": "S0002", "to": "S0001"}]
 
 
 def test_reusable_passed_windows_inherits_only_fully_passed_matching_windows(tmp_path: Path):
