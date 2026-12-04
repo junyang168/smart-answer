@@ -169,3 +169,45 @@ def test_gap_adjusted_bounds_covers_hard_deleted_speech_before_and_after():
     assert bounds2 == [3545.0, 3795.147]
     assert left_gap2 is False
     assert right_gap2 is True
+
+
+def test_verified_short_deletion_emits_keep_decision_accepted_by_cuts(stub):
+    out = stub / "out"
+    SOURCE["candidates"][0]["candidate_interval"] = [330.0, 340.0]
+    try:
+        assert evidence.produce(stub, "L", out, reviewer(located=("clear", 14.0, "clear", 14.0))) == {"held": 0, "cut": 0}
+        report = json.loads((out / "decisions.json").read_text())
+        [decision] = report["decisions"]
+        assert decision["decision"] == "keep"
+        assert decision["interval"] == [330.0, 340.0]
+        assert cuts._verify_evidence({**report, "audio_sha256": "u" * 64, "transcript_sha256": "t" * 64}, out) == []
+    finally:
+        SOURCE["candidates"][0]["candidate_interval"] = [330.0, 1057.0]
+
+
+def test_mid_lecture_empty_left_silence_boundary_allows_zero_elapsed_and_passes_verify(stub):
+    candidate = {
+        **CANDIDATE,
+        "id": "1582-0",
+        "candidate_interval": [3965.133, 3997.892],
+        "expected_left": "",
+        "expected_right": "我們來看，摩西律法是神和以色列所立的約。",
+        "deleted_head": "好，我們時間到了啊。",
+        "deleted_tail": "好，你看，我看一下這裡。",
+    }
+
+    def rev(prompt, schema, clips):
+        if "Locate a safe splice" in prompt:
+            assert "mid-lecture" in prompt or "break/silence" in prompt
+            return {"joins": [{"id": "1582-0",
+                               "left": {"status": "clear", "elapsed": 0.0, "heard_retained": "", "note": "silence"},
+                               "right": {"status": "clear", "elapsed": 20.5, "heard_retained": "我們來看", "note": ""}}]}
+        assert "no retained speech expected before this deletion" in prompt
+        return {"joins": [{"id": "1582-0", "left": "pass", "right": "pass",
+                           "left_heard": "", "right_heard": "我們來看", "note": ""}]}
+
+    located = evidence.locate(candidate, stub / "audio.mp3", 5000.0, rev, allow_short=True)
+    assert located is not None
+    assert located["interval"][0] == round(3965.133 - evidence.LOCATE_BEFORE, 3)
+    checked = evidence.verify(candidate, located["interval"], stub / "audio.mp3", rev)
+    assert checked is not None and checked["right_heard"] == "我們來看"

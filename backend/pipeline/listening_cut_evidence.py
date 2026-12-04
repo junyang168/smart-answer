@@ -188,11 +188,15 @@ def clip(media: Path, start: float, length: float) -> bytes:
     return result.stdout
 
 
-def locate(candidate: dict, media: Path, duration: float, reviewer: Reviewer) -> dict | None:
+def locate(candidate: dict, media: Path, duration: float, reviewer: Reviewer, *, allow_short: bool = False) -> dict | None:
     """The left and right cut seconds of one deletion, or None when the audio does not settle them."""
     low, high = candidate.get("locate_interval", candidate["candidate_interval"])
     left_start = min(max(0.0, low - LOCATE_BEFORE), max(0.0, duration - LOCATE_WINDOW))
     right_start = min(max(0.0, high - LOCATE_BEFORE), max(0.0, duration - LOCATE_WINDOW))
+    at_start = low <= LOCATE_BEFORE and not candidate["expected_left"].strip()
+    at_end = duration - high <= LOCATE_BEFORE and not candidate["expected_right"].strip()
+    empty_left = not at_start and not candidate["expected_left"].strip()
+    empty_right = not at_end and not candidate["expected_right"].strip()
     prompt = (f"{LOCATE_PROMPT}\n\nID {candidate['id']}\nretained text before the deletion (left): "
               f"{candidate['expected_left']}\nretained text after the deletion (right): {candidate['expected_right']}")
     if "deleted_head" in candidate:
@@ -212,13 +216,20 @@ def locate(candidate: dict, media: Path, duration: float, reviewer: Reviewer) ->
         if candidate.get("right_gap"):
             prompt += ("\nNote: The editor also omitted spoken words between the printed end of deleted text "
                        "and After; at the right, cut right before After begins.")
+        if empty_left:
+            prompt += ("\nNote: There is no retained lecture speech before this deletion (preceded by a break/silence). "
+                       "On the LEFT, pick a pause right before the deleted speech begins (or 0.0 if only silence "
+                       "precedes it) with status clear; return unclear only if you hear unrelated retained lecture "
+                       "speech before the deletion.")
+        if empty_right:
+            prompt += ("\nNote: There is no retained lecture speech after this deletion (followed by a break/silence). "
+                       "On the RIGHT, pick a pause right after the deleted speech ends with status clear; return "
+                       "unclear only if you hear unrelated retained lecture speech after the deletion.")
     reply = reviewer(prompt, LOCATE_SCHEMA, [(f"{candidate['id']}-left", clip(media, left_start, LOCATE_WINDOW)),
                                              (f"{candidate['id']}-right", clip(media, right_start, LOCATE_WINDOW))])
     row = next((j for j in reply.get("joins", []) if j.get("id") == candidate["id"]), None)
     # A deletion at the recording edge has retained words on only one side.
     # Require both the transcript boundary and the media boundary (allowing brief leading/trailing silence) to agree.
-    at_start = low <= LOCATE_BEFORE and not candidate["expected_left"].strip()
-    at_end = duration - high <= LOCATE_BEFORE and not candidate["expected_right"].strip()
     if row and at_start:
         row = {**row, "left": {"status": "clear", "elapsed": 0.0}}
     if row and at_end:
@@ -232,13 +243,17 @@ def locate(candidate: dict, media: Path, duration: float, reviewer: Reviewer) ->
             and answer.get("heard_retained", "").strip()
             and 1 < answer["elapsed"] < LOCATE_WINDOW - 1)
 
-    if (row is None or not located("left") or not located("right")
-            or (not at_start and not 0 < row["left"]["elapsed"] < LOCATE_WINDOW)
-            or (not at_end and not 0 < row["right"]["elapsed"] < LOCATE_WINDOW)):
+    left_ok = at_start or ((0.0 <= row["left"]["elapsed"] < LOCATE_WINDOW) if empty_left
+                           else (0 < row["left"]["elapsed"] < LOCATE_WINDOW)) if row else False
+    right_ok = at_end or ((0 < row["right"]["elapsed"] <= LOCATE_WINDOW) if empty_right
+                          else (0 < row["right"]["elapsed"] < LOCATE_WINDOW)) if row else False
+    if row is None or not located("left") or not located("right") or not left_ok or not right_ok:
         return None
     start = 0.0 if at_start else round(left_start + row["left"]["elapsed"], 3)
     end = duration if at_end else round(right_start + row["right"]["elapsed"], 3)
-    if not low - LOCATE_BEFORE <= start < end <= high + LOCATE_BEFORE or end - start <= cuts.SHORT_DELETION_SECONDS:
+    if not low - LOCATE_BEFORE <= start < end <= high + LOCATE_BEFORE:
+        return None
+    if not allow_short and end - start <= cuts.SHORT_DELETION_SECONDS:
         return None
     return {"interval": [start, end], "request": prompt, "response": reply}
 
@@ -264,6 +279,14 @@ def verify(candidate: dict, interval: list, media: Path, reviewer: Reviewer, *, 
         if candidate.get("right_gap"):
             prompt += ("\nNote: The editor also omitted spoken words between the printed end of deletion and "
                        "After; pass RIGHT if RE ends omitted/deleted speech and all of After survives in R.")
+        if not candidate["expected_left"].strip() and start > 0:
+            prompt += ("\nNote: There is no retained speech expected before this deletion (mid-lecture break/silence); "
+                       "pass LEFT if L contains only silence/ambient noise (no retained lecture speech) and LE begins "
+                       "the deleted speech.")
+        if not candidate["expected_right"].strip() and abs(end - cuts._duration(media)[0]) >= .001:
+            prompt += ("\nNote: There is no retained speech expected after this deletion (mid-lecture break/silence); "
+                       "pass RIGHT if RE ends the deleted speech and R contains only silence/ambient noise (no "
+                       "retained lecture speech).")
     clips = [(f"{candidate['id']}-L", clip(media, start - LEFT_CLIP, LEFT_CLIP)),
              (f"{candidate['id']}-LE", clip(media, start, REMOVED_CLIP)),
              (f"{candidate['id']}-RE", clip(media, end - REMOVED_CLIP, REMOVED_CLIP)),
@@ -282,7 +305,8 @@ def verify(candidate: dict, interval: list, media: Path, reviewer: Reviewer, *, 
         if allow_inset and "deleted_head" in candidate:
             narrower = [start + (0.8 if row["left"] == "fail" else 0),
                         end - (0.8 if row["right"] == "fail" else 0)]
-            if narrower[1] - narrower[0] > cuts.SHORT_DELETION_SECONDS:
+            min_span = cuts.SHORT_DELETION_SECONDS if end - start > cuts.SHORT_DELETION_SECONDS else 0.0
+            if narrower[1] - narrower[0] > min_span:
                 return verify(candidate, narrower, media, reviewer, allow_inset=False)
         return None
     return {"request": prompt, "response": reply, "interval": interval,
@@ -311,7 +335,7 @@ def produce(data_root: Path, title: str, out: Path, reviewer: Reviewer) -> dict:
     decisions = []
     for candidate in source["candidates"]:
         base = {k: candidate[k] for k in ("paragraph", "ordinal", "text_sha256")}
-        located = locate(candidate, media, duration, reviewer)
+        located = locate(candidate, media, duration, reviewer, allow_short=True)
         checked = verify(candidate, located["interval"], media, reviewer) if located else None
         if checked is None:
             decisions.append({**base, "decision": "hold", "interval": candidate["interval"]})
@@ -320,7 +344,8 @@ def produce(data_root: Path, title: str, out: Path, reviewer: Reviewer) -> dict:
         name = f"proof-{candidate['paragraph']}-{candidate['ordinal']}.json"
         text = json.dumps(evidence, ensure_ascii=False, indent=2)
         (out / name).write_text(text)
-        decisions.append({**base, "decision": "skip", "interval": checked["interval"], "evidence_file": name,
+        decision_kind = "skip" if checked["interval"][1] - checked["interval"][0] > cuts.SHORT_DELETION_SECONDS else "keep"
+        decisions.append({**base, "decision": decision_kind, "interval": checked["interval"], "evidence_file": name,
                           "evidence_sha256": hashlib.sha256(text.encode()).hexdigest()})
     report = {"transcript_sha256": source["transcript_sha256"], "audio_sha256": source["audio_sha256"],
               "decisions": decisions}
