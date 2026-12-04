@@ -255,10 +255,15 @@ def _timeline(sermon: dict[str, Any]) -> list[tuple[int, float]]:
         return cached
     anchors: list[tuple[int, float]] = []
     position = 0
+    last_end_time: float | None = None
     for segment in sermon.get("segments") or []:
         if segment.get("start_time") is not None:
             anchors.append((position, float(segment["start_time"])))
         position += len(STRIKETHROUGH.sub("", str(segment.get("text") or "")))
+        if segment.get("end_time") is not None:
+            last_end_time = float(segment["end_time"])
+    if anchors and last_end_time is not None and position > anchors[-1][0] and last_end_time > anchors[-1][1]:
+        anchors.append((position, last_end_time))
     sermon["_timeline"] = anchors
     return anchors
 
@@ -289,22 +294,39 @@ def _recognition_timeline(sermon: dict[str, Any], data_base_dir: Path) -> list[t
         return []
     # 逐字比对一堂课要 0.1 秒；两边的文字不变，结果就不变。
     texts = "\x00".join(str(segment.get("text") or "") for segment in sermon.get("segments") or [])
-    key = (str(path), path.stat().st_mtime_ns, hashlib.sha256(texts.encode("utf-8")).hexdigest())
+    published = Path(data_base_dir) / "script_published" / f"{transcript_id}.json"
+    pub_mtime = published.stat().st_mtime_ns if published.is_file() else 0
+    key = (str(path), path.stat().st_mtime_ns, pub_mtime, hashlib.sha256(texts.encode("utf-8")).hexdigest())
     if key in _RECOGNITION_CACHE:
         return _RECOGNITION_CACHE[key]
-    anchors = _align_recognition(sermon, path, SequenceMatcher)
+    anchors = _align_recognition(sermon, path, SequenceMatcher, published if published.is_file() else None)
     _RECOGNITION_CACHE[key] = anchors
     return anchors
 
 
-_RECOGNITION_CACHE: dict[tuple[str, int, str], list[tuple[int, float]]] = {}
+_RECOGNITION_CACHE: dict[tuple[str, int, int, str], list[tuple[int, float]]] = {}
 
 
-def _align_recognition(sermon: dict[str, Any], path: Path, SequenceMatcher: Any) -> list[tuple[int, float]]:
+def _align_recognition(
+    sermon: dict[str, Any],
+    path: Path,
+    SequenceMatcher: Any,
+    published_path: Path | None = None,
+) -> list[tuple[int, float]]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
+    published_by_index: dict[Any, str] = {}
+    if published_path is not None:
+        try:
+            pub_doc = json.loads(published_path.read_text(encoding="utf-8"))
+            pub_rows = pub_doc.get("script") if isinstance(pub_doc, dict) else pub_doc
+            for row in pub_rows or []:
+                if isinstance(row, dict) and "index" in row and "~~" in str(row.get("text") or ""):
+                    published_by_index[row["index"]] = str(row["text"])
+        except (OSError, ValueError):
+            pass
     entries = {
         int(entry["index"]): entry
         for entry in (raw.get("entries") if isinstance(raw, dict) else None) or []
@@ -313,10 +335,41 @@ def _align_recognition(sermon: dict[str, Any], path: Path, SequenceMatcher: Any)
     anchors: list[tuple[int, float]] = []
     position = 0
     for segment in sermon.get("segments") or []:
-        text = STRIKETHROUGH.sub("", str(segment.get("text") or ""))
+        seg_text = str(segment.get("text") or "")
+        raw_text = seg_text
+        newline_for_deletion = False
+        if "~~" not in raw_text and segment.get("index") in published_by_index:
+            candidate_raw = published_by_index[segment["index"]]
+            if STRIKETHROUGH.sub("", candidate_raw) == seg_text:
+                raw_text = candidate_raw
+            elif STRIKETHROUGH.sub("\n", candidate_raw) == seg_text:
+                raw_text = candidate_raw
+                newline_for_deletion = True
+        # 对齐语音识别时保留删除线内的原话（只去掉 ~~ 符号），避免 SequenceMatcher 跨过长段软删除
+        # 把前后重复的短语错配到一起；只为保留文字生成锚点，位置仍与 `_timeline` 一致。
+        full_chars: list[str] = []
+        retained_offsets: list[int | None] = []
+        retained_len = 0
+        cursor = 0
+        for match in STRIKETHROUGH.finditer(raw_text):
+            for ch in raw_text[cursor:match.start()]:
+                full_chars.append(ch)
+                retained_offsets.append(retained_len)
+                retained_len += 1
+            for ch in match.group(1):
+                full_chars.append(ch)
+                retained_offsets.append(None)
+            if newline_for_deletion:
+                retained_len += 1
+            cursor = match.end()
+        for ch in raw_text[cursor:]:
+            full_chars.append(ch)
+            retained_offsets.append(retained_len)
+            retained_len += 1
+        full_text = "".join(full_chars)
         low = segment.get("start_index", segment.get("index"))
         high = segment.get("end_index")
-        if isinstance(low, int) and isinstance(high, int) and text:
+        if isinstance(low, int) and isinstance(high, int) and retained_len > 0:
             heard: list[str] = []
             times: list[float] = []
             for number in range(low, high + 1):
@@ -329,11 +382,25 @@ def _align_recognition(sermon: dict[str, Any], path: Path, SequenceMatcher: Any)
                     heard.append(character)
                     times.append((begin + (end - begin) * offset / max(len(said), 1)) / 1000)
             if heard:
-                matcher = SequenceMatcher(None, text, "".join(heard), autojunk=False)
+                matcher = SequenceMatcher(None, full_text, "".join(heard), autojunk=False)
                 for mine, theirs, size in matcher.get_matching_blocks():
                     if size >= 2:
-                        anchors.append((position + mine, times[theirs]))
-        position += len(text)
+                        first_k = next((k for k in range(size) if retained_offsets[mine + k] is not None), None)
+                        if first_k is not None:
+                            anchors.append((position + retained_offsets[mine + first_k], times[theirs + first_k]))
+                            last_k = next((k for k in range(size - 1, first_k, -1)
+                                           if retained_offsets[mine + k] is not None), None)
+                            if last_k is not None:
+                                anchors.append((position + retained_offsets[mine + last_k], times[theirs + last_k]))
+        position += retained_len
+    segments = sermon.get("segments") or []
+    if segments and anchors:
+        last_high = segments[-1].get("end_index")
+        if isinstance(last_high, int) and last_high in entries:
+            last_entry = entries[last_high]
+            last_end = float(last_entry.get("end_ms") or last_entry["start_ms"]) / 1000
+            if position > anchors[-1][0] and last_end >= anchors[-1][1]:
+                anchors.append((position, last_end))
     # 只留两边都往前走的锚点：比对偶尔把一个常见词对到别处去。
     kept: list[tuple[int, float]] = []
     for item in anchors:

@@ -6,7 +6,8 @@ from backend.pipeline.transcript_refinement_eval import grade
 
 
 def test_words_handles_silent_completed_response_without_steps():
-    assert words({"model": "gemini-3.5-transcribe", "status": "completed"}, "3ab", 0, 45, 0, 47) == []
+    raw = {"model": "gemini-3.5-transcribe", "status": "completed", "usage": {"total_output_tokens": 0}}
+    assert words(raw, "3ab", 0, 45, 0, 47) == []
 
 
 def test_proofreading_speaker_text_merges_same_role_across_window_clusters():
@@ -16,7 +17,7 @@ def test_proofreading_speaker_text_merges_same_role_across_window_clusters():
     ]
     roles = {"w0:spk:0": "professor", "w1:unknown": "professor"}
     text, turns = proofreading_speaker_text(cues, roles)
-    assert len(turns) == 1
+    assert len(turns) == 2
     assert text == "因為那裏明講說因為那時候必有大災難。"
 
 

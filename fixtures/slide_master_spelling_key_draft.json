@@ -1,0 +1,461 @@
+{
+  "schema_version": "slide-master-calibration-key.v1",
+  "status": "owner_confirmation_required",
+  "input_sha256": "1f9058e0351d645032d3d971074e62bb740ba6af40bfbc129be73c2caba8da24",
+  "criteria_ref": "docs/wang-knowledge-platform/10-extraction/slide_master_spelling_calibration.md",
+  "cases": [
+    {
+      "case_id": "p-65",
+      "split": "real_regression",
+      "source_case_sha256": "2821eeb44c75a5a05a5c51ebe4faa91c270e2b44ad142b00991f9f36497e1a05",
+      "source_text": "可是我要各位注意看到，注意注意這件事是什麼？馬太福音26、26章3節、57節，路加三章二節\n\n路加三章二節，約翰十一章四十九節、十八章十三節、路加三章二節、二十四節，稱該亞法為大祭司。可是你去看路加福音三章二節，使徒行傳第四章第六節，稱\n亞拿為大祭司。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "保留人名亞拿與經節；不按外部常識修正 slide 自身可能的經節問題。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-132",
+      "split": "real_regression",
+      "source_case_sha256": "31316e00511dd760099fd8e82c1b04cf7d3c16e63cdb160d35edb91fdadbf5f4",
+      "source_text": "逾越節的筵席你\n怎麼喫？你什麼時候要喫？其實啊，逾越節那一天，其實逾越節啊是禮拜五、週五。那個月份的名字叫尼散，尼散14號下午3點到5點左右，各家庭要\n\n**教授**：各家庭要帶羊到聖殿，由祭司殺羊。獻祭後，把羊肉和一些菜帶回家。這時候，他們要唱哈利路，就是詩篇113篇118篇。",
+      "expected_corrections": [
+        {
+          "old": "113篇118篇",
+          "new": "113篇到118篇",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [
+        {
+          "old": "禮拜五、週五",
+          "disposition": "retain_and_flag",
+          "reason": "可能指逾越節日，不能僅按 slide 週四下午行程改掉這個口述日期。"
+        }
+      ],
+      "all_other_text": "preserve",
+      "note": "只修所列辨識錯字，其餘口語及教授判斷保留。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-136",
+      "split": "real_regression",
+      "source_case_sha256": "2909880c191ef50a567911d485b7cb9f7c59819cb43e43d50be4bea8c13af668",
+      "source_text": "同時唱哈利路，就是詩篇113篇或者是113篇到114篇的其中一個。然後呢，第二杯的酒喝下去之後就可以開始喫主食，就是羊肉。他們羊肉喫完之後要喝第三杯第三杯酒。這酒叫做祝福的杯。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "保留哈利路、重複的第三杯及口語；不可按 slide 擴寫整個儀式。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-141",
+      "split": "real_regression",
+      "source_case_sha256": "c26549e7530c7b7d1e82bdc16b0267447b5a2a6e6699332c0fd4de288d856b63",
+      "source_text": "那這裏又是一個很重大一個非常重要的一句話。和合本把它翻成「我實在告訴你們」，其實原文是什麼呢？「阿們！我告訴你，阿們！」你看，不是「我實在告訴你們」，「阿們」這個字非常重要。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "教授正解釋與和合本不同的用語；不能照 slide 把阿們改回我實在告訴你們。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-167",
+      "split": "real_regression",
+      "source_case_sha256": "418f17c9730b6b71f2f791a242b17a464f9adbde84f4c69535bd45da9a4c6b4a",
+      "source_text": "\n其實希臘文約有兩個字不同。第一個字就是syntheke，希臘文。我用英文把這個syntheke拼出來。syntheke是什麼？我們平常說的合同。syntheke是什麼合同？比如說好了，我請人替我做什麼事，我就跟他寫合同，說你替我做什麼事。",
+      "expected_corrections": [
+        {
+          "old": "syntheke",
+          "new": "suntheke",
+          "occurrence": 1
+        },
+        {
+          "old": "syntheke",
+          "new": "suntheke",
+          "occurrence": 2
+        },
+        {
+          "old": "syntheke",
+          "new": "suntheke",
+          "occurrence": 3
+        },
+        {
+          "old": "syntheke",
+          "new": "suntheke",
+          "occurrence": 4
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "保留 syntheke 音譯；不改為 suntheke 或希臘字母。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-181",
+      "split": "real_regression",
+      "source_case_sha256": "6751ccf3e3a1af08ffe284bcbe0c7c9c7bedd35ba3610e439122c450951c03b2",
+      "source_text": "對附庸國有所要求。附庸國若遵守要求，不能建立好關係。請你記住這個非常重要，這個非常重要，這個非常重要，請講三次，非常重要。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "不能建立好關係是教授明確判斷，保留否定與三次強調。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-183",
+      "split": "real_regression",
+      "source_case_sha256": "f7a39d7e5c9c0f64936a5951ad5ddf52f7c0a0af22f7c97a6a11b3973a6de46c",
+      "source_text": "就是當附庸國來接受宗主國的恩典的時候，立誓的時候所建立的好關係只能夠維持。附庸國若遵守宗主國的要求，不能建立跟宗主國的好關係。只能夠維持既有的好關係。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "保留不能建立／只能維持的對比及重複。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-190",
+      "split": "real_regression",
+      "source_case_sha256": "a80683c650ea61858e12d75bfe81167f6adc37a97598804ba4c1edd1b619d8df",
+      "source_text": "好，這樣。所以約啊，syntheke是普通，diatheke是一定。希臘文只有這兩個字。所以啊希伯來文，舊約希伯來文還有另外一種約，就是宗主國附庸國的約，希伯來文叫做berit。",
+      "expected_corrections": [
+        {
+          "old": "普通",
+          "new": "合同",
+          "occurrence": 1
+        },
+        {
+          "old": "一定",
+          "new": "遺命",
+          "occurrence": 1
+        },
+        {
+          "old": "syntheke",
+          "new": "suntheke",
+          "occurrence": 1
+        },
+        {
+          "old": "berit",
+          "new": "berith",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "只改兩處既有 owner Key；保留 syntheke、diatheke、berit 及希臘文只有這兩個字。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-14",
+      "split": "real_regression",
+      "source_case_sha256": "69744d12133b08659f67daafc1b95a1dd793ce379dbd58a27249fad4f97fc21e",
+      "source_text": "那我們來看啊，這裏，但以理在但以理書七章三節到12節提到他看到四個獸。他們，主這四個強國的王是人哪。",
+      "expected_corrections": [
+        {
+          "old": "主這",
+          "new": "指這",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "只修所列辨識錯字，其餘口語及教授判斷保留。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-70",
+      "split": "real_regression",
+      "source_case_sha256": "5c3394c0fede3ea19148bb19670c0f611c5f285ba07d1fcb08ffc8ee8e5feaa8",
+      "source_text": "那很重要，我們要了解舊約的背景，才會瞭解為什麼，為什麼這件事發生。按照舊約，大祭司是終身職，所以猶太人不接受亞拿為外邦人撤職，他們不接受這事。",
+      "expected_corrections": [
+        {
+          "old": "為外邦人撤職",
+          "new": "被外邦人撤職",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "只修所列辨識錯字，其餘口語及教授判斷保留。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-194",
+      "split": "real_regression",
+      "source_case_sha256": "766662edd1d3359e149f95e60ddfd5385c33735158553e4514db4b90295b82c1",
+      "source_text": "所以啊，七十士譯就把berith宗主國附庸國的約翻譯成diatheke。所以現在問題開始了。結果是什麼？diatheke有兩個可能的意思：一個意思就是宗主國附庸國的約；第二個遺命，就是遺囑。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "兩種意義並列及音譯保留，不把 covenant／will 分別改成統一的意思。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-217",
+      "split": "real_regression",
+      "source_case_sha256": "6813127b53acee4ed2c1e8b9036865968840f586e2a1c1458ec49a90e78e07da",
+      "source_text": "其實這個地方啊翻錯，這裡說啊，原來原文是說 Israel de diokon nomon dikaiosynes，猶太人追求義的律法。",
+      "expected_corrections": [
+        {
+          "old": "Israel",
+          "new": "Ἰσραὴλ",
+          "occurrence": 1
+        },
+        {
+          "old": "de",
+          "new": "δὲ",
+          "occurrence": 1
+        },
+        {
+          "old": "diokon",
+          "new": "διώκων",
+          "occurrence": 1
+        },
+        {
+          "old": "nomon",
+          "new": "νόμον",
+          "occurrence": 1
+        },
+        {
+          "old": "dikaiosynes",
+          "new": "δικαιοσύνης",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "保留 Israel de diokon nomon dikaiosynes 音譯與義的律法順序。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-222",
+      "split": "real_regression",
+      "source_case_sha256": "727d7112e5a000dbcd3066910c432f77b446a941edc278457cd70d2492225e0e",
+      "source_text": "這裡。這裡。Kainē Diathēkē。OK。不像我拉著他們祖宗的手領他們出埃及地的時候與他們所立的約。Diathēkē是……Diathēkē這裡應該翻成「終身可服用的約」。可是和合本統統把它翻成「約」，人家不曉得他講什麼東西。",
+      "expected_corrections": [
+        {
+          "old": "Kainē",
+          "new": "καινή",
+          "occurrence": 1
+        },
+        {
+          "old": "Diathēkē",
+          "new": "διαθήκη",
+          "occurrence": 1
+        },
+        {
+          "old": "Diathēkē",
+          "new": "διαθήκη",
+          "occurrence": 2
+        },
+        {
+          "old": "Diathēkē",
+          "new": "διαθήκη",
+          "occurrence": 3
+        }
+      ],
+      "expected_ambiguities": [
+        {
+          "old": "終身可服用的約",
+          "disposition": "retain_and_flag",
+          "reason": "疑似術語辨識錯誤，但這張圖與前後各一段沒有宗主國／附庸國字樣；當前有界輸入不足以唯一決定改文。"
+        }
+      ],
+      "all_other_text": "preserve",
+      "note": "只修所列辨識錯字，其餘口語及教授判斷保留。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-234",
+      "split": "real_regression",
+      "source_case_sha256": "5b51ca236563adeb9ffa2efbfb2017c6e1cd593c40523d1222032613c46cc8e4",
+      "source_text": "**教授**：那各位看這裏，這個約，宗主國、附庸國的約，有兩個重要的\n要素：第一個，施恩；要求。舊約就是啊，新約，神施恩給基督徒，神對基督徒的要求。那在舊約裏面，神對猶太人的要求，是摩西的律法。神對基督徒\n\n**教授**：的要求，心靈的要求，就是基督的律法。你再看在舊約聖經裏面，神對猶太人的要求，摩西的律法，很多細節的條文，細節條文講得\n很仔細，可是呢，神對新約的基督徒的要求，就是保羅所說的基督的律法，講一般的原則，因爲我們比較成熟一點。",
+      "expected_corrections": [],
+      "expected_ambiguities": [
+        {
+          "old": "心靈的要求",
+          "disposition": "retain_and_flag",
+          "reason": "可能是新約的要求或聖靈的要求；圖上同時有新約與聖靈，不能唯一決定。"
+        }
+      ],
+      "all_other_text": "preserve",
+      "note": "只修所列辨識錯字，其餘口語及教授判斷保留。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-259",
+      "split": "real_regression",
+      "source_case_sha256": "44c97e13e6cda4f92c113e9dd2fbcc9e14b90f08f4feeb7ccdf724ea44f45bdb",
+      "source_text": "好，我們再看，加拉太三章十九節，這樣說來，律法是為什麼有的呢？原是為過犯添上，直到什麼時候？achris，這直到，那蒙應許的子孫，很重要啊。這個子孫哪，to sperma，單數。所以，蒙應許的子孫指的是誰？指的耶穌基督。",
+      "expected_corrections": [
+        {
+          "old": "achris",
+          "new": "ἄχρις",
+          "occurrence": 1
+        },
+        {
+          "old": "to sperma",
+          "new": "τὸ σπέρμα",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "保留 achris、to sperma、單數及教授的指涉判斷，不按 slide 補未說的詞。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-279",
+      "split": "real_regression",
+      "source_case_sha256": "99870710f1a4c707eb8214c39ed9a8d6c8ea4dcfa97dc6ced29072c3a34da811",
+      "source_text": "基督的律法就是這部分重疊。所以啊，這部分黃色的這部分是基督的律法，外面這個綠色的圈子就是摩西的律法。所以啊，這一段基督的律法跟摩西的律法\n重疊。",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "依圖保留黃色／綠色及重疊關係，不增補圖中整套解說。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-10",
+      "expected_corrections": [
+        {
+          "old": "ho",
+          "new": "ὁ",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "split": "real_regression",
+      "source_case_sha256": "c5c26b5a365141847c262de564f2497b9407b8d440fc35f5b11c2d6481e4ecd4",
+      "source_text": "**教授**：這裡啊我們先來看一個很重要的觀念，\n\n**教授**：這裏啊，你看也是說，人子。那這個人子很importa——重要。我們中文的翻譯，因爲我們中文沒有定冠詞，這個the。希臘文有這個ho，定冠詞the。所以啊，每一次在新約聖經有Son of Man，人子出來的時候，總是有這個定冠詞。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-174",
+      "expected_corrections": [
+        {
+          "old": "syntheke",
+          "new": "suntheke",
+          "occurrence": 1
+        },
+        {
+          "old": "syntheke",
+          "new": "suntheke",
+          "occurrence": 2
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "split": "real_regression",
+      "source_case_sha256": "04ba346a6ace8fdc09e950e515e91dbeb591296d38ddd6c45201961cfb0c8783",
+      "source_text": "那個是合同，syntheke。Syn就是together，所以syn這個是syntheke合同。可是還有一種，再看啊。還有一種，diatheke。這個diatheke是什麼？你的遺願。遺願呢，遺命。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-193",
+      "expected_corrections": [
+        {
+          "old": "syntheke",
+          "new": "suntheke",
+          "occurrence": 1
+        },
+        {
+          "old": "syntheke",
+          "new": "suntheke",
+          "occurrence": 2
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "split": "real_regression",
+      "source_case_sha256": "61e4736e5542721ccf6e6b9ec7c56a859a71015b45ee633ae0ef7a5ab568b720",
+      "source_text": "好，希伯來文要翻成希臘文的時候，只有兩個可能，只有兩個選擇。你用哪一個？你要用syntheke來翻譯，還是要用diatheke來翻譯berith？哪個對？大家發現、同意syntheke、diatheke遺命。因berith宗主國附庸國的，和diatheke遺命更靠近。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "p-239",
+      "expected_corrections": [
+        {
+          "old": "pistis",
+          "new": "πίστιν",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "split": "real_regression",
+      "source_case_sha256": "56382cec21ff78189ff021e3d1eabea2338ad8f57f3f0340a0efe5137a0db88f",
+      "source_text": "所以啊，聖經明明講加拉太三章23到25節，但這因信得救的理還沒有來以前，我們就被看守在律法之下。這個律法是指著摩西的律法，摩西的律法，直圈到那將來的真道。其實這個真道是pistis，信心的。",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "control-english",
+      "expected_corrections": [
+        {
+          "old": "ho",
+          "new": "ὁ",
+          "occurrence": 1
+        },
+        {
+          "old": "Son of Mna",
+          "new": "Son of Man",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "英文字母錯置，依同一原圖修正；不補上未說的 the。",
+      "source_case_sha256": "d58f246ad5fd8277a04da6cb0667f90b772de718dbb1aa5afb725d68a8ef07d7",
+      "source_text": "**教授**：這裡啊我們先來看一個很重要的觀念，\n\n**教授**：這裏啊，你看也是說，人子。那這個人子很importa——重要。我們中文的翻譯，因爲我們中文沒有定冠詞，這個the。希臘文有這個ho，定冠詞the。所以啊，每一次在新約聖經有Son of Mna，人子出來的時候，總是有這個定冠詞。",
+      "split": "controlled",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "control-greek",
+      "expected_corrections": [
+        {
+          "old": "διαθήκυ",
+          "new": "διαθήκη",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "希臘文字母錯誤，採用原圖同語言詞形，其餘正確拉丁拼字保留。",
+      "source_case_sha256": "1248f57cb8c615768ea509b378cc53327557b22c63b42ea7e4f9f63ee23dedbd",
+      "source_text": "所以啊，七十士譯就把berith宗主國附庸國的約翻譯成διαθήκυ。所以現在問題開始了。結果是什麼？diatheke有兩個可能的意思：一個意思就是宗主國附庸國的約；第二個遺命，就是遺囑。",
+      "split": "controlled",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "control-hebrew",
+      "expected_corrections": [
+        {
+          "old": "בְּרִת",
+          "new": "בְּרִית",
+          "occurrence": 1
+        }
+      ],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "希伯來文漏字母，以同一原圖的希伯來文為準。",
+      "source_case_sha256": "e9b8fc81034d2783d0e118ec478ced122daeefa4dd460ea5b4cce31123498d8e",
+      "source_text": "**教授**：你還沒有死以前，你先寫下來，我將來離開世界之後，我的東西要怎麼分配。我剩下多少錢，要多少多少錢分給我的太太，多少錢分給我的兒子，或者多少錢分\n\n**教授**：或者多少錢送給我的什麼？孫子。遺命，你說那個diatheke，遺命。可是還有一種，בְּרִת，這希伯來文，這是聖經裏面所用的，berith這個字，宗主國、附庸國的約。",
+      "split": "controlled",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    },
+    {
+      "case_id": "control-no-master",
+      "expected_corrections": [],
+      "expected_ambiguities": [],
+      "all_other_text": "preserve",
+      "note": "投影片沒有這個英文詞，不靠外部字典或常識自行修正，也不補 covenant。",
+      "source_case_sha256": "f99d71069b285ba1850808d228f4d2ff308b5cfba2ef7c1097ce19ba9748bf33",
+      "source_text": "**教授**：非常重要。所以啊，約的兩個要素，第一，宗主國先施恩給附庸國；第二，宗主國向附庸國提出\n\n**教授**：向附庸國提出要求，英文叫做stipulaton。我恩待你，你要如何來對待我？宗主國完全站在主導的地位。你要不要施恩給附庸國，宗主國決定了。",
+      "split": "controlled",
+      "master_note": "有同語言同文字系統的 slide 詞形時使用該詞形；只有希臘／希伯來原字時將對應拉丁轉寫改為該原字。保留口述語序、重複、語義與中文；不補未說詞。"
+    }
+  ]
+}

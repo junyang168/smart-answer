@@ -2,6 +2,8 @@
 
 import re
 
+SPEAKER_DISPLAY_POLICY = 'canonical-professor-turns.v2'
+
 
 def visible_text(cues):
     return "".join(re.sub(r"~~.*?~~", "", cue["text"], flags=re.S) for cue in cues).strip()
@@ -107,14 +109,23 @@ def proofreading_speaker_text(cues, roles):
         role = roles.get(speaker, "uncertain")
         if role not in {"professor", "audience", "uncertain"}:
             raise ValueError("Unknown proofreading speaker role")
-        if turns and turns[-1]["role"] == role and role != "uncertain":
+        if turns and turns[-1]["speaker"] == speaker:
             turns[-1]["text"] += cue["text"]
         else:
             turns.append({"speaker": speaker, "role": role, "text": cue["text"]})
-    names = {"professor": "教授", "audience": "聽眾", "uncertain": "說話者未明"}
-    parts = []
+    names = {"professor": "教授", "audience": "聽眾"}
+    # Local diarization IDs restart in each audio window. Two IDs already
+    # attributed to the professor are one continuous lecture, not a dialogue.
+    # Keep the original turns as evidence; combine only the display partitions.
+    display = []
     for turn in turns:
+        if display and turn["role"] == display[-1]["role"] == "professor":
+            display[-1]["text"] += turn["text"]
+        else:
+            display.append(dict(turn))
+    parts = []
+    for turn in display:
         name = names.get(turn["role"])
-        label = f"**{name}**：" if name and (len(turns) > 1 or turn["role"] in ("audience", "uncertain")) else ""
+        label = f"**{name}**：" if name and (len(display) > 1 or turn["role"] == "audience") else ""
         parts.append(label + turn["text"])
     return "\n\n".join(parts), turns

@@ -13,17 +13,17 @@ const navItems = [
   { href: "/", label: "網站首頁", exact: true },
 ];
 
-export const AdminHeader = () => {
+export const AdminHeader = ({ transcriptCutover = false }: { transcriptCutover?: boolean }) => {
   const pathname = usePathname();
-  const isTranscriptEditor = /^\/admin\/transcript-beta\/[^/]+\/?$/.test(pathname);
+  const isTranscriptEditor = /^\/admin\/(?:transcripts|transcript-beta)\/[^/]+\/?$/.test(pathname);
   const { data: session } = useSession();
-  const items = hasTranscriptBetaAccess(
+  const items = (transcriptCutover ? hasEditorAccess(session?.user?.role) : hasTranscriptBetaAccess(
     session?.user?.email,
     session?.user?.role,
-  )
+  ))
     ? [
         ...navItems.slice(0, 1),
-        { href: "/admin/transcript-beta", label: "逐字稿 Beta", exact: false },
+        { href: transcriptCutover ? "/admin/transcripts" : "/admin/transcript-beta", label: transcriptCutover ? "逐字稿" : "逐字稿 Beta", exact: false },
         ...navItems.slice(1),
       ]
     : navItems;
@@ -42,7 +42,7 @@ export const AdminHeader = () => {
       className={`${isTranscriptEditor ? "relative lg:sticky" : "sticky"} top-0 z-40 border-b border-gray-200 bg-white/90 backdrop-blur-sm`}
     >
       <div className="container mx-auto flex min-h-14 flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
-        <Link href="/admin" className="flex items-center gap-3">
+        <Link href="/admin" prefetch={false} className="flex items-center gap-3">
           <Image
             src="/dhl_logo.jpg"
             alt="Dallas Holy Logos Church"
@@ -69,6 +69,7 @@ export const AdminHeader = () => {
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch={false}
                 aria-current={isActive ? "page" : undefined}
                 className={`whitespace-nowrap rounded-lg px-3 py-2 transition ${
                   isActive

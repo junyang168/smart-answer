@@ -11,6 +11,7 @@ from copy import deepcopy
 from difflib import SequenceMatcher
 import json
 import hashlib
+import re
 from pathlib import Path
 
 from backend.pipeline import chapter_exposition as exposition, chapter_slides
@@ -282,6 +283,14 @@ def bundle_directory(root: Path, bundle: str) -> Path:
     return root / 'unit-supplements' / bundle
 
 
+def _installed_bundle(plan_root: Path, bundles_root: Path | None, bundle: str) -> Path:
+    """A trial bundles folder first, then the chapter's own (an older plan keeps its bundles there)."""
+    for root in (bundles_root, plan_root):
+        if root is not None and bundle_directory(root, bundle).is_dir():
+            return bundle_directory(root, bundle)
+    return bundle_directory(plan_root, bundle)
+
+
 def published_subunit_path(root: Path, sub_id: str) -> Path:
     if not sub_id or Path(sub_id).name != sub_id or sub_id in {'.', '..'}:
         raise ValueError('Invalid Sub-unit id')
@@ -295,7 +304,8 @@ def subunit_source_revision(unit_passage, sub, groups, entry):
 
 
 def reviewed_unit_recording(directory: Path, unit: dict | None, entry: dict, recording: dict,
-                            *, data_root: Path | None = None, timing_sha: str | None = None) -> dict:
+                            *, data_root: Path | None = None, timing_sha: str | None = None,
+                            unit_argument_sha256: str | None = None) -> dict:
     """Use a Unit's reviewed slides only for the matching original recording."""
     title, source = entry['lecture'], entry['source_id']
     selection_path = directory / f'{title}.selection.json'
@@ -303,12 +313,18 @@ def reviewed_unit_recording(directory: Path, unit: dict | None, entry: dict, rec
     selection = json.loads(selection_path.read_text())
     slides = json.loads(slides_path.read_text())
 
-    argument_version = (slides.get('claim_context') or {}).get('instance', {}).get('change_set_id')
-    if entry.get('changeset') and argument_version != entry['changeset']:
-        raise ValueError('Reviewed Unit slides use a different argument layer')
+    series = 'series_source_sha256' in entry
+    if series:
+        # A series unit is bound to its own argument file; the recording's changeset is not its version.
+        if (slides.get('claim_context') or {}).get('unit_argument_sha256') != unit_argument_sha256:
+            raise ValueError('Reviewed Unit slides use a different argument layer')
+    else:
+        argument_version = (slides.get('claim_context') or {}).get('instance', {}).get('change_set_id')
+        if entry.get('changeset') and argument_version != entry['changeset']:
+            raise ValueError('Reviewed Unit slides use a different argument layer')
     selection_source = entry.get('chapter_selection_source_id', source) if unit is None else source
     if (selection['source_id'] != selection_source or selection['lecture'] != title
-            or selection['transcript_sha256'] != entry['source_sha256']
+            or selection['transcript_sha256'] != entry.get('series_source_sha256', entry['source_sha256'])
             or slides['decisions_sha256'] != exposition.file_sha256(selection_path)):
         raise ValueError('Unit slides do not match their source and selection')
     legacy_clock = False
@@ -359,8 +375,30 @@ def _legacy_sources(plan: dict) -> set:
     return sources
 
 
+def series_rows_sha256(rows, keys, corrections) -> str:
+    """Hash of the published transcript's rows for the paragraphs a series unit uses.
+
+    The series source file and the published transcript hold the same words and times but are
+    different files. The plan records this hash when it is compiled (after comparing both); the
+    build recomputes it from the published transcript, so a changed transcript is refused.
+    A ruled end time applies only while the published row still has the recorded value."""
+    wanted = {}
+    for key in keys:
+        match = re.fullmatch(r'S(\d{4,})', key)
+        if not match or not 1 <= int(match[1]) <= len(rows):
+            raise ValueError(f'Unknown paragraph: {key}')
+        row = rows[int(match[1]) - 1]
+        end = row['end_time']
+        if (fix := corrections.get(key)):
+            if fix['was_end_time'] != end:
+                raise ValueError(f'Time correction does not match the published transcript: {key}')
+            end = fix['end_time']
+        wanted[key] = [row['text'], row['start_time'], end]
+    return hashlib.sha256(json.dumps(wanted, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
 def build(data_root: Path, passage: str, *, plan: dict | None = None,
-          subunit_override: tuple[str, Path] | None = None) -> dict:
+          subunit_override: tuple[str, Path] | None = None, bundles_root: Path | None = None) -> dict:
     path = data_root / 'chapter_exposition' / passage / 'listening-units.json'
     if plan is None:
         plan = json.loads(path.read_text())
@@ -376,6 +414,11 @@ def build(data_root: Path, passage: str, *, plan: dict | None = None,
         document = {'transcript_id': title, 'title': title, 'source_path': str(transcript)}
         # This new projection consumes paragraph keys, never legacy fragment indices.
         projection = project_script(json.loads(transcript.read_text())['script'])
+        if 'series_source_sha256' in entry:
+            corrections = {row['paragraph']: row for row in entry.get('time_corrections', [])}
+            if series_rows_sha256(projection.spoken_rows, entry['used_paragraph_keys'], corrections) \
+                    != entry['used_rows_sha256']:
+                raise ValueError('Unit source changed; selection must be checked again')
         document.update(locator_space=LOCATOR_SPACE, source_body_sha256=projection.body_sha256)
         sermon = sermons.load(source, document)
         if not sermon or not sermon.get('media_url'):
@@ -427,14 +470,15 @@ def build(data_root: Path, passage: str, *, plan: dict | None = None,
             bundle = scope.get('reviewed_slide_bundle')
             if bundle is None:
                 continue
-            directory = bundle_directory(path.parent, bundle)
+            directory = _installed_bundle(path.parent, bundles_root, bundle)
             # A partially superseded Unit bundle still covers the full original
             # selection. Only load recordings actually used as a fallback.
             for source in {g['source_id'] for g in groups}:
                 key = (unit_passage, source, sub_id) if sub_id else (unit_passage, source)
                 unit_recordings[key] = reviewed_unit_recording(
                     directory, {'groups': groups if sub_id else unit['groups']}, entries[source], recordings[source],
-                    data_root=data_root, timing_sha=scope.get('reviewed_playback_timing_sha256'))
+                    data_root=data_root, timing_sha=scope.get('reviewed_playback_timing_sha256'),
+                    unit_argument_sha256=scope.get('unit_argument_sha256'))
         for sub in unit['sub_units']:
             sub_id = sub['id']
             pointer = published_subunit_path(path.parent, sub_id)
@@ -443,7 +487,7 @@ def build(data_root: Path, passage: str, *, plan: dict | None = None,
                 directory = subunit_override[1]
             elif pointer.is_file():
                 published = json.loads(pointer.read_text())
-                directory = bundle_directory(path.parent, published['bundle'])
+                directory = _installed_bundle(path.parent, bundles_root, published['bundle'])
             else:
                 continue
             groups = [g for g in unit['groups'] if g['key'] in sub['group_keys']]
@@ -461,7 +505,8 @@ def build(data_root: Path, passage: str, *, plan: dict | None = None,
             key = (unit_passage, source, sub_id)
             playback = unit_recordings.get(key) or unit_recordings.get((unit_passage, source)) or recordings[source]
             reviewed = reviewed_unit_recording(directory, {'groups': groups}, entries[source], playback,
-                                               data_root=data_root)
+                                               data_root=data_root,
+                                               unit_argument_sha256=sub.get('unit_argument_sha256'))
             # PPT can replace display events only. The lecture owns the
             # selected caption lines, audio ranges, retimer and media URL.
             unit_recordings[key] = {**playback, 'slides': reviewed['slides']}

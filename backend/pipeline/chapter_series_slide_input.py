@@ -1,0 +1,374 @@
+"""Compile one saved series argument unit into ordered slide-generation inputs."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from itertools import groupby
+from pathlib import Path
+
+from backend.pipeline.source_projection import project_script
+
+
+def _compile_recording(rows, projection, source_id, passage, unit_id, title, source_sha, verses, corrections=None):
+    pieces = []
+    positions = {}
+    previous = (0, 0)
+    for paragraph, entries in groupby(rows, key=lambda item: item[1]["paragraph"]):
+        match = re.fullmatch(r"S(\d{4,})", paragraph)
+        index = int(match[1]) if match else 0
+        if not 1 <= index <= len(projection.spoken_rows) or index <= previous[0]:
+            raise ValueError(f"Unknown or unordered paragraph: {source_id}/{paragraph}")
+        raw = projection.spoken_rows[index - 1]
+        start, end = raw.get("start_time"), raw.get("end_time")
+        if (fix := (corrections or {}).get(paragraph)):
+            if fix["was_end_time"] != end:
+                raise ValueError(f"Time correction does not match the source: {source_id}/{paragraph}")
+            end = fix["end_time"]
+        if not all(isinstance(t, (int, float)) and math.isfinite(t) for t in (start, end)) or not 0 <= start < end:
+            raise ValueError(f"Missing source timing: {source_id}/{paragraph}")
+        if start < previous[1]:
+            if previous[1] - start <= 5.0 and end > previous[1]:
+                start = previous[1]
+            else:
+                raise ValueError(f"Overlapping source times: {source_id}/{paragraph}")
+        text = raw["text"]
+        sentences = []
+        last_offset = 0
+        for position, sentence in entries:
+            left, right = sentence["start"], sentence["end"]
+            if not last_offset <= left < right <= len(text) or text[left:right] != sentence["text"]:
+                raise ValueError(f"Source sentence changed: {source_id}/{sentence['sentence_id']}")
+            positions[position] = f"S{len(positions) + 1:04d}"
+            sentences.append({
+                "start": start + (end - start) * left / len(text),
+                "end": start + (end - start) * right / len(text),
+                "text": sentence["text"],
+            })
+            last_offset = right
+        if sentences[0]["start"] < previous[1]:
+            raise ValueError(f"Overlapping source times: {source_id}/{paragraph}")
+        previous = index, sentences[-1]["end"]
+        pieces.append({
+            "id": f"U{len(pieces) + 1:03d}",
+            "source_paragraph_key": paragraph,
+            "start": sentences[0]["start"],
+            "end": sentences[-1]["end"],
+            "text": "".join(s["text"] for s in sentences),
+            "sentences": sentences,
+        })
+    selection = {
+        "schema_version": "chapter_exposition_decisions_v1",
+        "passage": passage, "lecture": source_id, "source_id": source_id,
+        "transcript_file": f"{source_id}.json", "transcript_sha256": source_sha,
+        "subunit": {"id": unit_id, "title": title, "unit": verses[0]},
+        "pieces": pieces, "claims_by_piece": {},
+        "decisions": [{"id": p["id"], "keep": True, "verses": verses, "kind": "釋經"}
+                      for p in pieces],
+    }
+    return selection, positions
+
+
+def unit_chapters(passage: str, first_segment_verses: list[str]) -> list[int]:
+    """Chapters of the unit's own book named in its passage (「太13:53–58；太14；太15:21–28；可1」
+    → 13, 14, 15). Other books are labelled through scriptures, not the slide's verse field."""
+    from backend.api.scripture import reference_slugs
+
+    book = first_segment_verses[0].split("-")[0]
+    parts = passage.replace("–", "-").split("；")
+    name = re.match(r"\D+", parts[0].strip())
+    chapters: set[int] = set()
+    for part in parts:
+        for slug in reference_slugs(part) or []:
+            if slug.split("-")[0] == book:
+                chapters.add(int(slug.split("-")[1]))
+        # A bare chapter of the same book (「太14」) names the whole chapter.
+        if name and (bare := re.fullmatch(rf"{re.escape(name.group())}\s*(\d+)", part.strip())):
+            chapters.add(int(bare[1]))
+    return sorted(chapters)
+
+
+def time_corrections(series_dir: Path, source_id: str) -> dict:
+    """Owner-ruled paragraph end times, kept beside the series and never written into the source.
+
+    `time-corrections.json`: {"corrections": [{"source_id", "paragraph", "was_end_time", "end_time",
+    "ruling"}]}. A correction applies only while the source still has `was_end_time`, and may only
+    move an end earlier, to or after the paragraph's own start."""
+    path = series_dir / "time-corrections.json"
+    if not path.is_file():
+        return {}
+    found = {}
+    for row in json.loads(path.read_text())["corrections"]:
+        if row["source_id"] != source_id:
+            continue
+        if not isinstance(row.get("ruling"), str) or not row["ruling"].strip() or row["end_time"] >= row["was_end_time"]:
+            raise ValueError(f"Invalid time correction: {source_id}/{row.get('paragraph')}")
+        found[row["paragraph"]] = row
+    return found
+
+
+def list_cases(argument: dict, positions: dict) -> list[dict]:
+    """Slide structure from the argument tree, not from rules for particular shapes.
+
+    A node's children are the nodes linked to it (its reasons, examples, background,
+    answers). Owner 2026-12-01: 「一個論點連同它直接的理由、例子、背景放一張；底下還有
+    內容的各自另起一張」. So:
+    - two or more children with nothing under them stay on one slide (U02: three healings);
+    - children with their own sub-argument are left to the writer to put on their own
+      slides (U03: three reactions, each with its story and explanation);
+    - wherever two or more branches leave a node, each branch's first sentence changes the
+      screen (U02: the centurion at S0008; U03: the storm at 13:43, Gadara at 14:54).
+    Only sentences in this recording count."""
+    sentences, nodes = argument["sentences"], argument["nodes"]
+    children: dict[str, list] = {}
+    for edge in argument["edges"]:
+        if edge["from_id"] != edge["to_id"] and edge["from_id"] in nodes and edge["to_id"] in nodes:
+            children.setdefault(edge["to_id"], []).append(edge)
+
+    def local(values):
+        return [i for i in values if i in positions]
+
+    def start(node, seen=None):
+        seen = seen if seen is not None else set()
+        if node in seen:
+            return None
+        seen.add(node)
+        found = local(nodes[node].get("at", []))
+        for edge in children.get(node, []):
+            if (sub := start(edge["from_id"], seen)) is not None:
+                found.append(sub)
+        return min(found) if found else None
+
+    cases, starts = [], set()
+    for parent, edges in children.items():
+        kids = {}
+        for edge in edges:
+            if (begin := start(edge["from_id"])) is not None:
+                kids.setdefault(edge["from_id"], (begin, local(edge["at"]) or [begin]))
+        if len(kids) < 2:
+            continue
+        leaves = {kid: span for kid, span in kids.items() if kid not in children}
+        # Only parallel examples (U02's three healings) are a list he walks through item by
+        # item and are shown without a point limit; a claim's reasons and background are not
+        # (U05: question, two reasons and an example let ten points through).
+        examples = {edge["from_id"] for edge in edges if edge["relation"] == "illustrates"}
+        if len(leaves) >= 2:
+            first = min(min(span) for _, span in leaves.values())
+            last = max(max(span) for _, span in leaves.values())
+            t0 = sentences[first - 1].get("start")
+            t1 = sentences[last - 1].get("end")
+            listed = len(set(leaves) & examples) >= 2
+            too_long = isinstance(t0, (int, float)) and isinstance(t1, (int, float)) and t1 - t0 > 300.0
+            if not too_long and (listed or (len(leaves) <= 6 and last - first <= 50)):
+                cases.append({
+                    "kind": "one_slide", "owner": "argument", "node": parent,
+                    "from": positions[first], "to": positions[last],
+                    "from_text": sentences[first - 1]["text"], "to_text": sentences[last - 1]["text"],
+                    **({"listed": True} if listed else {}),
+                    "why": f"{parent} 底下的 {len(leaves)} 項各自沒有下層論證，留在同一張，隨原聲逐條顯示。",
+                })
+        # The screen must change where each of several parallel examples starts (U02's
+        # healings, U03's reactions). A question's two routes to its answer, or a story
+        # that builds up to a point (U06's chocolate), may be listened to first.
+        if len(examples) < 2:
+            continue
+        for kid, (begin, _) in sorted(kids.items(), key=lambda item: item[1][0]):
+            if begin in starts or kid not in examples:
+                continue
+            starts.add(begin)
+            cases.append({
+                "kind": "branch_start", "owner": "argument", "node": kid,
+                "at": positions[begin],
+                "source_text": sentences[begin - 1]["text"],
+                "why": f"{parent} 的一支論證（{kid}）從這一句開始，畫面要在這時換張或出現新的要點。",
+            })
+    return cases
+
+
+_CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _cn_int(token: str) -> int:
+    if token == "十":
+        return 10
+    if "十" in token:
+        left, right = token.split("十", 1)
+        tens = _CN_DIGITS[left] if left else 1
+        ones = _CN_DIGITS[right] if right else 0
+        return tens * 10 + ones
+    val = 0
+    for ch in token:
+        val = val * 10 + _CN_DIGITS[ch]
+    return val
+
+
+def _normalize_passage_numerals(text: str) -> str:
+    """Convert Chinese chapter numerals like '太十六1–4' -> '太16:1-4' for reference_slugs."""
+    text = text.replace("–", "-").replace("—", "-")
+    text = re.sub(
+        r"([零〇一二三四五六七八九十]+)\s*章?\s*(\d+)",
+        lambda m: f"{_cn_int(m.group(1))}:{m.group(2)}",
+        text,
+    )
+    return re.sub(
+        r"([零〇一二三四五六七八九十]+)章",
+        lambda m: str(_cn_int(m.group(1))),
+        text,
+    )
+
+
+def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str | None = None) -> tuple[dict, dict]:
+    """Return existing selection and outline inputs for one unit recording."""
+    from backend.api.scripture import reference_slugs
+    from backend.pipeline.chapter_slide_claims import OUTLINE_SCHEMA, claim_source_ranges
+
+    if not re.fullmatch(r"U\d+", unit_id):
+        raise ValueError(f"Invalid unit ID: {unit_id}")
+    segmentation = json.loads((series_dir / "segmentation.json").read_bytes())
+    unit = next((item for item in segmentation["units"] if item["unit_id"] == unit_id), None)
+    if unit is None:
+        raise ValueError(f"Unknown unit: {unit_id}")
+    normalized_first = _normalize_passage_numerals(unit["passage"].split("；", 1)[0])
+    verses = reference_slugs(normalized_first)
+    if not verses:
+        if passage and re.fullmatch(r"[a-z0-9]+-\d+-\d+-\d+", passage):
+            verses = [passage]
+        else:
+            raise ValueError(f"Unrecognized unit passage: {unit['passage']}")
+    saved = (series_dir / "units" / unit_id / "unit-argument.json").read_bytes()
+    argument = json.loads(saved)
+    sources = {row["source_id"]: row for row in segmentation["sources"]}
+    expected = {row["source_id"]: row for row in argument["sources"]}
+    if source_id is None:
+        if len(expected) != 1:
+            raise ValueError(f"Select a recording for unit: {unit_id}")
+        source_id = next(iter(expected))
+    if source_id not in sources or source_id not in expected:
+        raise ValueError(f"Unknown unit recording: {source_id}")
+    descriptor = sources[source_id]
+    source_path = Path(descriptor["file"])
+    used_published_fallback = False
+    if source_path.is_file():
+        raw = source_path.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        if sha != descriptor["sha256"] or sha != expected[source_id]["file_sha256"]:
+            raise ValueError(f"Bound source changed: {source_id}")
+    else:
+        from backend.api.config import DATA_BASE_PATH
+
+        fallback = Path(DATA_BASE_PATH) / "script_published" / f"{source_id}.json"
+        if not fallback.is_file():
+            raise FileNotFoundError(f"Bound source file missing: {source_path}")
+        raw = fallback.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        used_published_fallback = True
+    payload = json.loads(raw)
+    if "script" in payload:
+        projection = project_script(payload["script"])
+    else:
+        from backend.pipeline.argument_source import project_argument_source
+
+        projection = project_argument_source(payload)
+    # When falling back from a deleted argument-source-package.v1 (which hashed spoken+slide rows)
+    # to script_published (spoken-only), _compile_recording still strictly verifies every spoken
+    # paragraph index and exact character slice against argument["sentences"].
+    if not (used_published_fallback and expected[source_id].get("source_schema") == "argument-source-package.v1"):
+        if projection.body_sha256 != expected[source_id]["body_sha256"]:
+            raise ValueError(f"Bound source body changed: {source_id}")
+    sentences = argument["sentences"]
+    spoken = [(i, row) for i, row in enumerate(sentences, 1)
+              if row["source_id"] == source_id and row["modality"] == "spoken"]
+    if not spoken:
+        raise ValueError(f"No spoken material: {source_id}")
+    selection, positions = _compile_recording(
+        spoken, projection, source_id, passage, unit_id, unit["title"], sha, verses,
+        corrections=time_corrections(series_dir, source_id),
+    )
+
+    def anchors(at):
+        if any(not 1 <= i <= len(sentences) for i in at):
+            raise ValueError(f"Invalid argument sentence position: {unit_id}")
+        return [{"fragment_id": sentences[i - 1]["sentence_id"], "quote": sentences[i - 1]["text"],
+                 "sentences": [positions[i]]} for i in at if i in positions]
+
+    claims = {}
+    single_recording = len(expected) == 1
+    for node_id, node in argument["nodes"].items():
+        own = anchors(node["at"])
+        claims[node_id] = {"claim_id": node_id, "group_id": unit_id, "kind": node["kind"],
+                           "statement": node["statement"], "parent": None,
+                           "stated": own[0]["sentences"][0] if own else "",
+                           "own_passages": own, "evidence_steps": []}
+    for i, edge in enumerate(argument["edges"], 1):
+        origin, target = claims[edge["from_id"]], claims[edge["to_id"]]
+        located = anchors(edge["at"])
+        if single_recording or located:
+            target["evidence_steps"].append({
+                "evidence_step_id": f"edge-{i}", "step_type": edge["relation"],
+                "source_node_id": origin["claim_id"], "statement": origin["statement"],
+                "reason": edge["reason"], "anchors": located,
+            })
+    valid_sids = set(positions.values())
+    prof_slides_path = series_dir / "units" / unit_id / "professor-slides.json"
+    prof_slides_sha = None
+    prof_diagram_spans: list[dict] = []
+    prof_notes: list[dict] = []
+    if prof_slides_path.is_file():
+        prof_raw = prof_slides_path.read_bytes()
+        prof_slides_sha = hashlib.sha256(prof_raw).hexdigest()
+        prof_doc = json.loads(prof_raw)
+        if prof_doc.get("schema_version") != "professor-slides.v1":
+            raise ValueError(f"Unsupported professor-slides schema: {prof_slides_path}")
+        if prof_doc.get("unit_id") != unit_id:
+            raise ValueError(f"professor-slides unit_id mismatch: {prof_slides_path}")
+        fallback_claim = next(iter(claims.values()), None)
+        for diag in prof_doc.get("diagrams") or []:
+            if diag.get("source_id") and diag["source_id"] != source_id:
+                continue
+            if diag.get("media_type") != "image/png" or not diag.get("image_url") or not diag.get("sha256"):
+                raise ValueError(f"Invalid PNG diagram in {prof_slides_path}: {diag.get('title')}")
+            target_claim = claims.get(diag.get("claim_id")) or fallback_claim
+            if target_claim is not None:
+                entry = {
+                    k: diag[k]
+                    for k in ("sha256", "title", "origin", "kind", "media_type", "image_url", "width", "height", "alt", "labels")
+                    if k in diag
+                }
+                target_claim.setdefault("diagrams", []).append(entry)
+            if diag.get("first") and diag.get("last"):
+                if diag["first"] not in valid_sids or diag["last"] not in valid_sids or diag["first"] > diag["last"]:
+                    raise ValueError(f"Invalid diagram span in {prof_slides_path}: {diag['first']}..{diag['last']}")
+                prof_diagram_spans.append({
+                    "sha256": diag["sha256"],
+                    "first": diag["first"],
+                    "last": diag["last"],
+                })
+        for note in prof_doc.get("professor_slide_notes") or []:
+            if note.get("source_id") and note["source_id"] != source_id:
+                continue
+            prof_notes.append(note)
+
+    context = {
+        "argument_cases": list_cases(argument, positions),
+        **({"unit_chapters": chapters} if len(chapters := unit_chapters(unit["passage"], verses)) > 1 else {}),
+        # A unit that spans several recordings is cut at each recording's edge: a node whose text
+        # sits in another lecture is not in this lecture's claims. Keep the whole unit's links
+        # (node IDs only) so a question can still reach the points that answer it (U15).
+        # Lists, not tuples: the saved context is compared with a fresh compile after a JSON round trip.
+        **({} if single_recording else {"argument_links": [list(pair) for pair in sorted(
+            {tuple(sorted((e["from_id"], e["to_id"]))) for e in argument["edges"]})]}),
+        **({"diagram_spans": prof_diagram_spans} if prof_diagram_spans else {}),
+        **({"professor_slide_notes": prof_notes} if prof_notes else {}),
+        **({"professor_slides_sha256": prof_slides_sha} if prof_slides_sha else {}),
+        "schema_version": OUTLINE_SCHEMA, "scope": "subunit", "passage": passage, "lecture": source_id,
+        "decisions_sha256": hashlib.sha256(json.dumps(selection, ensure_ascii=False, indent=1).encode()).hexdigest(),
+        "transcript_sha256": sha, "unit_argument_sha256": hashlib.sha256(saved).hexdigest(),
+        "groups": [{"group_id": unit_id, "title": unit["title"]}],
+        "claims": [claim for claim in claims.values()
+                   if single_recording or claim["own_passages"] or claim["evidence_steps"]],
+        "excluded": [],
+    }
+    context["claim_source_ranges"] = claim_source_ranges(context, selection)
+    return selection, context

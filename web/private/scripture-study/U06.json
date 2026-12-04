@@ -1,0 +1,94 @@
+{
+  "book": "MAT",
+  "chapter": 5,
+  "first_verse": 33,
+  "last_verse": 37,
+  "series": "2011-nysc-matthew-2",
+  "unit": "U06",
+  "unit_revision": "unit-argument-2011-nysc-matthew-2-U06-4f175d29dda2",
+  "audio_passage": "mat-5-1-48",
+  "slug": "oaths",
+  "title": "起誓與誠實",
+  "index_version": "ea2426e9d8734fe15ae09d52e34a3a50ea26c4c17b0b5ebc8b4918b8a86caabd",
+  "candidate_origin": "gpt-6.1-sol",
+  "request_packet_sha256": "36706a980ba10957fe5baec65e9b81a60c51facf2403ad99bdb75e4b367fa43a",
+  "entries": [
+    {
+      "extension_of": "",
+      "id": "oath-meaning",
+      "intro": "把「甚麼誓都不可起」與希伯來書、耶穌受審和法利賽人指著聖殿起誓的例子放在一起讀。",
+      "nodes": [
+        "N1",
+        "N2",
+        "N3",
+        "N4",
+        "N5",
+        "C001"
+      ],
+      "positions": [
+        2,
+        29
+      ],
+      "section": "mat-5-33-37-sub-7.1-run-1",
+      "title": "耶穌是否禁止一切起誓？",
+      "verses": [
+        33,
+        37
+      ],
+      "source": "2011 NYSC 專題：馬太福音釋經（二）5",
+      "listening_unit": {
+        "unit_id": "7",
+        "unit_passage": "mat-5-33-37",
+        "unit_label": "Unit 7 · 太5:33–37 · 起誓與誠實",
+        "sub_unit_id": "7.1",
+        "continued": false,
+        "passage": "mat-5-33-37-sub-7.1-run-1",
+        "label": "7.1 不可用起誓欺騙"
+      },
+      "segments": [
+        [
+          77.0,
+          127.15
+        ],
+        [
+          204.89,
+          370.0
+        ]
+      ],
+      "slide_refs": [
+        {
+          "at": 66.02,
+          "title": "起誓問題與聖經例證"
+        },
+        {
+          "at": 204.89,
+          "title": "起誓問題與聖經例證"
+        },
+        {
+          "at": 272.0,
+          "title": "禁騙的意思與應用"
+        }
+      ],
+      "outline_sha256": "11f00dc3658721e5729cd256a65e3c8d8a4c1ff53215f879a2eb8a1df36ad759",
+      "recording": "SRC-nysc_2011_2_5-321e3c85ef33",
+      "unit_label": "不可用起誓欺騙",
+      "body_sha256": "878508a3288f2bb57c2fbe2d7bd6ee306c607bd8ac65516fd131c5fb3e9bfcef",
+      "audio_revision": "52b99072a9fbb240991ee11dae6335f1c9273600d1387ccc6da60ea85d8e6e43",
+      "at": 77.0,
+      "end": 370.0,
+      "sentence_ids": [
+        "S0003#002",
+        "S0004#029"
+      ]
+    }
+  ],
+  "text": {
+    "33": "「你們又聽見有吩咐古人的話，說：『不可背誓，所起的誓總要向主謹守。』",
+    "34": "只是我告訴你們，甚麼誓都不可起。不可指着天起誓，因為天是神的座位；",
+    "35": "不可指着地起誓，因為地是他的腳凳；也不可指着耶路撒冷起誓，因為耶路撒冷是大君的京城；",
+    "36": "又不可指着你的頭起誓，因為你不能使一根頭髮變黑變白了。",
+    "37": "你們的話，是，就說是；不是，就說不是；若再多說，就是出於那惡者〔或作是從惡裏出來的〕。」"
+  },
+  "selection_origin": "model_candidate_with_source_review",
+  "model_answer_sha256": "9dc3e8ee8ffaf89edb391a129d5a3ab27744876d7dbe7991710ae95dea2468e5"
+}

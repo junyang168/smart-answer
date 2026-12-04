@@ -113,6 +113,8 @@ def evaluate_points(packet, ask, *, model, max_bytes, locks=None):
                                 "delta_seconds": delta, "evidence": lock["evidence"]})
                 continue
             supported = [sid for sid in source if answers.get(f"{index}:whole:{sid}") == "full"]
+            if not supported:
+                supported = [sid for sid in source if answers.get(f"{index}:whole:{sid}") == "partial"]
             expected = (min(supported, key=lambda sid: abs(lines[sid]["start"] - lines[current]["start"]))
                         if supported and current in source else None)
             if current not in source or expected is None:

@@ -19,7 +19,7 @@ async function evaluate(browser, viewport) {
     await page.waitForURL(new URL("/resources", url).href);
     if (viewport.width < 1024) assert.equal(await mobileMenu.getAttribute("aria-expanded"), "false");
     const main = page.getByRole("main");
-    await main.getByRole("link", { name: "進入聖經講論文庫" }).click();
+    await main.getByRole("link", { name: /瀏覽系列/ }).click();
     await page.waitForURL(url.href);
     const open = main.getByRole("region", { name: "已開放" });
     const matthew = open.getByRole("link", { name: "馬太福音", exact: true });
@@ -61,23 +61,27 @@ async function evaluate(browser, viewport) {
     });
     await page.goto(nysc.href);
     await chapterRow(7).getByRole("link", { name: "聆聽原聲", exact: true }).waitFor();
-    const laterChapters = main.getByRole("listitem").filter({
-      has: page.getByRole("heading", { name: /^第 (?:[89]|[1-2][0-9]) 章$/ }),
-    });
-    const pending = laterChapters.filter({ hasText: "整理校對中" });
-    assert((await laterChapters.count()) > 0);
-    assert.equal(await pending.count(), await laterChapters.count());
-    assert.equal(await chapterRow(8).evaluate((row) => row.classList.contains("bg-stone-100")), true);
-    assert.equal(await chapterRow(7).getByText("整理校對中", { exact: true }).count(), 0);
-    assert.equal(await pending.getByRole("link").count(), 0);
-    assert.equal(await pending.getByRole("button").count(), 0);
+    const response = await page.request.get(new URL("/api/public/repository/books/mat", url).href);
+    assert(response.ok());
+    const { chapters } = await response.json();
+    const published = chapter => chapter.pages.some(p => p.source === nyscName && p.published_slides);
+    for (const chapter of chapters.filter(c => c.sources.some(s => s.name === nyscName))) {
+      const row = chapterRow(chapter.chapter);
+      if (published(chapter)) {
+        await row.getByRole("link", { name: "聆聽原聲", exact: true }).waitFor();
+      } else {
+        await row.getByText("整理校對中", { exact: true }).waitFor();
+        assert.equal(await row.getByRole("link").count(), 0);
+      }
+    }
 
     book.searchParams.set("view", "chapters");
     await page.goto(book.href);
-    await chapterRow(8).getByText("整理校對中", { exact: true }).waitFor();
+    await chapterRow(8).getByRole("heading").waitFor();
     const chapterLinks = await chapterRow(8).getByRole("link").evaluateAll((links) => links.map((link) => link.href));
     assert(chapterLinks.some((href) => new URL(href).searchParams.get("source") === notes));
-    assert(!chapterLinks.some((href) => new URL(href).searchParams.get("source") === nyscName));
+    assert.equal(chapterLinks.some((href) => new URL(href).searchParams.get("source") === nyscName),
+      published(chapters.find(c => c.chapter === 8)));
 
     const filtered = new URL(url);
     filtered.searchParams.set("source", notes);

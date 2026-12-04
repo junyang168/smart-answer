@@ -11,15 +11,36 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 
 from backend.api.config import DATA_BASE_PATH
 from backend.api.canonical_repository.postgres_store import PostgresKnowledgeStore
 from backend.pipeline import original_audio_index
 
 router = APIRouter(prefix="/public/original-audio", tags=["original-audio"])
+_DIAGRAM_FILENAME_RE = re.compile(r"^[0-9a-f]{64}\.png$")
+
+
+@router.get("/diagrams/{filename}")
+def slide_diagram(filename: str) -> FileResponse:
+    """Serve content-addressed PNG structural diagrams for listening slides."""
+    if not _DIAGRAM_FILENAME_RE.fullmatch(filename):
+        raise HTTPException(status_code=404, detail="Diagram not found.")
+    path = Path(DATA_BASE_PATH) / "slide_diagrams" / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Diagram not found.")
+    return FileResponse(
+        path,
+        media_type="image/png",
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/passages")
@@ -54,6 +75,17 @@ def index(passage: str, source: str | None = None, units: bool = False, legacy: 
         result = build(data_root, passage, plan=plan) if held else build(data_root, passage)
         return result, held
 
+    entries = []
+    if unit_source and not legacy:
+        from backend.pipeline.chapter_preview_publish import catalog, chapter_entries, chapter_playback
+        entries = chapter_entries(passage, catalog(data_root))
+        if entries and (units or not has_unit_plan):
+            previous = None
+            if has_unit_plan:
+                selected, held = unit_index()
+                previous = chapter_listening_cuts.protect(selected, data_root, held_sources=held)
+            return chapter_playback(data_root, passage, entries, previous)
+
     if units:
         if not unit_source or not has_unit_plan:
             raise HTTPException(status_code=404, detail='這一章尚無單元預覽。')
@@ -81,4 +113,5 @@ def index(passage: str, source: str | None = None, units: bool = False, legacy: 
             found = compose(found, selected)
         except (ValueError, FileNotFoundError) as error:
             raise HTTPException(status_code=409, detail='單元材料已變更，須重新核對。') from error
-    return chapter_listening_cuts.protect(found, data_root, held_sources=held)
+    protected = chapter_listening_cuts.protect(found, data_root, held_sources=held)
+    return chapter_playback(data_root, passage, entries, protected) if entries else protected

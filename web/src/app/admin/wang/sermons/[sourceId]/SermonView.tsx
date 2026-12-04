@@ -179,10 +179,10 @@ export function SermonView({ sourceId }: { sourceId: string }) {
   return (
     <main className="space-y-4 pb-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link href="/admin/wang/sermons" className="inline-flex items-center gap-2 text-sm font-semibold text-indigo-700 hover:underline">
+        <Link prefetch={false} href="/admin/wang/sermons" className="inline-flex items-center gap-2 text-sm font-semibold text-indigo-700 hover:underline">
           <ArrowLeft className="h-4 w-4" />讲道目录
         </Link>
-        <Link href={`/admin/wang/source-coverage?source=${encodeURIComponent(sourceId)}`} className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-indigo-700">
+        <Link prefetch={false} href={`/admin/wang/source-coverage?source=${encodeURIComponent(sourceId)}`} className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-indigo-700">
           <Wrench className="h-3.5 w-3.5" />抽取诊断视图
         </Link>
       </div>
@@ -241,7 +241,7 @@ export function SermonView({ sourceId }: { sourceId: string }) {
                 <div className="mt-3">
                   <p className="text-xs font-black text-slate-500">属于观点</p>
                   {claim.viewpoints.map((viewpoint) => (
-                    <Link key={viewpoint.id} href={`/admin/wang/viewpoints?v=${encodeURIComponent(viewpoint.id)}`}
+                    <Link prefetch={false} key={viewpoint.id} href={`/admin/wang/viewpoints?v=${encodeURIComponent(viewpoint.id)}`}
                       className="mt-1 flex items-start gap-1.5 text-sm text-indigo-700 hover:underline">
                       <Share2 className="mt-1 h-3.5 w-3.5 shrink-0" />{viewpoint.text}
                     </Link>

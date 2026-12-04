@@ -334,13 +334,14 @@ def check_shape(value, spec):
         for v in value: check_shape(v, spec['items'])
 
 
-def call(root, ports, task, content, contract, prompt, source_check):
+def call(root, ports, task, content, contract, prompt, source_check, *, image_paths=None):
     request = {'identity': ports.identity['gpt'], 'system': prompt,
                'input': {'task': task, **content}, 'schema': contract}
     source_check()
     if len(json.dumps(request, ensure_ascii=False).encode()) > f.GPT_BYTES:
         raise ValueError('complete creation task exceeds payload limit; split source group, never truncate')
-    result = e.recorded_call(root, 'gpt', request, ports.repair,
+    repair = ports.repair if not image_paths else lambda req: ports.repair(req, image_paths=image_paths)
+    result = e.recorded_call(root, 'gpt', request, repair,
                              preflight=getattr(ports, 'preflight', None),gpt_max_bytes=f.GPT_BYTES)
     source_check(); check_shape(result, contract['schema'])
     return deepcopy(result)
@@ -721,6 +722,16 @@ def run(source_id, source_path, root, ports, *, groups=None, compact_audit=False
     with (root/'creation.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         path = Path(source_path).resolve(); raw = path.read_bytes(); source = json.loads(raw)
+        if unit_context_dir is not None:
+            from backend.pipeline.argument_source import project_argument_source
+            api_source = project_argument_source(source)
+            if source["item"] != source_id:
+                raise ValueError("unit context source item mismatch")
+            if api_source.visual_blocks:
+                raise ValueError("use --unit-argument to generate Claims and Evidence with API slides")
+            # This older single-lecture compiler needs script-shaped rows. The
+            # parent file and the unit plan remain bound to the API snapshot.
+            source = {"script": list(api_source.spoken_rows)}
         projection = project_script(source.get('script', []))
         # #812: only a diagram attested as his (professor_displayed_or_drawn_visual_source)
         # may enter; an unattested or editorial one stops the run here.
@@ -1056,6 +1067,9 @@ def main():
     inputs.add_argument('--source-file')
     inputs.add_argument('--unit-argument',help='Generate all Claims and reasoning connections from a completed unit plan directory')
     inputs.add_argument('--unit-manifest',help='Plan a source-bound reading unit across lectures')
+    inputs.add_argument('--series-argument',help='Find cross-unit Claims from a series folder whose units are all generated')
+    inputs.add_argument('--theme-argument',help='Generate the argument of one theme: <series dir>/themes/themes.json and --theme')
+    inputs.add_argument('--series-themes',help='Find the themes (questions several units answer) of a series folder whose units are all generated')
     parser.add_argument('--groups',help='Optional source paragraph grouping JSON, not Claim-ID lists')
     parser.add_argument('--compact-audit',action='store_true',help='Experimental grouped coverage output; compile the existing full sentence ledger')
     parser.add_argument('--grouped-package',action='store_true',help='One complete shared material/argument task per source group; implies compact audit')
@@ -1063,18 +1077,31 @@ def main():
     parser.add_argument('--single-pass',action='store_true',help='Experimental one-group Claim/material/connection generation in one call')
     parser.add_argument('--through-flash',action='store_true',help='Verify the completed candidate in private PostgreSQL; never canonical ingest')
     parser.add_argument('--codex-executable')
+    parser.add_argument('--theme',help='Theme id inside themes.json, with --theme-argument')
     parser.add_argument('--visual-attestations',help="JSON {locator: raw SVG SHA}: diagrams the owner attested as his (#812); any other diagram stops the run")
     parser.add_argument('--only-paragraphs',help='Comma-separated paragraph keys (S0013,S0014): a test runs only the groups that own them; no candidate')
     args=parser.parse_args();load_dotenv('.env');root=Path(args.root).resolve()
-    if (args.unit_manifest or args.unit_argument) and any((args.source_id, args.unit_context, args.groups, args.compact_audit, args.grouped_package,
+    if (args.unit_manifest or args.unit_argument or args.series_argument or args.series_themes or args.theme_argument) and any((args.source_id, args.unit_context, args.groups, args.compact_audit, args.grouped_package,
                                    args.steps_first, args.single_pass, args.through_flash,
                                    args.only_paragraphs, args.visual_attestations)):
         parser.error('unit input takes its source identities and ranges from the manifest')
     if args.source_file and not args.source_id:
         parser.error('--source-file requires --source-id')
-    client=CodexSubscriptionClient(model='gpt-6.1-sol',reasoning_effort='medium',max_output_tokens=16000 if args.grouped_package or args.single_pass or args.unit_argument else 6000,executable=args.codex_executable)
+    client=CodexSubscriptionClient(model='gpt-6.1-sol',reasoning_effort='medium',max_output_tokens=16000 if args.grouped_package or args.single_pass or args.unit_argument or args.series_argument or args.series_themes or args.theme_argument else 6000,executable=args.codex_executable)
     client.capture_usage_events=True  # codex --json reports token usage; saved in provider.json per call
     ports=Models(client,root,capacity=ClaimModelCapacity(json.loads(Path(args.capacity_file).read_text())))
+    if args.series_themes:
+        from backend.pipeline import series_theme
+        print(json.dumps(series_theme.run(args.series_themes, root/'themes', ports),ensure_ascii=False))
+        return
+    if args.theme_argument:
+        from backend.pipeline import series_argument
+        print(json.dumps(series_argument.run_theme(args.theme_argument, args.theme, root/'series', ports),ensure_ascii=False))
+        return
+    if args.series_argument:
+        from backend.pipeline import series_argument
+        print(json.dumps(series_argument.run(args.series_argument, root/'series', ports),ensure_ascii=False))
+        return
     if args.unit_argument:
         from backend.pipeline import claim_unit_argument
         result=claim_unit_argument.run(args.unit_argument, root/'argument', ports)

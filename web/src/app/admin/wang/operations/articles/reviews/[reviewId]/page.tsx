@@ -53,7 +53,7 @@ export default async function TopicEssayReviewPage(props: { params: Promise<{ re
 
   return (
     <main className="pb-20">
-      <Link href="/admin/wang/operations/articles/reviews" className="inline-flex items-center gap-2 text-sm font-semibold text-indigo-700 hover:underline">
+      <Link prefetch={false} href="/admin/wang/operations/articles/reviews" className="inline-flex items-center gap-2 text-sm font-semibold text-indigo-700 hover:underline">
         <ArrowLeft className="h-4 w-4" />返回审稿预览
       </Link>
 

@@ -1,0 +1,695 @@
+"""Series-level orchestrator for unit listening slides (plan, run, stage, report).
+
+Reuses existing per-unit slide components without duplicating writing, review, or
+preview logic:
+  - ``chapter_series_slide_input.compile_unit``
+  - ``chapter_subunit_slides.run`` (with at most ONE ``revise_from`` ONLY when all
+    blocking review findings are ``severity == "minor"``)
+  - ``chapter_slide_eval.semantic_eval_problems`` / ``semantic_eval_findings``
+  - ``chapter_series_slide_preview.stage`` (all-or-nothing per unit)
+
+Defaults to dry-run planning (zero model calls). Generation requires ``--run``.
+Supports bounded multi-unit parallelism (``--workers 1..3``; cross-lecture
+recordings within a single unit stay sequential).
+"""
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import threading
+import time
+from typing import Any
+
+from backend.api.config import DATA_BASE_PATH
+from backend.pipeline import chapter_exposition
+from backend.pipeline import chapter_series_slide_input as slide_input
+from backend.pipeline import chapter_series_slide_preview as slide_preview
+from backend.pipeline import chapter_slide_eval as slide_eval
+from backend.pipeline import chapter_subunit_slides as subunit_slides
+from backend.pipeline import failover_judge_client as failover
+from backend.pipeline.chapter_material import CHAPTERS, matthew_chapter_slug
+
+MAX_WORKERS = 3
+STATE_VERSION = "series_unit_slides_state_v1"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _chapter_for_passage(passage_text: str) -> str:
+    """Resolve default chapter slug from a unit's Chinese passage string."""
+    from backend.api.scripture import reference_slugs
+
+    normalized = slide_input._normalize_passage_numerals(passage_text)
+    parts = [p.strip() for p in re.split(r"[；;、,，]", normalized) if p.strip()]
+    for part in parts:
+        for slug in reference_slugs(part) or []:
+            if slug.startswith("mat-"):
+                return matthew_chapter_slug(int(slug.split("-")[1]))
+    match = re.search(r"(?:馬太福音|馬太|太)\s*(\d+)", normalized)
+    if match:
+        return matthew_chapter_slug(int(match.group(1)))
+    for part in parts:
+        for slug in reference_slugs(part) or []:
+            book, chap = slug.split("-")[:2]
+            prefix = f"{book}-{chap}-"
+            for key in CHAPTERS:
+                if key.startswith(prefix):
+                    return key
+    raise ValueError(f"Cannot resolve chapter from passage: {passage_text!r}")
+
+
+def _infer_unit_chapters(units: list[dict[str, Any]]) -> list[str | None]:
+    """Infer a chapter slug per unit, inheriting from neighboring units when a passage has no chapter."""
+    resolved: list[str | None] = []
+    for u in units:
+        try:
+            resolved.append(_chapter_for_passage(str(u.get("passage") or "")))
+        except ValueError:
+            resolved.append(None)
+    last: str | None = None
+    for idx, ch in enumerate(resolved):
+        if ch is not None:
+            last = ch
+        elif last is not None:
+            resolved[idx] = last
+    nxt: str | None = None
+    for idx in range(len(resolved) - 1, -1, -1):
+        if resolved[idx] is not None:
+            nxt = resolved[idx]
+        elif nxt is not None:
+            resolved[idx] = nxt
+    return resolved
+
+
+def _slug_recording(source_id: str, index: int) -> str:
+    m = re.search(r"(\d+)\s*$", source_id.strip())
+    return f"rec-{int(m.group(1)):02d}" if m else f"rec-{index:02d}"
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=".state-", delete=False) as tmp:
+        tmp.write(json.dumps(payload, ensure_ascii=False, indent=2))
+        tmp_path = Path(tmp.name)
+    os.replace(tmp_path, path)
+
+
+def _load_state(path: Path, series_id: str) -> dict[str, Any]:
+    if path.exists():
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("series") == series_id:
+            return data
+    return {
+        "schema_version": STATE_VERSION,
+        "series": series_id,
+        "updated_at": _now_iso(),
+        "units": {},
+    }
+
+
+def _find_slides_and_selection(run_dir: Path, passage: str) -> tuple[Path | None, Path | None]:
+    slides_dir = run_dir / "data" / "chapter_slides" / passage
+    if not slides_dir.is_dir():
+        return None, None
+    slides_path = next((p for p in sorted(slides_dir.glob("*.json")) if p.name.count(".") == 1), None)
+    if slides_path is None:
+        return None, None
+    selection_path = run_dir / "data" / "chapter_exposition" / passage / slides_path.name
+    if not selection_path.is_file():
+        return slides_path, None
+    return slides_path, selection_path
+
+
+def inspect_run_dir(
+    run_dir: Path,
+    passage: str,
+    expected_unit_arg_sha: str,
+    expected_decisions_sha: str,
+) -> dict[str, Any]:
+    """Inspect a candidate run directory without calling any model.
+
+    Returns dict with ``status`` in ``{'passed', 'stale_argument', 'invalid'}``,
+    plus receipt hash and findings when present.
+    """
+    run_dir = Path(run_dir)
+    if not run_dir.is_dir():
+        return {"status": "invalid", "reason": "run directory does not exist"}
+    slides_path, selection_path = _find_slides_and_selection(run_dir, passage)
+    receipt_path = run_dir / "round1.semantic-eval.json"
+    if not slides_path or not selection_path or not receipt_path.is_file():
+        return {"status": "invalid", "reason": "missing slides, selection, or semantic eval receipt"}
+
+    problems = slide_eval.semantic_eval_problems(
+        slides_path, selection_path, receipt_path, allow_published_policy=True
+    )
+    if problems:
+        findings = slide_eval.semantic_eval_findings(
+            slides_path, selection_path, receipt_path, allow_published_policy=True
+        )
+        return {
+            "status": "invalid",
+            "reason": "semantic eval did not pass",
+            "problems": problems,
+            "findings": findings,
+        }
+
+    ctx_path = run_dir / "claims-context.json"
+    stored_arg_sha = None
+    stored_dec_sha = None
+    if ctx_path.is_file():
+        ctx = json.loads(ctx_path.read_text(encoding="utf-8"))
+        stored_arg_sha = ctx.get("unit_argument_sha256")
+        stored_dec_sha = ctx.get("decisions_sha256")
+
+    if stored_arg_sha and stored_arg_sha != expected_unit_arg_sha:
+        return {
+            "status": "stale_argument",
+            "reason": f"unit_argument_sha256 changed ({stored_arg_sha[:12]} -> {expected_unit_arg_sha[:12]})",
+            "previous_run_dir": str(run_dir),
+        }
+    if stored_dec_sha and stored_dec_sha != expected_decisions_sha:
+        return {
+            "status": "stale_argument",
+            "reason": f"decisions_sha256 changed ({stored_dec_sha[:12]} -> {expected_decisions_sha[:12]})",
+            "previous_run_dir": str(run_dir),
+        }
+
+    return {
+        "status": "passed",
+        "run_dir": str(run_dir),
+        "receipt_sha256": chapter_exposition.file_sha256(receipt_path),
+        "slides_sha256": chapter_exposition.file_sha256(slides_path),
+        "selection_sha256": chapter_exposition.file_sha256(selection_path),
+    }
+
+
+def _verify_db_argument_sha(series_id: str, unit_id: str, local_sha: str) -> None:
+    """Fail closed if PostgreSQL holds a different unit_argument_sha256 for this unit."""
+    from backend.pipeline import argument_review
+
+    unit_key = f"{series_id}/{unit_id}"
+    with argument_review.connect() as conn:
+        row = conn.execute(
+            """
+            SELECT change_set_id, metadata->>'unit_argument_sha256'
+              FROM wang_knowledge.change_sets
+             WHERE status = 'applied'
+               AND metadata->>'unit_key' = %s
+               AND NOT EXISTS (
+                   SELECT 1 FROM wang_knowledge.change_sets r
+                    WHERE r.status = 'applied'
+                      AND r.metadata->>'replaces' = wang_knowledge.change_sets.change_set_id
+               )
+             ORDER BY applied_at DESC
+             LIMIT 1
+            """,
+            (unit_key,),
+        ).fetchone()
+    if not row:
+        raise ValueError(f"DB has no active change_set for {unit_key}; load unit before running with --check-db")
+    db_cs, db_sha = row[0], row[1]
+    if db_sha and db_sha != local_sha:
+        raise ValueError(
+            f"Argument layer drift for {unit_key}: local unit-argument.json sha={local_sha[:12]} "
+            f"!= DB active change_set {db_cs} sha={db_sha[:12]}"
+        )
+
+
+def plan_series(
+    config: dict[str, Any],
+    *,
+    run_root: Path | None = None,
+    check_db: bool = False,
+) -> dict[str, Any]:
+    """Plan every unit recording in the series without making any model calls."""
+    series_id = str(config["series"])
+    series_dir = Path(config["series_dir"]).resolve()
+    out_root = Path(run_root or config.get("run_dir") or (series_dir / "slides-orchestrator")).resolve()
+    state = _load_state(out_root / "state.json", series_id)
+    unit_overrides: dict[str, dict[str, Any]] = config.get("units") or {}
+    only_units = set(config.get("only_units") or [])
+    existing_runs: dict[str, list[str]] = config.get("existing_runs") or {}
+
+    seg_data = json.loads((series_dir / "segmentation.json").read_text(encoding="utf-8"))
+    inferred_chapters = _infer_unit_chapters(seg_data["units"])
+    planned_units: list[dict[str, Any]] = []
+    skip_count = 0
+    run_count = 0
+    stale_count = 0
+
+    for u, inferred_chapter in zip(seg_data["units"], inferred_chapters, strict=True):
+        uid = u["unit_id"]
+        if only_units and uid not in only_units:
+            continue
+        override = unit_overrides.get(uid) or {}
+        if override.get("chapter"):
+            as_chapter = str(override["chapter"])
+            passage = str(override.get("run_passage") or as_chapter)
+        elif inferred_chapter:
+            as_chapter = inferred_chapter
+            passage = str(override.get("run_passage") or inferred_chapter)
+        else:
+            raise ValueError(f"Cannot resolve chapter for {series_id}/{uid} from passage: {u.get('passage')!r}")
+
+        unit_arg_path = series_dir / "units" / uid / "unit-argument.json"
+        if not unit_arg_path.is_file():
+            raise FileNotFoundError(f"Missing unit-argument.json for {series_id}/{uid}: {unit_arg_path}")
+        unit_arg_bytes = unit_arg_path.read_bytes()
+        unit_arg_sha = hashlib.sha256(unit_arg_bytes).hexdigest()
+        if check_db:
+            _verify_db_argument_sha(series_id, uid, unit_arg_sha)
+
+        argument = json.loads(unit_arg_bytes)
+        source_ids = [str(s["source_id"]) for s in argument["sources"]]
+        saved_unit_state = (state.get("units") or {}).get(uid) or {}
+        saved_recs = saved_unit_state.get("recordings") or {}
+        hinted_dirs = existing_runs.get(uid) or []
+
+        rec_plans: list[dict[str, Any]] = []
+        for idx, source_id in enumerate(source_ids, start=1):
+            selection, context = slide_input.compile_unit(series_dir, uid, passage, source_id=source_id)
+            rec_tag = _slug_recording(source_id, idx)
+
+            candidate_dirs: list[Path] = []
+            if idx - 1 < len(hinted_dirs):
+                candidate_dirs.append(Path(hinted_dirs[idx - 1]))
+            prev_rec = saved_recs.get(source_id) or {}
+            if prev_rec.get("run_dir"):
+                candidate_dirs.append(Path(prev_rec["run_dir"]))
+            default_attempt_2 = out_root / uid / rec_tag / "attempt-2-revise"
+            default_attempt_1 = out_root / uid / rec_tag / "attempt-1"
+            candidate_dirs.extend([default_attempt_2, default_attempt_1])
+
+            status = "pending"
+            matched: dict[str, Any] = {}
+            stale_reason = None
+            for cand in candidate_dirs:
+                verdict = inspect_run_dir(
+                    cand, passage, context["unit_argument_sha256"], context["decisions_sha256"]
+                )
+                if verdict["status"] == "passed":
+                    status = "passed"
+                    matched = verdict
+                    break
+                if verdict["status"] == "stale_argument" and stale_reason is None:
+                    status = "stale_argument"
+                    stale_reason = verdict["reason"]
+
+            if status == "passed":
+                skip_count += 1
+            else:
+                run_count += 1
+                if status == "stale_argument":
+                    stale_count += 1
+
+            rec_plans.append({
+                "unit_id": uid,
+                "source_id": source_id,
+                "rec_tag": rec_tag,
+                "passage": passage,
+                "as_chapter": as_chapter,
+                "unit_argument_sha256": context["unit_argument_sha256"],
+                "decisions_sha256": context["decisions_sha256"],
+                "status": status,
+                "stale_reason": stale_reason,
+                "passed_run_dir": matched.get("run_dir"),
+                "receipt_sha256": matched.get("receipt_sha256"),
+                "selection": selection,
+                "context": context,
+            })
+
+        planned_units.append({
+            "unit_id": uid,
+            "title": u.get("title", uid),
+            "passage": passage,
+            "as_chapter": as_chapter,
+            "position": override.get("position"),
+            "recordings": rec_plans,
+        })
+
+    # Estimated calls: ~3 per recording (argument-plan + write + review)
+    return {
+        "series": series_id,
+        "series_dir": str(series_dir),
+        "run_root": str(out_root),
+        "unit_count": len(planned_units),
+        "recording_count": skip_count + run_count,
+        "skip_count": skip_count,
+        "run_count": run_count,
+        "stale_count": stale_count,
+        "estimated_model_calls": run_count * 3,
+        "units": planned_units,
+    }
+
+
+def _classify_failure(
+    run_result: dict[str, Any],
+    run_dir: Path,
+    passage: str,
+) -> tuple[str, list[dict[str, str]]]:
+    """Return ``('minor_only' | 'needs_rca', findings)``."""
+    status = run_result.get("status")
+    if status != "unresolved":
+        problems = run_result.get("problems") or [f"status={status}"]
+        findings = [
+            {"slide": "", "criterion": str(status or "program"), "severity": "major", "evidence": str(p)}
+            for p in problems
+        ]
+        return "needs_rca", findings
+
+    slides_path, selection_path = _find_slides_and_selection(run_dir, passage)
+    receipt_path = run_dir / "round1.semantic-eval.json"
+    if slides_path and selection_path and receipt_path.is_file():
+        findings = slide_eval.semantic_eval_findings(
+            slides_path, selection_path, receipt_path, allow_published_policy=True
+        )
+    else:
+        problems = run_result.get("problems") or ["unresolved without semantic eval receipt"]
+        findings = [
+            {"slide": "", "criterion": "program", "severity": "major", "evidence": str(p)}
+            for p in problems
+        ]
+
+    if findings and all(f.get("severity") == "minor" for f in findings):
+        return "minor_only", findings
+    return "needs_rca", findings
+
+
+def render_report(state: dict[str, Any]) -> str:
+    """Render deterministic failure/RCA markdown report."""
+    lines = [
+        f"# 系列單元投影片執行報告：{state['series']}",
+        "",
+        f"- 更新時間：`{state.get('updated_at', '')}`",
+    ]
+    units = state.get("units") or {}
+    passed_units = 0
+    issue_rows: list[str] = []
+    for uid in sorted(units):
+        u = units[uid]
+        recs = u.get("recordings") or {}
+        if recs and all(r.get("status") == "passed" for r in recs.values()):
+            passed_units += 1
+        for source_id, r in recs.items():
+            st = r.get("status")
+            if st == "passed":
+                continue
+            findings = r.get("findings") or []
+            severities = sorted({f.get("severity", "major") for f in findings}) or ["major"]
+            gate = r.get("gate") or "semantic_eval"
+            verbatim = "；".join(
+                f"{f.get('slide', '')} {f.get('criterion', '')}: {f.get('evidence', '')}".strip()
+                for f in findings
+            ) or str(r.get("error") or "")
+            issue_rows.append(
+                f"| {uid} | {source_id} | `{st}` | {gate} | `{','.join(severities)}` | "
+                f"{verbatim.replace('|', '/').replace(chr(10), ' ')} | `{r.get('run_dir', '')}` |"
+            )
+
+    lines.extend([
+        f"- 單元進度：**{passed_units} / {len(units)}** 全部通過",
+        "",
+    ])
+    if not issue_rows:
+        lines.append("所有單元錄音皆已通過，無失敗或待 RCA 項目。")
+    else:
+        lines.extend([
+            "## 未通過 / 待 RCA 清單",
+            "",
+            "| 單元 | 堂次 | 狀態 | 卡關處 | Severity | 評審／錯誤原文 | 資料夾路徑 |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+            *issue_rows,
+        ])
+    return "\n".join(lines) + "\n"
+
+
+def orchestrate(
+    config: dict[str, Any],
+    *,
+    run_root: Path | None = None,
+    data_dir: Path | None = None,
+    workers: int = 1,
+    do_run: bool = False,
+    do_stage: bool = False,
+    wait_on_quota: bool = False,
+    check_db: bool = False,
+    run_fn: Any = None,
+    stage_fn: Any = None,
+    sleep_fn: Any = time.sleep,
+) -> tuple[int, dict[str, Any]]:
+    """Execute plan -> optional run (<=3 workers, severity gate) -> optional stage -> report."""
+    if not isinstance(workers, int) or workers < 1 or workers > MAX_WORKERS:
+        raise ValueError(f"--workers must be between 1 and {MAX_WORKERS} (got {workers!r})")
+
+    plan = plan_series(config, run_root=run_root, check_db=check_db)
+    out_root = Path(plan["run_root"])
+    out_root.mkdir(parents=True, exist_ok=True)
+    resolved_data_dir = Path(data_dir or config.get("data_dir") or DATA_BASE_PATH).resolve()
+    state_path = out_root / "state.json"
+    state = _load_state(state_path, plan["series"])
+    state_lock = threading.Lock()
+
+    runner = run_fn or subunit_slides.run
+    stager = stage_fn or slide_preview.stage
+
+    # Sync plan results into state (preserving any prior metadata while updating current status)
+    for u in plan["units"]:
+        uid = u["unit_id"]
+        u_entry = state["units"].setdefault(uid, {"passage": u["passage"], "as_chapter": u["as_chapter"], "recordings": {}})
+        u_entry["passage"] = u["passage"]
+        u_entry["as_chapter"] = u["as_chapter"]
+        for r in u["recordings"]:
+            sid = r["source_id"]
+            if r["status"] == "passed":
+                u_entry["recordings"][sid] = {
+                    "status": "passed",
+                    "run_dir": r["passed_run_dir"],
+                    "receipt_sha256": r["receipt_sha256"],
+                    "unit_argument_sha256": r["unit_argument_sha256"],
+                    "decisions_sha256": r["decisions_sha256"],
+                }
+            else:
+                u_entry["recordings"][sid] = {
+                    "status": r["status"],
+                    "stale_reason": r["stale_reason"],
+                    "unit_argument_sha256": r["unit_argument_sha256"],
+                    "decisions_sha256": r["decisions_sha256"],
+                }
+
+    def save_state_locked() -> None:
+        state["updated_at"] = _now_iso()
+        _atomic_write_json(state_path, state)
+
+    def run_single_unit(u: dict[str, Any]) -> None:
+        uid = u["unit_id"]
+        for r in u["recordings"]:
+            if r["status"] == "passed":
+                continue
+            sid = r["source_id"]
+            rec_root = out_root / uid / r["rec_tag"]
+            attempt_1 = rec_root / "attempt-1"
+            prepared = (r["selection"], r["context"])
+
+            def invoke_with_quota(out_dir: Path, revise_from: Path | None = None) -> dict[str, Any]:
+                waits = 0
+                while True:
+                    try:
+                        return runner(
+                            resolved_data_dir,
+                            r["passage"],
+                            uid,
+                            out_dir,
+                            prepared=prepared,
+                            revise_from=revise_from,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        if failover.is_quota_error(exc) and wait_on_quota and waits < 24:
+                            waits += 1
+                            sleep_fn(failover.reset_seconds(str(exc)))
+                            continue
+                        raise
+
+            try:
+                res1 = invoke_with_quota(attempt_1)
+            except Exception as exc:  # noqa: BLE001
+                rec_state = {
+                    "status": "interrupted" if failover.is_quota_error(exc) else "needs_rca",
+                    "gate": "quota" if failover.is_quota_error(exc) else "exception",
+                    "error": str(exc),
+                    "run_dir": str(attempt_1),
+                    "unit_argument_sha256": r["unit_argument_sha256"],
+                    "decisions_sha256": r["decisions_sha256"],
+                }
+                with state_lock:
+                    state["units"][uid]["recordings"][sid] = rec_state
+                    save_state_locked()
+                continue
+
+            if res1.get("status") == "passed":
+                receipt_p = Path(res1["receipt"]) if res1.get("receipt") else (attempt_1 / "round1.semantic-eval.json")
+                rec_state = {
+                    "status": "passed",
+                    "run_dir": str(attempt_1),
+                    "receipt_sha256": chapter_exposition.file_sha256(receipt_p) if receipt_p.is_file() else None,
+                    "unit_argument_sha256": r["unit_argument_sha256"],
+                    "decisions_sha256": r["decisions_sha256"],
+                }
+            else:
+                route, findings = _classify_failure(res1, attempt_1, r["passage"])
+                if route == "minor_only":
+                    attempt_2 = rec_root / "attempt-2-revise"
+                    try:
+                        res2 = invoke_with_quota(attempt_2, revise_from=attempt_1)
+                    except Exception as exc:  # noqa: BLE001
+                        rec_state = {
+                            "status": "interrupted" if failover.is_quota_error(exc) else "needs_rca",
+                            "gate": "quota" if failover.is_quota_error(exc) else "exception",
+                            "error": str(exc),
+                            "run_dir": str(attempt_2),
+                            "unit_argument_sha256": r["unit_argument_sha256"],
+                            "decisions_sha256": r["decisions_sha256"],
+                        }
+                    else:
+                        if res2.get("status") == "passed":
+                            receipt_p = Path(res2["receipt"]) if res2.get("receipt") else (attempt_2 / "round1.semantic-eval.json")
+                            rec_state = {
+                                "status": "passed",
+                                "run_dir": str(attempt_2),
+                                "revised_from": str(attempt_1),
+                                "receipt_sha256": chapter_exposition.file_sha256(receipt_p) if receipt_p.is_file() else None,
+                                "unit_argument_sha256": r["unit_argument_sha256"],
+                                "decisions_sha256": r["decisions_sha256"],
+                            }
+                        else:
+                            _, findings2 = _classify_failure(res2, attempt_2, r["passage"])
+                            rec_state = {
+                                "status": "blocked",
+                                "gate": res2.get("status") or "semantic_eval",
+                                "run_dir": str(attempt_2),
+                                "revised_from": str(attempt_1),
+                                "findings": findings2,
+                                "unit_argument_sha256": r["unit_argument_sha256"],
+                                "decisions_sha256": r["decisions_sha256"],
+                            }
+                else:
+                    rec_state = {
+                        "status": "needs_rca",
+                        "gate": res1.get("status") or "semantic_eval",
+                        "run_dir": str(attempt_1),
+                        "findings": findings,
+                        "unit_argument_sha256": r["unit_argument_sha256"],
+                        "decisions_sha256": r["decisions_sha256"],
+                    }
+
+            with state_lock:
+                state["units"][uid]["recordings"][sid] = rec_state
+                save_state_locked()
+
+    if do_run:
+        units_to_run = [u for u in plan["units"] if any(r["status"] != "passed" for r in u["recordings"])]
+        if workers == 1 or len(units_to_run) <= 1:
+            for u in units_to_run:
+                run_single_unit(u)
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(run_single_unit, units_to_run))
+
+    # Stage all-or-nothing on main thread
+    if do_stage:
+        for u in plan["units"]:
+            uid = u["unit_id"]
+            u_state = state["units"][uid]
+            rec_map = u_state["recordings"]
+            ordered_dirs = []
+            all_passed = True
+            for r in u["recordings"]:
+                rec_info = rec_map.get(r["source_id"]) or {}
+                if rec_info.get("status") != "passed" or not rec_info.get("run_dir"):
+                    all_passed = False
+                    break
+                ordered_dirs.append(Path(rec_info["run_dir"]))
+            if not all_passed or not ordered_dirs:
+                continue
+            as_ch = u["as_chapter"] if u["as_chapter"] != u["passage"] else None
+            try:
+                staged = stager(resolved_data_dir, u["passage"], uid, ordered_dirs, as_chapter=as_ch)
+            except Exception as exc:  # noqa: BLE001
+                u_state["preview"] = {"status": "stage_blocked", "error": str(exc)}
+            else:
+                u_state["preview"] = staged
+
+    save_state_locked()
+    report_path = out_root / "report.md"
+    report_path.write_text(render_report(state), encoding="utf-8")
+
+    all_ok = all(
+        r.get("status") == "passed"
+        for u in state["units"].values()
+        for r in (u.get("recordings") or {}).values()
+    )
+    summary = {
+        "series": plan["series"],
+        "mode": "run" if do_run else ("stage" if do_stage else "plan"),
+        "workers": workers,
+        "run_root": str(out_root),
+        "state_path": str(state_path),
+        "report_path": str(report_path),
+        "unit_count": plan["unit_count"],
+        "skip_count": plan["skip_count"],
+        "run_count": plan["run_count"],
+        "stale_count": plan["stale_count"],
+        "estimated_model_calls": plan["estimated_model_calls"],
+        "all_passed": all_ok,
+    }
+    return (0 if all_ok else 1), summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Series unit listening slides orchestrator")
+    parser.add_argument("--config", type=Path, default=None, help="Path to series slides config JSON")
+    parser.add_argument("--series-dir", type=Path, default=None, help="Series directory under unit_argument_series (no config file needed)")
+    parser.add_argument("--run-root", type=Path, default=None, help="Override orchestrator run directory")
+    parser.add_argument("--data-dir", type=Path, default=None, help="Override DATA_BASE_PATH")
+    parser.add_argument("--run", dest="do_run", action="store_true", help="Execute generation/review for pending units")
+    parser.add_argument("--stage", dest="do_stage", action="store_true", help="Stage passed units into preview area")
+    parser.add_argument("--workers", type=int, default=1, help=f"Parallel unit workers (1..{MAX_WORKERS})")
+    parser.add_argument("--wait-on-quota", action="store_true", help="Sleep until quota reset on rate-limit errors")
+    parser.add_argument("--check-db", action="store_true", help="Verify local unit-argument.json matches DB change_set")
+    args = parser.parse_args(argv)
+
+    if args.config is not None:
+        config = json.loads(args.config.read_text(encoding="utf-8"))
+    elif args.series_dir is not None:
+        series_dir = args.series_dir.resolve()
+        default_cfg = series_dir / "slides-config.json"
+        if default_cfg.is_file():
+            config = json.loads(default_cfg.read_text(encoding="utf-8"))
+        else:
+            config = {"series": series_dir.name, "series_dir": str(series_dir)}
+    else:
+        parser.error("Provide --series-dir or --config")
+    rc, summary = orchestrate(
+        config,
+        run_root=args.run_root,
+        data_dir=args.data_dir,
+        workers=args.workers,
+        do_run=args.do_run,
+        do_stage=args.do_stage,
+        wait_on_quota=args.wait_on_quota,
+        check_db=args.check_db,
+    )
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

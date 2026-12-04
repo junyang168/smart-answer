@@ -83,6 +83,19 @@ class ScriptDelta:
         s = time % 60
         return f'{h:02}:{m:02}:{s:02}'
 
+    def _timeline_item(self, index):
+        # JSON preserves numeric IDs, while Editor controls submit strings.
+        # Match their literal IDs without rewriting saved rows or timestamps.
+        if getattr(self, '_timeline_key_source', None) is not self.timelineDictionary:
+            normalized = {}
+            for key, value in self.timelineDictionary.items():
+                if str(key) in normalized:
+                    raise ValueError('Ambiguous timeline index')
+                normalized[str(key)] = value
+            self._timeline_key_source = self.timelineDictionary
+            self._timeline_key_lookup = normalized
+        return self._timeline_key_lookup[str(index)]
+
     def add_timeline(self, paragraphs):
         # Headings have no timeline entry and cannot anchor the following row.
         # Filter them before selecting neighbours, as we already do comments.
@@ -93,7 +106,7 @@ class ScriptDelta:
         for i in range(0, len(paragraphs)):
             para = paragraphs[i]
             if para.get('end_index'):
-                start_item = self.timelineDictionary[  para['index'] ] 
+                start_item = self._timeline_item(para['index'])
                 if start_item:
                     para['start_index'] = start_item['index']
                     para['start_time'] = self.calcuateTime(start_item['index'], start_item['start'])
@@ -103,15 +116,15 @@ class ScriptDelta:
                     para['start_index'] = '0'
                     para['start_time'] = 0                    
 
-                this_timeline = self.timelineDictionary[ para['end_index'] ]
+                this_timeline = self._timeline_item(para['end_index'])
                 if this_timeline:
                     para['end_time'] = self.calcuateTime(this_timeline['index'], this_timeline['end'])
                 else:
                     para['end_time'] = 9999999999
             else:
-                timelineItem = self.timelineDictionary[  paragraphs[i-1]['index'] ] if i > 0 else None
+                timelineItem = self._timeline_item(paragraphs[i-1]['index']) if i > 0 else None
                 if timelineItem:
-                    start_item =  self.timelineDictionary[timelineItem['next_item']]
+                    start_item =  self._timeline_item(timelineItem['next_item'])
                     para['start_index'] = start_item['index']
                     para['start_time'] = self.calcuateTime( start_item['index'] , start_item['start'])
                     para['start_timeline'] = self.formatTime(para['start_time'])
@@ -120,7 +133,7 @@ class ScriptDelta:
                     para['start_index'] = '0'
                     para['start_time'] = 0
 
-                this_timeline = self.timelineDictionary[ para['index'] ]
+                this_timeline = self._timeline_item(para['index'])
                 if this_timeline: 
                     para['end_time'] = self.calcuateTime( this_timeline['index'], this_timeline['end']);
                 else:

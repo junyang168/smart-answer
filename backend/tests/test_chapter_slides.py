@@ -242,6 +242,35 @@ def test_without_speech_recognition_times_stay_as_they_were(tmp_path):
     assert convert(42.0) == 42.0
 
 
+def test_retimer_does_not_jump_across_soft_deletion_or_overshoot_last_segment_end(tmp_path):
+    """长段软删除前后出现重复短语时，对齐不得跳过删除区；末段带 end_time 时不得外推超出录音结尾。"""
+    from backend.pipeline.original_audio_index import retimer
+
+    (tmp_path / "script").mkdir()
+    (tmp_path / "script_published").mkdir()
+    (tmp_path / "script" / "L2.json").write_text(json.dumps({"entries": [
+        {"index": 1, "start_ms": 0, "end_ms": 10000, "text": "前面保留句子甲乙丙丁戊己"},
+        {"index": 2, "start_ms": 10000, "end_ms": 110000, "text": "这是一段很长的软删除故事内容"},
+        {"index": 3, "start_ms": 110000, "end_ms": 120000, "text": "甲乙丙丁戊己后面保留句子"},
+    ]}, ensure_ascii=False), encoding="utf-8")
+    raw_para = "前面保留句子，甲乙丙丁戊己。~~这是一段很长的软删除故事内容。~~甲乙丙丁戊己，后面保留句子。"
+    (tmp_path / "script_published" / "L2.json").write_text(json.dumps({
+        "script": [{"index": 1, "start_index": 1, "end_index": 3, "start_time": 0, "end_time": 120, "text": raw_para}]
+    }, ensure_ascii=False), encoding="utf-8")
+    # Sermons.load() strips ~~...~~ into a newline.
+    stripped = "前面保留句子，甲乙丙丁戊己。\n甲乙丙丁戊己，后面保留句子。"
+    sermon = {"transcript_id": "L2", "segments": [
+        {"index": 1, "text": stripped, "start_index": 1, "end_index": 3, "start_time": 0, "end_time": 120},
+    ]}
+
+    convert = retimer(sermon, tmp_path)
+    # First "甲乙丙丁戊己" (around char 7 of 29 -> coarse ~29s) must stay before the deletion (<= 10s), not jump to 110s.
+    first_coarse = 120 * 7 / len(stripped)
+    assert convert(first_coarse) < 15.0
+    # End of the last segment (120s) must stay near 120s, never extrapolate past the recording duration.
+    assert 115.0 <= convert(120.0) <= 122.0
+
+
 def test_the_older_cuv_spelling_of_the_johannine_letters_is_read():
     from backend.api.scripture import reference_slugs
 
@@ -527,7 +556,7 @@ def test_inline_note_tracks_its_verse_when_displayed_range_is_split(tmp_path):
 def test_runtime_model_packet_contains_resolved_owner_golden_with_source(monkeypatch):
     from backend.pipeline import chapter_slide_cases as cases
     owner={'kind':'not_before','at':'S9999','pattern':'答案','source_text':chapter_slides.sentences(KEPT)[1]['text'],'why':'答案不能跟問題一起提前出現'}
-    monkeypatch.setattr(cases,'cases_for',lambda lecture:[owner])
+    monkeypatch.setattr(cases,'cases_for',lambda lecture, **_:[owner])
     decisions={'pieces':KEPT,'decisions':[{'id':p['id'],'keep':True} for p in KEPT]}
     context={'schema_version':'chapter-slide-outline-context.v1','groups':[],'claims':[]}
     packet=chapter_slides.user_prompt('L',decisions,context)
@@ -542,7 +571,7 @@ def test_runtime_model_packet_contains_resolved_owner_golden_with_source(monkeyp
 def test_owner_packet_does_not_silently_reuse_missing_source_anchor(monkeypatch):
     from backend.pipeline import chapter_slide_cases as cases
     import pytest
-    monkeypatch.setattr(cases,'cases_for',lambda lecture:[{'kind':'point','at':'S0001','source_text':'本講沒有這句','pattern':'答案','why':'old case'}])
+    monkeypatch.setattr(cases,'cases_for',lambda lecture, **_:[{'kind':'point','at':'S0001','source_text':'本講沒有這句','pattern':'答案','why':'old case'}])
     decisions={'pieces':KEPT,'decisions':[{'id':p['id'],'keep':True} for p in KEPT]}
     with pytest.raises(ValueError,match='missing or ambiguous'):
         chapter_slides.user_prompt('L',decisions,{'schema_version':'chapter-slide-outline-context.v1','groups':[],'claims':[]})

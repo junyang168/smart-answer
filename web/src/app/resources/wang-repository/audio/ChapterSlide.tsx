@@ -58,6 +58,10 @@ type SlideDiagram = {
   title: string;
   sha256: string;
   image_src: string;
+  media_type?: "image/svg+xml" | "image/png";
+  width?: number;
+  height?: number;
+  alt?: string;
   layout?: "covenants" | "overlap" | "literary_structure" | "overview";
   labels?: string[];
 };
@@ -217,7 +221,24 @@ function Verse({
 const diagramBox = "rounded-lg border border-slate-600 bg-slate-900/60 p-2 [@media(max-width:389px)]:p-1";
 const diagramHeading = "font-semibold text-amber-200";
 
+function isPngDiagram(diagram: SlideDiagram): boolean {
+  if (diagram.media_type === "image/png") return true;
+  return (
+    diagram.image_src.startsWith("/api/public/original-audio/diagrams/") ||
+    diagram.image_src.startsWith("/web/slide-diagrams/")
+  );
+}
+
 function Diagram({ diagram }: { diagram: SlideDiagram }) {
+  const [zoomed, setZoomed] = useState(false);
+  useEffect(() => {
+    if (!zoomed) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setZoomed(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoomed]);
   const text = diagram.labels ?? [];
   let content;
   switch (diagram.layout) {
@@ -288,12 +309,63 @@ function Diagram({ diagram }: { diagram: SlideDiagram }) {
         </>
       );
       break;
-    default:
-      if (!diagram.image_src.startsWith("data:image/svg+xml;base64,")) return null;
+    default: {
+      const png = isPngDiagram(diagram);
+      const svg = diagram.image_src.startsWith("data:image/svg+xml;base64,");
+      if (!png && !svg) return null;
+      const altText = diagram.alt || diagram.title;
       content = (
-        // eslint-disable-next-line @next/next/no-img-element -- Verified SVG in image mode.
-        <img src={diagram.image_src} alt={diagram.title} className="mx-auto block max-h-[45dvh] w-full object-contain invert hue-rotate-180 mix-blend-screen max-sm:max-h-[min(45dvh,max(0px,calc(100cqh_-_7rem)))]" />
+        <>
+          <button
+            type="button"
+            onClick={() => setZoomed(true)}
+            aria-label={`放大結構圖：${diagram.title}`}
+            className="group relative block w-full cursor-zoom-in rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element -- Verified PNG or SVG diagram. */}
+            <img
+              src={diagram.image_src}
+              alt={altText}
+              className={
+                png
+                  ? "mx-auto block max-h-[45dvh] w-full rounded-lg border border-slate-700/60 bg-slate-900/40 object-contain max-sm:max-h-[min(45dvh,max(0px,calc(100cqh_-_7rem)))]"
+                  : "mx-auto block max-h-[45dvh] w-full object-contain invert hue-rotate-180 mix-blend-screen max-sm:max-h-[min(45dvh,max(0px,calc(100cqh_-_7rem)))]"
+              }
+            />
+          </button>
+          {zoomed && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={diagram.title}
+              onClick={() => setZoomed(false)}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-4 backdrop-blur-sm"
+            >
+              <div className="relative max-h-[92dvh] max-w-[95vw]" onClick={(e) => e.stopPropagation()}>
+                {/* eslint-disable-next-line @next/next/no-img-element -- Fullscreen diagram lightbox. */}
+                <img
+                  src={diagram.image_src}
+                  alt={altText}
+                  className={
+                    png
+                      ? "max-h-[88dvh] max-w-[92vw] rounded-xl border border-slate-700 bg-slate-950 object-contain shadow-2xl"
+                      : "max-h-[88dvh] max-w-[92vw] object-contain invert hue-rotate-180"
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={() => setZoomed(false)}
+                  aria-label="關閉放大檢視"
+                  className="absolute right-2 top-2 rounded-full bg-slate-900/85 px-3 py-1 text-xs font-medium text-slate-200 ring-1 ring-slate-600 hover:bg-slate-800"
+                >
+                  關閉
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       );
+    }
   }
   return (
     <figure aria-label={diagram.title} className={[
@@ -335,17 +407,37 @@ export default function ChapterSlide({
   // 同一段經文再念一次，只留最近的那一次。
   const shown = [...current].reverse().filter((item, index, all) =>
     all.findIndex((other) => other.scripture === item.scripture) === index);
+  const hasDiagram = Boolean(currentDiagram);
+  const hasVerse = shown.length > 0;
+  const hasSecondary = hasDiagram || hasVerse;
+  const latestVerseAt = shown[0]?.at ?? -1;
+  const defaultSecondary: "diagram" | "verse" =
+    hasDiagram && hasVerse
+      ? (latestVerseAt > currentDiagram!.at ? "verse" : "diagram")
+      : hasDiagram
+        ? "diagram"
+        : "verse";
+  const [secondaryOverride, setSecondaryOverride] = useState<{
+    key: string;
+    tab: "diagram" | "verse";
+  } | null>(null);
+  const secondaryKey = `${slide.at}:${currentDiagram?.sha256 ?? ""}:${latestVerseAt}`;
+  const activeSecondary: "diagram" | "verse" =
+    secondaryOverride && secondaryOverride.key === secondaryKey
+      ? secondaryOverride.tab
+      : defaultSecondary;
+  const showingDiagram = hasDiagram && activeSecondary === "diagram";
   // 他在讲解、没在念经文时，新出一条要点就把它转进视野。
   const newestPoint = useRef<HTMLLIElement | null>(null);
   const slidePanel = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const frame = slidePanel.current?.closest<HTMLElement>("[data-slide-scroll]");
-    if (currentDiagram && frame) frame.scrollTop = 0;
-  }, [currentDiagram]);
+    if (showingDiagram && frame) frame.scrollTop = 0;
+  }, [showingDiagram, currentDiagram]);
   useEffect(() => {
     if (!activePoint || !newestPoint.current) return;
     const point = newestPoint.current;
-    if (!currentDiagram) {
+    if (!showingDiagram) {
       bringIntoView(point, { yieldToReading: true });
       return;
     }
@@ -360,26 +452,31 @@ export default function ChapterSlide({
         column.scrollTop += pointBounds.bottom - windowBounds.bottom;
       }
     }
-  }, [activePoint, currentDiagram, slide.at]);
+  }, [activePoint, showingDiagram, slide.at]);
   return (
-    <section ref={slidePanel} className={`flex ${className} flex-col gap-5 rounded-xl bg-slate-950 px-5 py-5 text-slate-100 shadow-inner sm:px-7 sm:py-6 lg:gap-8 lg:px-12 lg:py-10 ${currentDiagram
+    <section ref={slidePanel} className={`flex ${className} flex-col gap-5 rounded-xl bg-slate-950 px-5 py-5 text-slate-100 shadow-inner sm:px-7 sm:py-6 lg:gap-8 lg:px-12 lg:py-10 ${showingDiagram
       ? "max-sm:gap-3 max-sm:p-3 [@media(max-width:374px)_and_(max-height:620px)]:p-2" : ""}`}>
-      <div className={currentDiagram
-        ? "grid items-start gap-1 max-sm:sticky max-sm:top-0 max-sm:z-10 max-sm:bg-slate-950 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-5 lg:gap-8"
+      <div className={hasSecondary
+        ? [
+            "grid items-start sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-5 lg:gap-8",
+            showingDiagram
+              ? "gap-1 max-sm:sticky max-sm:top-0 max-sm:z-10 max-sm:bg-slate-950"
+              : "gap-4",
+          ].join(" ")
         : undefined}>
-        <header className={currentDiagram ? "min-w-0" : undefined}>
+        <header className={hasSecondary ? "min-w-0" : undefined}>
           <h2 className={["font-serif font-semibold leading-snug text-white sm:text-2xl lg:text-4xl",
-            currentDiagram ? "text-base" : "text-xl",
-            currentDiagram?.layout === "literary_structure" ? "[@media(max-width:374px)_and_(max-height:620px)]:sr-only" : "",
+            showingDiagram ? "text-base" : "text-xl",
+            showingDiagram && currentDiagram?.layout === "literary_structure" ? "[@media(max-width:374px)_and_(max-height:620px)]:sr-only" : "",
           ].join(" ")}>{slide.title}</h2>
-          {(currentDiagram || points.length > 0) && (
-            <ol data-diagram-points={currentDiagram ? "" : undefined}
-              tabIndex={currentDiagram ? 0 : undefined}
-              aria-label={currentDiagram ? "講道要點" : undefined}
-              className={currentDiagram
+          {(showingDiagram || points.length > 0) && (
+            <ol data-diagram-points={showingDiagram ? "" : undefined}
+              tabIndex={showingDiagram ? 0 : undefined}
+              aria-label={showingDiagram ? "講道要點" : undefined}
+              className={showingDiagram
                 ? [
                     "mt-1 space-y-1 text-sm leading-snug max-sm:h-[min(4.5rem,21cqh)] max-sm:overflow-y-auto max-sm:overscroll-contain motion-safe:max-sm:scroll-smooth sm:mt-3 sm:space-y-2 sm:text-[1.05rem] sm:leading-relaxed lg:text-2xl",
-                    currentDiagram.layout === "literary_structure" ? "[@media(max-width:374px)_and_(max-height:620px)]:h-9" : "",
+                    currentDiagram?.layout === "literary_structure" ? "[@media(max-width:374px)_and_(max-height:620px)]:h-9" : "",
                   ].join(" ")
                 : "mt-4 space-y-2.5 text-[1.05rem] leading-relaxed lg:mt-6 lg:space-y-4 lg:text-2xl"}>
               {points.map((point, index) => (
@@ -388,11 +485,11 @@ export default function ChapterSlide({
                   ref={point === activePoint ? newestPoint : undefined}
                   aria-current={point === activePoint ? "true" : undefined}
                   className={["flex gap-3", point === activePoint || slide.overview ? "text-white" : "text-slate-400",
-                    currentDiagram && point.at > seconds ? "max-sm:hidden" : "",
+                    showingDiagram && point.at > seconds ? "max-sm:hidden" : "",
                   ].join(" ")}
                 >
                   <span className={["w-4 shrink-0 text-right font-mono text-sm text-amber-400/80 lg:w-6 lg:text-lg lg:leading-[2.25rem]",
-                    currentDiagram ? "sm:leading-[1.75rem]" : "leading-[1.75rem]",
+                    showingDiagram ? "sm:leading-[1.75rem]" : "leading-[1.75rem]",
                   ].join(" ")}>
                     {index + 1}
                   </span>
@@ -402,23 +499,60 @@ export default function ChapterSlide({
             </ol>
           )}
         </header>
-        {currentDiagram && <Diagram key={currentDiagram.sha256} diagram={currentDiagram} />}
+        {hasSecondary && (
+          <div className="min-w-0 space-y-2">
+            {hasDiagram && hasVerse && (
+              <div role="tablist" aria-label="輔助顯示切換" className="flex justify-end">
+                <div className="inline-flex rounded-full bg-slate-900 p-0.5 text-xs ring-1 ring-slate-700/80">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeSecondary === "diagram"}
+                    onClick={() => setSecondaryOverride({ key: secondaryKey, tab: "diagram" })}
+                    className={`rounded-full px-2.5 py-0.5 font-medium transition ${
+                      activeSecondary === "diagram"
+                        ? "bg-amber-300/20 text-amber-200"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    結構圖
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeSecondary === "verse"}
+                    onClick={() => setSecondaryOverride({ key: secondaryKey, tab: "verse" })}
+                    className={`rounded-full px-2.5 py-0.5 font-medium transition ${
+                      activeSecondary === "verse"
+                        ? "bg-amber-300/20 text-amber-200"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    經文
+                  </button>
+                </div>
+              </div>
+            )}
+            {showingDiagram && currentDiagram ? (
+              <Diagram key={currentDiagram.sha256} diagram={currentDiagram} />
+            ) : (
+              <div className="flex flex-col gap-3">
+                {shown.map((item, index) => (
+                  <Verse
+                    key={`${item.at}-${item.scripture}`}
+                    slug={item.scripture}
+                    label={item.label}
+                    latest={index === 0}
+                    notes={(slide.inline_notes ?? []).filter((note) =>
+                      note.scripture === item.scripture && note.at < clipEnd && note.at <= seconds)}
+                    sentence={index === 0 ? sentence : undefined}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
-      {shown.length > 0 && (
-        <div className="flex flex-col gap-3">
-          {shown.map((item, index) => (
-            <Verse
-              key={`${item.at}-${item.scripture}`}
-              slug={item.scripture}
-              label={item.label}
-              latest={index === 0}
-              notes={(slide.inline_notes ?? []).filter((note) =>
-                note.scripture === item.scripture && note.at < clipEnd && note.at <= seconds)}
-              sentence={index === 0 ? sentence : undefined}
-            />
-          ))}
-        </div>
-      )}
       <p className="mt-auto text-right text-[0.65rem] tracking-[0.15em] text-slate-600">要點為編輯整理，非原話</p>
     </section>
   );

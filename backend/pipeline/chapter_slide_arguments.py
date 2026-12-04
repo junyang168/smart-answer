@@ -34,6 +34,8 @@ claims 用來辨認這些關係；以 source 為準。找出教授怎樣用一�
 也留意論證層只記了例子、但教授接著說出用途的情形。重述只留一次，例子的非必要細節不用列。
 {EXPLICIT_PREMISE_RULE}
 觀眾的話可作他所回應的問題或立場，不可當成教授自己的主張。
+教授對對方或聽眾的評語（例如「你們只是死念聖經，根本不會念」），若沒有另外給經文或推理，不是承重推論，不要列入；
+這和論證層一致：只評論、不給經文或推理的批評，不建節點。
 每條寫清 reason、inference（理由如何支持結論）及 conclusion，並列出最少的原文句號。
 conclusion_sentence 是實際支持結論的原文句，不是提問或引介句；
 source_sentences 可包括理由、關係和結論所在的多句。缺乏本子單元原文支持就省略。
@@ -58,9 +60,28 @@ def _content_lines(source: list[dict]) -> list[dict]:
 
 
 def validate(routes: list[dict], source: list[dict]) -> list[dict]:
-    source_ids = {line["id"] for line in _content_lines(source)}
+    lines = _content_lines(source)
+    source_ids = {line["id"] for line in lines}
     if not isinstance(routes, list):
         raise ValueError("Argument plan must contain a list of inferences")
+    # The planner sometimes writes the sentence text itself where its ID belongs (U13/U15).
+    # An exact, unique match to one source line is the same sentence; the plan is internal data.
+    by_text: dict[str, list[str]] = {}
+    for line in lines:
+        by_text.setdefault(line["text"], []).append(line["id"])
+
+    def resolve_sid(value: Any) -> Any:
+        if isinstance(value, str) and value not in source_ids and len(by_text.get(value, [])) == 1:
+            return by_text[value][0]
+        return value
+
+    routes = [({**route,
+                "conclusion_sentence": resolve_sid(route["conclusion_sentence"]),
+                "source_sentences": ([resolve_sid(s) for s in route["source_sentences"]]
+                                     if isinstance(route.get("source_sentences"), list)
+                                     else route.get("source_sentences"))}
+               if isinstance(route, dict) and "conclusion_sentence" in route else route)
+              for route in routes]
     validated = []
     seen = set()
     for index, route in enumerate(routes, 1):
@@ -104,6 +125,11 @@ def review_requirements(context: dict, source: list[dict], slides: list[dict]) -
                     set(anchor["sentences"]) & content_ids
                     for anchor in step.get("anchors", []) if anchor.get("fragment_id"))
     indices = {slide["first"]: i for i, slide in enumerate(slides)}
+    # Series unit outlines (#637): branches of the argument tree start where
+    # argument_cases say; each branch is checked there on its own slide.
+    branch_texts = {case["source_text"] for case in context.get("argument_cases", [])
+                    if case.get("kind") == "branch_start"}
+    branch_starts = sorted(line["id"] for line in source if line.get("text") in branch_texts)
     for route in validate(context.get(PLAN_KEY, []), source):
         locations = {}
         for sid in route["source_sentences"]:
@@ -112,6 +138,15 @@ def review_requirements(context: dict, source: list[dict], slides: list[dict]) -
                 raise ValueError(f"{route['id']} has no unique slide for {sid}")
             locations[sid] = containing[0]
         conclusion = locations[route["conclusion_sentence"]]
+        sources = sorted(route["source_sentences"])
+        crossed = [sid for sid in branch_starts if sources[0] < sid <= sources[-1]]
+        if len(crossed) >= 2 and any(abs(indices[at] - indices[conclusion]) > 1 for at in locations.values()):
+            # A summary over several branches (U03 S0065: 「馬太記載三個對耶穌反應的插曲」
+            # over the three reactions, each on its own slide). The branches are checked
+            # where they start; this inference is read where he draws it together.
+            locations = {sid: at for sid, at in locations.items()
+                         if abs(indices[at] - indices[conclusion]) <= 1}
+            route = {**route, "summarizes_branches": True}
         planned = set(locations)
         repeated_points = []
         for slide in slides:
@@ -229,8 +264,13 @@ def binding_schema(routes: list[dict]) -> dict:
     }}
 
 
-def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dict], *, recover_repeats=False) -> list[dict]:
-    """Check that every inference maps to existing points in its source slides."""
+def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dict], *, recover_repeats=False,
+                spread_ok=False) -> list[dict]:
+    """Check that every inference maps to existing points in its source slides.
+
+    A unit is one continuous argument; its premises may sit on slides far apart (U11: five slides
+    of Aramaic evidence before the conclusion), so `spread_ok` drops the adjacent-slides rule.
+    The points must still exist on the slides they cite and reach the conclusion's slide."""
     points = {point["sentence"]: slide["first"] for slide in slides for point in slide["points"]}
     order = {slide["first"]: i for i, slide in enumerate(slides)}
     expected = {route["id"]: route for route in requirements}
@@ -245,6 +285,8 @@ def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dic
             raise ValueError("Duplicate or unknown generated argument binding")
         route = expected[route_id]
         allowed = set(route["source_slides"].values())
+        if route.get("summarizes_branches") and isinstance(anchors, list):
+            anchors = [sid for sid in anchors if points.get(sid) in allowed]
         confirmed = set(route.get("confirmed_repeat_points", []))
         if confirmed and isinstance(anchors, list) and all(isinstance(sid, str) for sid in anchors):
             previous = points[next(iter(confirmed))]
@@ -258,7 +300,7 @@ def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dic
                 or not any(points[sid] == route["conclusion_slide"] for sid in anchors)):
             raise ValueError(f"{route_id} must cite existing points in its source slides, including its conclusion slide")
         bound_order = [order[points[sid]] for sid in anchors]
-        if max(bound_order) - min(bound_order) > 1:
+        if max(bound_order) - min(bound_order) > 1 and not spread_ok:
             local_repeats = {points[sid] for sid in anchors if sid in route.get("repeated_evidence_points", [])}
             if not recover_repeats or len(local_repeats) != 1:
                 raise ValueError(f"{route_id} must be readable on one slide or two adjacent slides")

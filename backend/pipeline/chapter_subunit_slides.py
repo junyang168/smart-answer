@@ -29,7 +29,7 @@ import shutil
 from pathlib import Path
 
 from backend.pipeline import chapter_exposition, chapter_slide_arguments, chapter_slide_diagram_timing, chapter_slide_eval, chapter_slide_point_timing, chapter_slides
-from backend.pipeline.chapter_material import CHAPTERS
+from backend.pipeline.chapter_material import CHAPTERS, resolve_chapter
 
 SLIDE_MODEL = "gpt-6.1-sol"
 REVIEW_MODEL = "claude-opus-5-5"
@@ -72,20 +72,51 @@ def subunit_selection(plan: dict, passage: str, sub_id: str) -> tuple[str, dict]
     return entry["lecture"], selection
 
 
-def _client(model: str, calls: Path):
+def _client(model: str, calls: Path, *, allowed: int = 1):
     from backend.pipeline.chapter_slide_claims import RecordedClient
-    return RecordedClient(chapter_exposition.chapter_client(model), calls, once=True)
+    return RecordedClient(chapter_exposition.chapter_client(model), calls, once=True, allowed=allowed)
 
 
-def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn,
-        opus_api_spend_root: Path | None = None) -> dict:
-    """Generate and review one sub-unit's slides in `out`; returns the outcome."""
-    from backend.pipeline.chapter_slide_claims import compile_instance_context
+def revision_request(previous: Path, passage: str) -> str:
+    """The one revision round of a unit that the independent review stopped.
 
-    chapter = CHAPTERS[passage]
-    plan = json.loads(plan_path(data_root, passage).read_text())
-    lecture, selection = subunit_selection(plan, passage, sub_id)
-    entry = next(e for e in plan["inputs"] if e["lecture"] == lecture)
+    The writer gets its own answer and the review's findings and changes only what they name;
+    the original run directory, its receipt and its verdict stay as they are. The revision is
+    written and fully reviewed again in a new directory (one review per revision)."""
+    answers = sorted((previous / "calls").glob("*/answer.json"), key=lambda p: (p.stat().st_mtime, str(p)))
+    if not 1 <= len(answers) <= 1 + chapter_slides.SUBUNIT_REPAIRS:
+        raise ValueError("The previous run must hold a recorded writer answer")
+    latest_answer = answers[-1]
+    slides_path = next(p for p in sorted((previous / "data" / "chapter_slides" / passage).glob("*.json"))
+                       if p.name.count(".") == 1)
+    selection_path = previous / "data" / "chapter_exposition" / passage / slides_path.name
+    found = chapter_slide_eval.semantic_eval_problems(
+        slides_path, selection_path, previous / "round1.semantic-eval.json", allow_published_policy=True)
+    if not found:
+        raise ValueError("The previous run passed; there is nothing to revise")
+    return ("\n\n上一份投影片（JSON）：\n" + latest_answer.read_text(encoding="utf-8")
+            + "\n\n獨立評審與程式核對指出下面的意見。請整份交回，只改這些意見指出的地方，其他照舊；"
+              "意見與原文不符時保留原樣：\n" + "\n".join(f"- {line}" for line in found))
+
+
+def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
+        opus_api_spend_root: Path | None = None, prepared: tuple[dict, dict] | None = None,
+        revise_from: Path | None = None, review_model: str = REVIEW_MODEL) -> dict:
+    """Generate and review one sub-unit's slides in `out`."""
+    from backend.pipeline.chapter_slide_claims import compile_instance_context, validate_context
+
+    chapter = resolve_chapter(passage)
+    if prepared is None:
+        plan = json.loads(plan_path(data_root, passage).read_text())
+        lecture, selection = subunit_selection(plan, passage, sub_id)
+        entry = next(e for e in plan["inputs"] if e["lecture"] == lecture)
+    else:
+        selection, prepared_context = prepared
+        lecture = selection["lecture"]
+        if selection["subunit"]["id"] != sub_id or selection["passage"] != passage:
+            raise ValueError("Prepared selection belongs to a different sub-unit")
+        if prepared_context.get("scope") != "subunit":
+            raise ValueError("Prepared context requires subunit scope")
     data = out / "data"
     selection_path = chapter_exposition.record_path(data, passage, lecture)
     selection_path.parent.mkdir(parents=True, exist_ok=True)
@@ -93,10 +124,28 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn,
         selection_path.write_text(json.dumps(selection, ensure_ascii=False, indent=1))
     elif json.loads(selection_path.read_text()) != selection:
         raise ValueError(f"{out} holds a different selection for {sub_id}; use a new directory")
+    if prepared is not None:
+        validate_context(prepared_context, passage, lecture, selection,
+                         chapter_exposition.file_sha256(selection_path))
     context_path = out / "claims-context.json"
+    revision = None
+    if revise_from is not None:
+        # Same outline, plan and diagram spans as the run being revised; only the slides are rewritten.
+        revision = revision_request(revise_from, passage)
+        if not context_path.exists():
+            shutil.copy2(revise_from / "claims-context.json", context_path)
     slides_path = chapter_slides.record_path(data, passage, lecture)
     if context_path.exists():
         context = json.loads(context_path.read_text())
+        if prepared is not None:
+            ignored = {chapter_slide_arguments.PLAN_KEY}
+            if "diagram_spans" not in prepared_context:
+                ignored.add("diagram_spans")
+            original = {k: v for k, v in context.items() if k not in ignored}
+            if original != prepared_context:
+                raise ValueError(f"{out} holds a different outline for {sub_id}")
+    elif prepared is not None:
+        context = dict(prepared_context)
     else:
         context = compile_instance_context(passage, lecture, data_base_dir=data, conn=conn,
                                            change_set_id=entry["changeset"])
@@ -116,8 +165,9 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn,
         temp.write_text(json.dumps(context, ensure_ascii=False, indent=1))
         temp.replace(context_path)
     if not slides_path.exists():
-        client = _client(SLIDE_MODEL, out / "calls")
-        made = chapter_slides.decide(chapter, lecture, data_base_dir=data, client=client, force=True, claim_context=context)
+        client = _client(SLIDE_MODEL, out / "calls", allowed=1 + chapter_slides.SUBUNIT_REPAIRS)
+        made = chapter_slides.decide(chapter, lecture, data_base_dir=data, client=client, force=True,
+                                     claim_context=context, revision=revision)
         if made["status"] != "saved":
             return {"sub_unit": sub_id, "status": "generation_rejected", "problems": made.get("problems")}
     transport = ".opus-api" if opus_api_spend_root is not None else ""
@@ -127,12 +177,29 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn,
         if diagram_problems:
             return {"sub_unit": sub_id, "status": "unresolved", "rounds": 0, "problems": diagram_problems}
         chapter_slide_point_timing.prepare_record(slides_path, selection_path, out / "point-timing")
-        chapter_slide_eval.run_semantic_eval(slides_path, selection_path, receipt, REVIEW_MODEL,
+        chapter_slide_eval.run_semantic_eval(slides_path, selection_path, receipt, review_model,
                                              opus_api_spend_root=opus_api_spend_root)
     problems = chapter_slide_eval.semantic_eval_problems(slides_path, selection_path, receipt)
     if problems:
         return {"sub_unit": sub_id, "status": "unresolved", "rounds": 0, "problems": problems}
-    return {"sub_unit": sub_id, "status": "passed", "rounds": 0, "receipt": str(receipt)}
+    return {"sub_unit": sub_id, "status": "passed", "rounds": 0, "receipt": str(receipt),
+            **({"timing_notes": notes} if (notes := branch_timing_notes(slides_path, selection_path)) else {})}
+
+
+def branch_timing_notes(slides_path: Path, selection_path: Path) -> list[str]:
+    """Where a branch of his argument starts and the screen waits more than 15 seconds."""
+    from backend.pipeline.chapter_slide_cases import cases_for, check_cases
+
+    record = json.loads(slides_path.read_text())
+    lines = chapter_slides.sentences(chapter_slides.kept_pieces(json.loads(selection_path.read_text())))
+    notes: list[str] = []
+    check_cases(record["slides"], cases_for(record["lecture"], context=record.get("claim_context")),
+                lines, partial=True, notes=notes)
+    for slide in record["slides"]:
+        anchors = [point["sentence"] for point in slide.get("points", [])]
+        if len(anchors) != len(set(anchors)):
+            notes.append(f"{slide['first']}：有兩條要點綁在同一句，可核對是否該合成一條。")
+    return notes
 
 
 def stage(out: Path, data_root: Path, passage: str) -> str:
@@ -161,16 +228,33 @@ def main() -> int:
     parser.add_argument("sub_unit", help="listening plan sub-unit id, e.g. 1.1")
     parser.add_argument("--out", type=Path, required=True, help="run directory for this sub-unit")
     parser.add_argument("--data-dir", type=Path, help="where the listening plan lives (read only)")
+    parser.add_argument("--series-dir", type=Path, help="series argument directory for the supplied unit ID")
+    parser.add_argument("--recording", help="source ID when the series unit spans multiple recordings")
     parser.add_argument("--opus-api-spend-root", type=Path, help="Use the billed Opus API for Eval")
+    parser.add_argument("--review-model", default=REVIEW_MODEL,
+                        help="Reviewer model for semantic Eval (e.g. gemini-4-neon-high or claude-opus-5-5)")
+    parser.add_argument("--revise-from", type=Path,
+                        help="the --out of a run the review stopped: write its one revision here")
     args = parser.parse_args()
     from backend.api.config import DATA_BASE_PATH
-    from backend.pipeline.argument_review import database_url
-    import psycopg
-
+    data_root = args.data_dir or Path(DATA_BASE_PATH)
     args.out.mkdir(parents=True, exist_ok=True)
-    with psycopg.connect(database_url()) as conn:
-        result = run(args.data_dir or Path(DATA_BASE_PATH), args.passage, args.sub_unit, args.out, conn=conn,
-                     opus_api_spend_root=args.opus_api_spend_root)
+    if args.series_dir:
+        from backend.pipeline.chapter_series_slide_input import compile_unit
+
+        prepared = compile_unit(args.series_dir, args.sub_unit, args.passage, source_id=args.recording)
+        result = run(data_root, args.passage, args.sub_unit, args.out, prepared=prepared,
+                     opus_api_spend_root=args.opus_api_spend_root, revise_from=args.revise_from,
+                     review_model=args.review_model)
+    else:
+        import psycopg
+        from backend.pipeline.argument_review import database_url
+
+        if args.recording:
+            parser.error("--recording requires --series-dir")
+        with psycopg.connect(database_url()) as conn:
+            result = run(data_root, args.passage, args.sub_unit, args.out, conn=conn,
+                         opus_api_spend_root=args.opus_api_spend_root, review_model=args.review_model)
     (args.out / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result["status"] == "passed" else 1

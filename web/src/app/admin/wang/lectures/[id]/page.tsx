@@ -131,7 +131,7 @@ function LectureView({ lecture, reload }: { lecture: Lecture; reload: () => void
   return (
     <main className="mx-auto max-w-3xl px-4 pb-24">
       <div className="sticky top-0 z-10 -mx-4 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur">
-        <Link href="/admin/wang/lectures" className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+        <Link prefetch={false} href="/admin/wang/lectures" className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />所有講次
         </Link>
         <h1 className="mt-1 text-lg font-bold text-slate-900">{lecture.title}</h1>

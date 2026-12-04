@@ -1711,10 +1711,8 @@ def delete_sunday_song(song_id: str) -> None:
 def sunday_service_resources() -> SundayServiceResources:
     from backend.sunday_text import traditional
     workers, songs = list_sunday_workers(), list_sunday_songs()
-    names = {worker.name for worker in workers} | {song.title for song in songs}
-    names.update(entry.sermon_speaker for entry in repository.list_sunday_services() if entry.sermon_speaker)
     return SundayServiceResources(workers=workers, songs=songs,
-                                  displayLabels={name: traditional(name) for name in names})
+                                  displayLabels={song.title: traditional(song.title) for song in songs})
 
 
 def get_hymn_metadata(index: int) -> HymnMetadata:
@@ -1833,10 +1831,19 @@ def generate_sunday_service_ppt(date: str, *, output_path: Path | None = None, r
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     service = get_sunday_service(date)
     from backend.sunday_service_skeletons import maintain_skeletons
+    from backend.sunday_assistant.models import ZONE
+    from backend.sunday_assistant.role_assignment import assign_readers
     from backend.sunday_assistant.store import Store
     report_date = _parse_service_date(service.date)
     if report_date:
-        skeletons = maintain_skeletons(repository, Store(Path(os.environ['DATA_BASE_DIR']) / 'sunday-assistant'), report_date.date())
+        store = Store(Path(os.environ['DATA_BASE_DIR']) / 'sunday-assistant')
+        skeletons = maintain_skeletons(repository, store, report_date.date())
+        if not require_complete and report_date.date() >= datetime.now(ZONE).date() and service.scripture:
+            try:
+                assign_readers(repository, store, [service.date])
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            service = get_sunday_service(date)
         incomplete = [f"{row['date']}：{'、'.join(row['missing'])}" for row in skeletons if not row['complete']]
         if incomplete and require_complete:
             future_dates = "、".join(row["date"] for row in skeletons)

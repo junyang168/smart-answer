@@ -1,6 +1,6 @@
 """Read a teaching unit across recordings without renumbering its source sentences."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import fcntl
 import hashlib
 import json
@@ -8,11 +8,13 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.pipeline import argument_source
+from backend.pipeline import slide_screening
 from backend.pipeline import claim_creation_flash as creation
 from backend.pipeline import detailed_knowledge_extraction_runner as extraction
 from backend.pipeline import evidence_refresh as artifacts
 from backend.pipeline.extraction_sections import Section
-from backend.pipeline.source_projection import project_script, validate_visual_source_attestations
+from backend.pipeline.source_projection import validate_visual_source_attestations
 
 
 class StrictModel(BaseModel):
@@ -42,6 +44,8 @@ class Reading:
     sources: list
     paths: dict
     empty_paragraphs: list
+    slide_blocks: dict = field(default_factory=dict)
+    native_slides: dict = field(default_factory=dict)
 
     def verify(self):
         for path, expected in self.paths.items():
@@ -68,16 +72,25 @@ def _read_sources(manifest, base_dir):
             raise ValueError(f"unit source changed: {source_path}")
         result.paths[source_path] = item.sha256
         source = json.loads(raw)
-        projection = project_script(source["script"])
+        projection = argument_source.project_argument_source(source)
+        if source["item"] != item.source_id or item.visual_attestations != source["visual_source_attestations"]:
+            raise ValueError("unit manifest differs from argument source API package")
         validate_visual_source_attestations(projection, item.visual_attestations)
+        slide_entries = {b["locator"]: b for b in source["visual_blocks"]}
         visuals = {v.locator: v for v in projection.visual_blocks}
         paragraphs = projection.body_rows
-        sentences = extraction.section_sentences(source, Section(1, 0, len(paragraphs), "complete"))
+        sentences = extraction.projected_section_sentences(projection, Section(1, 0, len(paragraphs), "complete"))
         # Endpoints can be full paragraphs or original sentence IDs. Empty rows
         # have an address as well, even though there is nothing to send to a model.
         by_row = {}
         for sentence in sentences:
-            by_row.setdefault(sentence.segment_index.split("/")[0], []).append(sentence)
+            key = (visuals[sentence.segment_index].segment_index if sentence.source_modality == "visual"
+                   else sentence.segment_index)
+            by_row.setdefault(key, []).append(sentence)
+        native_by_paragraph = {}
+        for slide in slide_screening.admitted_events(source, source_path):
+            for binding in slide["paragraph_bindings"]:
+                native_by_paragraph.setdefault(binding["paragraph_id"], []).append(slide)
         entries, bounds = [], {}
         for index, paragraph in enumerate(paragraphs):
             key = extraction.segment_locator(index)
@@ -86,6 +99,8 @@ def _read_sources(manifest, base_dir):
                 if sentence:
                     bounds[sentence.sentence_id] = (len(entries), len(entries))
                 entries.append((key, paragraph, sentence))
+            for slide in native_by_paragraph.get(paragraph["index"], []):
+                entries.append((key, paragraph, slide))
             bounds[key] = (start, len(entries) - 1)
         previous = -1
         for span in item.ranges:
@@ -96,18 +111,45 @@ def _read_sources(manifest, base_dir):
                 raise ValueError("source ranges must be ordered and disjoint")
             previous = end
             for key, paragraph, sentence in entries[start:end + 1]:
-                anchor = dict(source_id=item.source_id, paragraph=key, time=paragraph.get("start_timeline"))
+                anchor = dict(source_id=item.source_id, paragraph=key, paragraph_id=paragraph["index"],
+                              time=paragraph["start_time"], start_ms=paragraph["start_ms"], end_ms=paragraph["end_ms"])
                 if sentence is None:
                     result.empty_paragraphs.append(anchor)
                     continue
+                if isinstance(sentence, dict):
+                    slide = sentence
+                    locator = f"slide:{slide['event_id']}"
+                    result.native_slides[item.source_id, locator] = slide
+                    text = slide.get("markdown", f"[投影片 {item.source_id} {locator}]")
+                    result.sentences.append(dict(**anchor, sentence_id=f"{key}/{locator}",
+                        start=0, end=len(text), modality="visual", text=text,
+                        visual_locator=locator, native_slide=True, slide_time_ms=slide["time_ms"]))
+                    continue
                 text = sentence.text
                 if sentence.source_modality == "visual":
-                    text = creation.diagram_text(visuals[sentence.segment_index])
+                    block = visuals[sentence.segment_index]
+                    text = creation.diagram_text(block)
+                    entry = slide_entries[block.locator]
+                    anchor.update(visual_locator=block.locator, svg_sha256=block.raw_sha256,
+                                  confirmed=entry["confirmed"], slide_time_ms=entry["time_ms"])
+                    result.slide_blocks[item.source_id, block.locator] = (block, paragraph["text"])
                 result.sentences.append(dict(**anchor, sentence_id=sentence.sentence_id,
                     start=sentence.char_start, end=sentence.char_end, modality=sentence.source_modality, text=text))
-        result.sources.append(dict(source_id=item.source_id, file_sha256=item.sha256,
-            body_sha256=projection.body_sha256, ranges=[r.model_dump() for r in item.ranges],
-            visual_attestations=item.visual_attestations))
+        descriptor = dict(source_id=item.source_id, file_sha256=item.sha256, body_sha256=projection.body_sha256,
+                          ranges=[r.model_dump() for r in item.ranges], visual_attestations=item.visual_attestations)
+        descriptor.update(source_schema=source["schema_version"], visual_content_sha256=projection.visual_content_sha256,
+                          preview=any(not b["confirmed"] for b in source["visual_blocks"]))
+        if projection.visual_blocks:
+            descriptor["visual_sources"] = [block.descriptor() for block in projection.visual_blocks]
+        if "native_slides" in source:
+            descriptor["native_slide_version"] = source["native_slides"]["editor_version"]
+            screening = slide_screening.screening_path(source_path)
+            if screening.exists():
+                descriptor["slide_screening_sha256"] = hashlib.sha256(screening.read_bytes()).hexdigest()
+            descriptor["pending_slide_events"] = source["native_slides"]["pending_events"]
+            if source["native_slides"].get("unbound_events"):
+                descriptor["unbound_slide_events"] = source["native_slides"]["unbound_events"]
+        result.sources.append(descriptor)
     if not result.sentences:
         raise ValueError("unit has no source sentences")
     return result
@@ -145,7 +187,7 @@ def plan_unit(reading, root, ports):
                 if previous_source != row["source_id"]:
                     lines.append(["source", row["source_id"]])
                     previous_source = row["source_id"]
-                lines.append([i + 1, row["text"]])
+                lines.append([i + 1, "visual", row["text"]] if row.get("native_slide") else [i + 1, row["text"]])
             return {"earlier_groups": prior, "earlier_questions": prior_questions, "sentences": lines}
 
         def size(end):
@@ -187,6 +229,10 @@ def run(manifest_path, root, ports):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         manifest_path = Path(manifest_path).resolve()
         manifest = UnitManifest.model_validate_json(manifest_path.read_bytes())
+        for item in manifest.sources:
+            source_path = (manifest_path.parent / item.file).resolve()
+            if json.loads(source_path.read_bytes()).get("native_slides", {}).get("events"):
+                slide_screening.screen(source_path, ports)
         reading = _read_sources(manifest, manifest_path.parent)
         artifacts.save(root / "unit-sources.json", {"sources": reading.sources,
             "sentences": reading.sentences, "empty_paragraphs": reading.empty_paragraphs})

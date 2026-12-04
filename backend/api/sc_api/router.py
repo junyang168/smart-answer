@@ -41,7 +41,10 @@ from .media_batch_router import create_media_batch_router
 router.include_router(create_media_batch_router(DATA_BASE_PATH))
 from .argument_review_router import create_argument_review_router
 router.include_router(create_argument_review_router(DATA_BASE_PATH))
-router.include_router(create_review_router(DATA_BASE_PATH, beta_owner="junyang168@gmail.com", role_root=DATA_BASE_PATH))
+if os.getenv("TRANSCRIPT_EDITOR_CUTOVER") == "1":
+    router.include_router(create_review_router(DATA_BASE_PATH))
+else:
+    router.include_router(create_review_router(DATA_BASE_PATH, beta_owner="junyang168@gmail.com", role_root=DATA_BASE_PATH))
 beta_data_dir = os.getenv("TRANSCRIPT_REVIEW_BETA_DATA_DIR")
 if beta_data_dir:
     router.include_router(
@@ -437,9 +440,12 @@ def generate_subtitles(payload: GenerateSubtitlesRequest):
 @router.get("/sermon/{user_id}/{item}/{changes}")
 def get_sermon(user_id: str, item: str, http_request: Request, changes: Optional[str] = None):
     user_id=review_reader(user_id,item,http_request)
-    header, script, script_sha256 = sermon_manager.get_sermon_detail(
-        user_id, item, changes
-    )
+    try:
+        header, script, script_sha256 = sermon_manager.get_sermon_detail(
+            user_id, item, changes
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="此環境尚未載入這篇講道的稿件或時間軸") from exc
     return {
         "header": header,
         "script": script,

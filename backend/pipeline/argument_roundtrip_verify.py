@@ -272,6 +272,8 @@ def extract_transcript_text(data: dict[str, Any]) -> str:
         cur_key: tuple[str, str] | None = None
         cur_buf: list[str] = []
         for row in data["sentences"]:
+            if row.get("native_slide"):
+                continue
             k = (row["source_id"], row["paragraph"])
             if k != cur_key:
                 if cur_key is not None:
@@ -386,6 +388,8 @@ JUDGE_SYSTEM = """你是一位独立的论证质量裁判模型（Black-box Stru
 - **支持观点的故事不算噪音**：教授用来说明或佐证某个观点的经历、比喻、生活例子整段保留是合法的，不得判成 `non_argument_noise`。只有 `digression`（无经文无推理的题外话）、`housekeeping_or_filler`（纯场务寒暄）、`ungrounded_addition`（原文无据脑补）才算噪音。
 - **举例说明 / 方法示范不算逻辑扭曲**：只要没有用例子顶替承重经文依据、也没有把故事角色言行抬升成教授教导，就不要仅因边标签叫 `supports` 判成 `stance_and_logic_distortion`。
 - **真正高危的扭曲是指**：`stance_inversion`、`direction_reversal`、`scope_or_modality_drift`、`miswired_support`、`example_as_claim`。
+- **只评论的批评不算遗漏**：他批评别人却没有给经文或推理、只是评论，或只说出对方为什么错（动机、身份、来历，如「十八世纪末英国一群人想出来的」），论证层按规则不记，不得报为遗漏；他用来反驳的经文或推理、他教听众的读经原则（如「看前文后理」）漏了仍算遗漏。
+- **分清说话的人**：重构把经文字面、听众的话或他转述而未明说同意的别人的话说成教授本人的判断，或把他明说错误、笑话的看法说成中性疑问，记 `stance_inversion`；把他讲自己的事说成讲所有人，记 `scope_or_modality_drift`。照实说成经文说、听众说、别人说，或他接过别人的话自己讲下去而说成他的判断，都不算扭曲。
 
 ### 工作流程
 1. **原子论证单元拆解（`original_units`）**；
@@ -635,6 +639,8 @@ def run_verification(
     *,
     dry_run: bool = False,
     attribute: bool = True,
+    stage1_only: bool = False,
+    reuse_stage1: bool = False,
     reconstructor_client: Any = None,
     judge_client: Any = None,
     attributor_client: Any = None,
@@ -660,38 +666,64 @@ def run_verification(
     if dry_run:
         return stats
 
-    if reconstructor_client is None or judge_client is None:
+    if reconstructor_client is None or (not stage1_only and judge_client is None):
         from dotenv import load_dotenv
-        from backend.pipeline.claude_subscription_client import ClaudeSubscriptionClient
         from backend.pipeline.codex_subscription_client import CodexSubscriptionClient
 
         load_dotenv(".env")
         if reconstructor_client is None:
             reconstructor_client = CodexSubscriptionClient(model="gpt-6.1-sol", reasoning_effort="medium")
             reconstructor_client.capture_usage_events = True
-        if judge_client is None:
+        if not stage1_only and judge_client is None:
+            from backend.pipeline.claude_subscription_client import ClaudeSubscriptionClient
+
             judge_client = ClaudeSubscriptionClient(model="claude-opus-5-5", reasoning_effort="high")
-        if attributor_client is None:
+        if not stage1_only and attributor_client is None:
+            from backend.pipeline.claude_subscription_client import ClaudeSubscriptionClient
+
             attributor_client = ClaudeSubscriptionClient(model="claude-opus-5-5", reasoning_effort="medium")
-    elif attributor_client is None:
+    elif not stage1_only and attributor_client is None:
         attributor_client = judge_client
 
     # Stage 1: Blind Reconstruction
     t0 = time.time()
-    if hasattr(reconstructor_client, "call_artifacts"):
-        reconstructor_client.call_artifacts = out_dir / "stage1_reconstructor_artifacts"
-    stage1_user = (
-        "以下是唯一提供给你的论证层结构化数据（不含原文，已按无向连通分量分组）。"
-        "请严格按照防脑补且不压缩承重推论的规则重构教授的论证过程：\n\n"
-        + json.dumps(blind_graph, ensure_ascii=False, indent=2)
-    )
-    reconstruction = reconstructor_client.generate_json(
-        RECONSTRUCTOR_SYSTEM, stage1_user, RECONSTRUCTOR_SCHEMA
-    )
+    stage1_path = out_dir / "02_blind_reconstruction.json"
+    stage1_meta_path = out_dir / "02_blind_reconstruction.meta.json"
+    reconstruction = None
+    if reuse_stage1 and stage1_path.exists() and stage1_meta_path.exists():
+        meta = json.loads(stage1_meta_path.read_text(encoding="utf-8"))
+        if meta.get("blind_graph_sha256") == stats["blind_graph_sha256"]:
+            reconstruction = json.loads(stage1_path.read_text(encoding="utf-8"))
+    if reconstruction is None:
+        if hasattr(reconstructor_client, "call_artifacts"):
+            reconstructor_client.call_artifacts = out_dir / "stage1_reconstructor_artifacts"
+        stage1_user = (
+            "以下是唯一提供给你的论证层结构化数据（不含原文，已按无向连通分量分组）。"
+            "请严格按照防脑补且不压缩承重推论的规则重构教授的论证过程：\n\n"
+            + json.dumps(blind_graph, ensure_ascii=False, indent=2)
+        )
+        reconstruction = reconstructor_client.generate_json(
+            RECONSTRUCTOR_SYSTEM, stage1_user, RECONSTRUCTOR_SCHEMA
+        )
+        stage1_path.write_text(
+            json.dumps(reconstruction, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        stage1_meta_path.write_text(
+            json.dumps({"blind_graph_sha256": stats["blind_graph_sha256"]}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
     t1 = time.time()
-    (out_dir / "02_blind_reconstruction.json").write_text(
-        json.dumps(reconstruction, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    if stage1_only:
+        summary = {
+            **stats,
+            "stage1_only": True,
+            "stage1_seconds": round(t1 - t0, 1),
+            "stage1_gaps": len(reconstruction["gaps"]),
+        }
+        (out_dir / "00_stage1_summary.json").write_text(
+            json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        return summary
 
     # Stage 2: Black-box Structured Diff (NO raw JSON!)
     transcript_text = transcript_text_override or extract_transcript_text(raw)
@@ -701,13 +733,21 @@ def run_verification(
         "reconstructor_reported_gaps": reconstruction["gaps"],
         "original_transcript": transcript_text,
     }
+    from backend.pipeline.argument_source import native_slide_request
+    slides, paths = native_slide_request(raw, out_dir)
+    if slides:
+        stage2_payload["slide_sources"] = slides
     if hasattr(judge_client, "call_artifacts"):
         judge_client.call_artifacts = out_dir / "stage2_judge_artifacts"
     stage2_user = (
         "请对以下「盲测重构叙述」与「教授原始讲道逐字稿」执行 FineSurE / Arguinas 风格的原子拆解与三维度结构化比对：\n\n"
         + json.dumps(stage2_payload, ensure_ascii=False, indent=2)
     )
-    diff_report = judge_client.generate_json(JUDGE_SYSTEM, stage2_user, JUDGE_SCHEMA)
+    judge_system = JUDGE_SYSTEM
+    if slides:
+        judge_system += "\n投影片來源獨立於口述。附圖依 attachment_index 對照事件。"
+    diff_report = judge_client.generate_json(judge_system, stage2_user, JUDGE_SCHEMA,
+                                             **({"image_paths": paths} if paths else {}))
     t2 = time.time()
     diff_sha256 = sha256_json(diff_report)
     (out_dir / "04_structured_diff_report.json").write_text(

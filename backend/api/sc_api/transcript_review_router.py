@@ -66,6 +66,8 @@ def create_review_router(root: Path, *, beta_owner: str | None = None, role_root
                 raise HTTPException(503, "無法讀取 beta 角色設定")
         if not allowed:
             raise HTTPException(403, "需要 beta tester 角色")
+        if os.getenv("TRANSCRIPT_EDITOR_CUTOVER") == "1" and request.method not in ("GET", "HEAD"):
+            raise HTTPException(409, "逐字稿編輯入口已移至正式 Editor，請保留本機修改並重新開啟該講道。")
 
     router = APIRouter(
         dependencies=[Depends(beta_access)] if (beta_owner or role_root is not None) else [],
@@ -182,10 +184,10 @@ def create_review_router(root: Path, *, beta_owner: str | None = None, role_root
         access = {
             k: v
             for k, v in doc.items()
-            if k not in ("script", "context", "version", "paragraph_shas", "group_shas")
+            if k not in ("script", "context", "version", "paragraph_shas", "group_shas", "slide_review_status")
         }
         return JSONResponse(
-            {k: doc[k] for k in ("script", "context", "version", "paragraph_shas", "group_shas")},
+            {k: doc[k] for k in ("script", "context", "version", "paragraph_shas", "group_shas", "slide_review_status")},
             headers={
                 "ETag": '"' + doc["version"] + '"',
                 "X-Review-Access": json.dumps(access, ensure_ascii=True),
@@ -295,10 +297,12 @@ def create_review_router(root: Path, *, beta_owner: str | None = None, role_root
         def result():
             from .legacy_editor_snapshot import legacy_history
             selected.require(authenticated_actor(request), item)
-            if not (selected.folder(item) / "beta-promotion.json").exists():
+            folder = selected.folder(item)
+            promoted = (folder / "beta-promotion.json").is_file()
+            if not promoted and not (folder / "legacy-baseline.json").is_file():
                 return None
             try:
-                return legacy_history(selected.root, item)
+                return legacy_history(selected.root, item, include_snapshot=False)
             except (OSError, ValueError, KeyError, TypeError, StopIteration) as exc:
                 raise ReviewError(409, "無法驗證舊版編輯歷史") from exc
         return call(result)
@@ -322,6 +326,19 @@ def create_review_router(root: Path, *, beta_owner: str | None = None, role_root
 
         return call(result)
 
+    @router.get("/review_document/{item}/scripture_references")
+    def scripture_references(item: str, request: Request):
+        from backend.pipeline.scripture_slide_references import listing
+        store = call(lambda: store_for(item))
+        return call(lambda: listing(store, item, authenticated_actor(request), asset_url_prefix=f'{api_base}/review_document'))
+
+    @router.get("/review_document/{item}/scripture_references/{event_id}/image")
+    def scripture_reference_image(item: str, event_id: str, request: Request):
+        from backend.pipeline.scripture_slide_references import image_path
+        store = call(lambda: store_for(item))
+        path = call(lambda: image_path(store, item, event_id, authenticated_actor(request)))
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
     @router.get("/review_document/{item}/assets/{asset_id}")
     def asset(item: str, asset_id: str, request: Request):
         store = call(lambda: store_for(item))
@@ -330,6 +347,16 @@ def create_review_router(root: Path, *, beta_owner: str | None = None, role_root
         )
         return FileResponse(
             path, media_type="image/png", headers={"Cache-Control": "private, no-store"}
+        )
+
+    @router.get("/review_document/{item}/assets/{asset_id}/svg")
+    def asset_svg(item: str, asset_id: str, request: Request):
+        store = call(lambda: store_for(item))
+        path = call(
+            lambda: store.svg_path(item, asset_id, actor=authenticated_actor(request))
+        )
+        return FileResponse(
+            path, media_type="image/svg+xml", headers={"Cache-Control": "private, no-store"}
         )
 
     @router.get("/review_document/{item}/media")
@@ -391,6 +418,36 @@ def create_review_router(root: Path, *, beta_owner: str | None = None, role_root
                     "occurrences": c["occurrences"],
                     "paragraph_bindings": c["paragraph_bindings"],
                 }
+
+        return call(result)
+
+    @router.get("/slide_sources/{item}")
+    def slide_sources(item: str, request: Request):
+        store = call(lambda: store_for(item))
+        def result():
+            actor = authenticated_actor(request)
+            with store.lock(item):
+                store.require(actor, item)
+                from backend.pipeline.slide_material_source import build_slide_material_package
+                prefix = "/api" + request.url.path.rsplit("/slide_sources/", 1)[0] + "/review_document"
+                return build_slide_material_package(store.root, item, asset_url_prefix=prefix)
+        return JSONResponse(call(result), headers={"Cache-Control": "private, no-store"})
+
+    @router.get("/argument_source/{item}")
+    def argument_source(item: str, request: Request, include_unconfirmed: bool = False):
+        store = call(lambda: store_for(item))
+
+        def result():
+            actor = authenticated_actor(request)
+            with store.lock(item):
+                store.require(actor, item)
+                from backend.pipeline.argument_source import build_argument_source_package
+
+                return build_argument_source_package(
+                    store.root,
+                    item,
+                    require_confirmed_visuals=not include_unconfirmed,
+                )
 
         return call(result)
 

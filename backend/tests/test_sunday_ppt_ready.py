@@ -135,8 +135,11 @@ def test_changed_inputs_during_generation_are_not_published(ready):
 
 def test_queued_and_held_current_cases_block_ready_but_old_history_does_not(ready):
     agent,ppt,day,now,calls=ready
+    agent.repository.services[day].scripture_readers = []
+    agent.repository.workers['讀經甲'] = SundayWorker(name='讀經甲', preferredRoles=['讀經經文'])
     msg=ChatMessage(message_id='pending',group_id='222@g.us',sender_id='sender',sent_at=now,text='更正待確認')
     agent.store.receive(msg);ppt.tick(now);assert not calls
+    assert agent.repository.services[day].scripture_readers == ['讀經甲']
     agent.execute_request(msg,Extraction(questions=['請補充？']))
     ppt.tick(now);assert not calls
     with agent.store.db() as db:db.execute("UPDATE messages SET status='done' WHERE id='pending'")
@@ -188,8 +191,8 @@ def test_auto_readers_rotate_and_avoid_same_day_roles_and_absences(agent):
     assert agent.repository.services['2026-11-15'].scripture_readers==['讀經甲']
 
 
-@pytest.mark.parametrize("video", [False, True])
-def test_real_generator_runs_before_download_and_admin_notification(ready,monkeypatch,tmp_path,video):
+@pytest.mark.parametrize("video,manual", [(False, False), (True, False), (False, True)])
+def test_real_generator_runs_before_download_and_admin_notification(ready,monkeypatch,tmp_path,video,manual):
     from backend.api import service
     from pptx.util import Inches
     agent,ppt,day,now,calls=ready
@@ -208,6 +211,14 @@ def test_real_generator_runs_before_download_and_admin_notification(ready,monkey
     monkeypatch.setattr(service,'SUNDAY_WORSHIP_DIR',tmp_path/'worship')
     sections=[{'display':'馬太福音20:28','book':'馬太福音','verses':[{'chapter':20,'verse':28,'text':'測試經文內容'}]}]
     monkeypatch.setattr(service,'_fetch_scripture_sections',lambda refs:sections)
+    if manual:
+        agent.repository.services[day].scripture_readers = []
+        agent.repository.workers['讀經甲'] = SundayWorker(name='讀經甲', preferredRoles=['讀經經文'])
+        output = service.generate_sunday_service_ppt(day, output_path=tmp_path/'manual.pptx')
+        assert len(Presentation(output).slides)
+        assert agent.repository.services[day].scripture_readers == ['讀經甲']
+        assert not notices(agent)
+        return
     ppt.generator=lambda target,output_path:service.generate_sunday_service_ppt(target,output_path=output_path,require_complete=True)
     ppt.tick(now)
     version=agent.store.get('ppt_readiness')['version']
@@ -286,7 +297,7 @@ def test_no_repeat_readers_when_enough_available_across_three_sundays(agent):
         agent.repository.workers[name]=SundayWorker(name=name,preferredRoles=['讀經經文'])
     days=['2026-11-08','2026-11-15','2026-11-22']
     for day in days:
-        agent.repository.services[day]=SundayServiceEntry(date=day,scripture=['gen-1-1','mat-20-28'])
+        agent.repository.services[day]=SundayServiceEntry(date=day,scripture=['gen-1-1-8','mat-20-28'])
     assign_readers(agent.repository,agent.store,days)
     groups=[set(agent.repository.services[day].scripture_readers) for day in days]
     assert groups[0].isdisjoint(groups[1]) and groups[1].isdisjoint(groups[2])
@@ -375,6 +386,49 @@ def test_video_slots_ready_without_catalog_or_lyrics_and_url_changes_version(rea
     entry.response_hymn_youtube_url=None
     ppt.tick(now)
     assert len(calls)==2 and agent.store.get('ppt_readiness')['missing']
+
+
+def test_short_reading_reduces_existing_automatic_assignments_to_one_reader(agent):
+    day = '2026-11-29'
+    scripture = ['heb-12-28', 'luk-1-74-75', 'rev-22-3']
+    previous_assignment = ['甲', '乙', '丙']
+    for name in previous_assignment:
+        agent.repository.workers[name] = SundayWorker(name=name, preferredRoles=['讀經經文'])
+    agent.repository.services[day] = SundayServiceEntry(
+        date=day, scripture=scripture, scriptureReaders=previous_assignment, presider='甲',
+    )
+    key = 'auto_scriptureReaders:' + day
+    agent.store.put(key, {'after': previous_assignment, 'scripture': scripture, 'status': 'applied'})
+
+    assign_readers(agent.repository, agent.store, [day])
+
+    saved = agent.repository.services[day]
+    assert saved.scripture == scripture
+    assert len(saved.scripture_readers) == 1
+    assert saved.scripture_readers[0] in ['乙', '丙']
+    assert agent.store.get(key)['after'] == saved.scripture_readers
+
+
+def test_sixteen_verses_replace_two_automatic_readers_with_three(agent):
+    from backend.api.service import _prepare_scripture_sections
+
+    day = '2026-12-06'
+    scripture = ['act-3-1-16']
+    previous = ['甲', '乙']
+    for name in ['甲', '乙', '丙']:
+        agent.repository.workers[name] = SundayWorker(name=name, preferredRoles=['讀經經文'])
+    agent.repository.services[day] = SundayServiceEntry(date=day, scripture=scripture, scriptureReaders=previous)
+    agent.store.put('auto_scriptureReaders:' + day, {'status': 'applied', 'after': previous, 'scripture': scripture})
+
+    assign_readers(agent.repository, agent.store, [day])
+    saved = agent.repository.services[day]
+    assert len(saved.scripture_readers) == 3
+    section = {'book': '使徒行傳', 'verses': [
+        {'chapter': 3, 'verse': verse, 'text': '經文'} for verse in range(1, 17)
+    ]}
+    _, summary, assigned = _prepare_scripture_sections([section], saved.scripture_readers)
+    assert assigned == saved.scripture_readers
+    assert [row['label'] for row in summary] == ['使徒行傳 3:1-6', '使徒行傳 3:7-11', '使徒行傳 3:12-16']
 
 
 def test_long_passage_repairs_legacy_single_reader_with_bounded_reader_groups(agent):

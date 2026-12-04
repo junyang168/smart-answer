@@ -66,6 +66,20 @@ def _reference_ids(row: dict[str, Any], field: str, owner: str) -> set[str]:
     return set(values)
 
 
+def _validate_native_slide_fragment(row: dict[str, Any]) -> None:
+    """A native slide fragment names its event and material; Markdown must hash to its own text."""
+    fid = row["fragment_id"]
+    payload_sha = str(row.get("visual_payload_sha256") or "")
+    if not row.get("visual_event_id") or not row.get("visual_material_sha256") or len(payload_sha) != 64:
+        raise KnowledgePackageMergeError(f"{fid}: native slide fragment lacks its event or material version")
+    if row["visual_input_form"] == "reviewed_markdown":
+        text = str(row.get("verbatim_excerpt") or "")
+        if hashlib.sha256(text.encode("utf-8")).hexdigest() != payload_sha:
+            raise KnowledgePackageMergeError(f"{fid}: slide Markdown does not match its version hash")
+    elif not row.get("visual_asset_id"):
+        raise KnowledgePackageMergeError(f"{fid}: slide PNG fragment lacks its asset")
+
+
 def validate_merged_package(package: dict[str, Any], *, native_relations: bool = False,
                             external_reference_records: dict[str, list[dict[str, Any]]] | None = None) -> None:
     """Validate local rows; compiled views may supply SQL-resolved node identities.
@@ -122,6 +136,9 @@ def validate_merged_package(package: dict[str, Any], *, native_relations: bool =
                 f"SourceDocument {source_id}"
             )
         if str(row.get("source_modality") or "spoken") != "visual":
+            continue
+        if row.get("visual_input_form") in {"reviewed_markdown", "original_png"}:
+            _validate_native_slide_fragment(row)
             continue
         locator = str(row.get("visual_locator") or row.get("paragraph_key") or "")
         visual_matches = [

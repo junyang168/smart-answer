@@ -60,7 +60,7 @@ export function ViewpointPanel({ viewpointId, onSelect }: { viewpointId: string;
                 </ol>
                 <p className="mt-2 text-xs text-slate-500">
                   出自：{route.sermons.map((sermon, index) => (
-                    <span key={sermon.source_id}>{index > 0 ? "、" : ""}<Link href={sermonHref(sermon.source_id)} className="text-indigo-700 hover:underline">{sermon.title}</Link></span>
+                    <span key={sermon.source_id}>{index > 0 ? "、" : ""}<Link prefetch={false} href={sermonHref(sermon.source_id)} className="text-indigo-700 hover:underline">{sermon.title}</Link></span>
                   ))}
                 </p>
               </li>
@@ -76,7 +76,7 @@ export function ViewpointPanel({ viewpointId, onSelect }: { viewpointId: string;
               <li key={index}>
                 {observation.summary}
                 {observation.supports ? <span className="block text-slate-500">{observation.supports}</span> : null}
-                <Link href={sermonHref(observation.sermon.source_id)} className="text-xs text-indigo-700 hover:underline">{observation.sermon.title}</Link>
+                <Link prefetch={false} href={sermonHref(observation.sermon.source_id)} className="text-xs text-indigo-700 hover:underline">{observation.sermon.title}</Link>
               </li>
             ))}
           </ul>
@@ -90,7 +90,7 @@ export function ViewpointPanel({ viewpointId, onSelect }: { viewpointId: string;
               {claim.text}
               <span className="block text-xs">
                 {claim.sermons.map((sermon) => (
-                  <Link key={sermon.source_id} href={sermonHref(sermon.source_id, claim.id)} className="mr-2 inline-flex items-center gap-1 text-indigo-700 hover:underline">
+                  <Link prefetch={false} key={sermon.source_id} href={sermonHref(sermon.source_id, claim.id)} className="mr-2 inline-flex items-center gap-1 text-indigo-700 hover:underline">
                     <BookOpenText className="h-3 w-3" />{sermon.title}
                   </Link>
                 ))}

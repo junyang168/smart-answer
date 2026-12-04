@@ -7,6 +7,7 @@ The only write is appending an owner acceptance ruling under ``DATA_BASE_PATH / 
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -44,7 +45,10 @@ NODE_KIND_LABEL = {
 }
 
 
-def _parse_clock_seconds(value: str | None) -> float | None:
+def _parse_clock_seconds(value: str | float | None) -> float | None:
+    """'mm:ss' / 'hh:mm:ss' from older candidates; API-source candidates already give seconds."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return round(float(value), 1)
     if not value:
         return None
     parts = value.strip().split(":")
@@ -57,6 +61,25 @@ def _parse_clock_seconds(value: str | None) -> float | None:
     if len(nums) == 2:
         return round(nums[0] * 60 + nums[1], 1)
     return None
+
+
+_COLOUR_TAG = re.compile(r"【/?[^】]*】")
+
+
+def _row_text(row: dict[str, Any]) -> str:
+    """His words as they are; a native slide is labelled as a slide, colour marks removed (audience aids)."""
+    if not row.get("native_slide"):
+        return row["text"]
+    event = str(row.get("visual_locator") or "").removeprefix("slide:")
+    if str(row.get("modality")) == "visual" and str(row["text"]).startswith("[投影片"):
+        return f"〔投影片 {event}：圖〕"
+    return f"〔投影片 {event}〕" + _COLOUR_TAG.sub("", row["text"]).strip()
+
+
+def _row_start(row: dict[str, Any]) -> float | None:
+    if row.get("native_slide") and isinstance(row.get("slide_time_ms"), (int, float)):
+        return round(row["slide_time_ms"] / 1000, 1)
+    return _parse_clock_seconds(row.get("time"))
 
 
 def _load_matching_attribution(rd: dict[str, Any], attr_file: Path) -> dict[str, str] | None:
@@ -146,10 +169,127 @@ def _series_root(data_base_dir: Path) -> Path:
     return Path(data_base_dir) / SERIES_DIR_NAME
 
 
+def _loaded_unit_keys(series_id: Optional[str] = None) -> set[tuple[str, str]]:
+    """Return ``(series_id, unit_id)`` pairs currently loaded in ``ARGUMENT_DATABASE_URL``."""
+    try:
+        from backend.pipeline import argument_review
+
+        with argument_review.connect() as conn:
+            if series_id:
+                rows = conn.execute(
+                    """
+                    SELECT metadata->>'series_id', metadata->>'unit_id'
+                      FROM wang_knowledge.change_sets
+                     WHERE status = 'applied'
+                       AND metadata->>'series_id' = %s
+                       AND metadata ? 'unit_id'
+                    """,
+                    (series_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT metadata->>'series_id', metadata->>'unit_id'
+                      FROM wang_knowledge.change_sets
+                     WHERE status = 'applied'
+                       AND metadata ? 'series_id'
+                       AND metadata ? 'unit_id'
+                    """
+                ).fetchall()
+        return {(str(r[0]), str(r[1])) for r in rows if r[0] and r[1]}
+    except Exception:
+        return set()
+
+
+def _read_unit_from_db(series_id: str, unit_id: str) -> Optional[dict[str, Any]]:
+    """Read a loaded unit's graph & sentences from ``ARGUMENT_DATABASE_URL``, or ``None`` if not loaded."""
+    try:
+        from backend.pipeline import argument_review
+
+        unit_key = f"{series_id}/{unit_id}"
+        with argument_review.connect() as conn:
+            cs_row = conn.execute(
+                """
+                SELECT change_set_id, metadata
+                  FROM wang_knowledge.change_sets
+                 WHERE status = 'applied'
+                   AND metadata->>'unit_key' = %s
+                   AND NOT EXISTS (
+                       SELECT 1 FROM wang_knowledge.change_sets r
+                        WHERE r.status = 'applied'
+                          AND r.metadata->>'replaces' = wang_knowledge.change_sets.change_set_id
+                   )
+                 ORDER BY applied_at DESC
+                 LIMIT 1
+                """,
+                (unit_key,),
+            ).fetchone()
+            if not cs_row:
+                return None
+            cs_id, meta = cs_row[0], cs_row[1] or {}
+            rows = conn.execute(
+                """
+                SELECT v.collection, v.object_id, v.payload
+                  FROM wang_knowledge.object_versions v
+                 WHERE v.change_set_id = %s
+                """,
+                (cs_id,),
+            ).fetchall()
+    except Exception:
+        return None
+
+    nodes: dict[str, dict[str, Any]] = {}
+    edges: list[dict[str, Any]] = []
+    for col, oid, payload in rows:
+        p = dict(payload or {})
+        if p.get("review_status") == "retired":
+            continue
+        if col == "claims":
+            nid = str(p.get("unit_node_id") or oid)
+            nodes[nid] = {"kind": "claim", "statement": p.get("statement", ""), "at": list(p.get("at") or [])}
+        elif col == "evidence_steps":
+            nid = str(p.get("unit_node_id") or oid)
+            nodes[nid] = {
+                "kind": str(p.get("step_type") or "evidence"),
+                "statement": p.get("statement", ""),
+                "at": list(p.get("at") or []),
+            }
+        elif col == "questions":
+            nid = str(p.get("unit_node_id") or oid)
+            nodes[nid] = {"kind": "question", "statement": p.get("text", ""), "at": list(p.get("at") or [])}
+        elif col == "position_nodes":
+            nid = str(p.get("unit_node_id") or oid)
+            nodes[nid] = {"kind": "position", "statement": p.get("title", ""), "at": list(p.get("at") or [])}
+        elif col == "observations":
+            nid = str(p.get("unit_node_id") or oid)
+            nodes[nid] = {"kind": "observation", "statement": p.get("statement", ""), "at": list(p.get("at") or [])}
+        elif col in {"knowledge_relations", "claim_relations"}:
+            edges.append(
+                {
+                    "from_id": str(p.get("unit_from_id") or p.get("from_id") or ""),
+                    "to_id": str(p.get("unit_to_id") or p.get("to_id") or ""),
+                    "relation": str(p.get("relation_type") or ""),
+                    "reason": str(p.get("reason") or ""),
+                    "at": list(p.get("at") or []),
+                }
+            )
+
+    return {
+        "source": "db",
+        "change_set_id": cs_id,
+        "sources": list(meta.get("sources") or []),
+        "sentences": list(meta.get("sentences") or []),
+        "question_states": list(meta.get("question_states") or []),
+        "nodes": nodes,
+        "edges": edges,
+    }
+
+
 def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
     root = _series_root(data_base_dir)
     if not root.exists():
         return []
+    loaded_keys = _loaded_unit_keys()
     out: list[dict[str, Any]] = []
     for folder in sorted(root.iterdir()):
         seg_file = folder / "segmentation.json"
@@ -158,6 +298,7 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
         seg = json.loads(seg_file.read_text(encoding="utf-8"))
         units = seg.get("units", [])
         ready = sum(1 for u in units if (folder / "units" / u["unit_id"] / "unit-argument.json").exists())
+        loaded = sum(1 for u in units if (folder.name, u["unit_id"]) in loaded_keys)
         rulings = _latest_rulings(data_base_dir, folder.name)
         approved = sum(1 for r in rulings.values() if r.get("verdict") == "approved")
         out.append(
@@ -167,6 +308,7 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
                 "lecture_count": len(seg.get("sources", [])),
                 "unit_count": len(units),
                 "ready_count": ready,
+                "loaded_count": loaded,
                 "approved_count": approved,
             }
         )
@@ -180,6 +322,7 @@ def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
         raise ValueError(f"series not found: {series_id}")
     seg = json.loads(seg_file.read_text(encoding="utf-8"))
     rulings = _latest_rulings(data_base_dir, series_id)
+    loaded_keys = _loaded_unit_keys(series_id)
     src_by_lec = {s["lecture"]: s for s in seg.get("sources", [])}
 
     unit_rows: list[dict[str, Any]] = []
@@ -196,9 +339,15 @@ def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
             if lec not in lectures_in_unit:
                 lectures_in_unit.append(lec)
 
-        ready = arg_file.exists()
+        loaded_in_db = (series_id, uid) in loaded_keys
+        cand = _read_unit_from_db(series_id, uid) if loaded_in_db else None
+        ready = bool(cand) or arg_file.exists()
         node_count = edge_count = claim_count = 0
-        if ready:
+        if cand:
+            node_count = len(cand.get("nodes", {}))
+            edge_count = len(cand.get("edges", []))
+            claim_count = sum(1 for n in cand.get("nodes", {}).values() if n.get("kind") == "claim")
+        elif arg_file.exists():
             cand = json.loads(arg_file.read_text(encoding="utf-8"))
             node_count = len(cand.get("nodes", {}))
             edge_count = len(cand.get("edges", []))
@@ -236,6 +385,7 @@ def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
                 "cross_lecture": bool(u.get("cross_lecture")),
                 "lectures": [_short_lecture_label(src_by_lec.get(l, {}).get("source_id", l), l) for l in lectures_in_unit],
                 "ready": ready,
+                "loaded_in_db": (series_id, uid) in loaded_keys,
                 "node_count": node_count,
                 "edge_count": edge_count,
                 "claim_count": claim_count,
@@ -245,6 +395,7 @@ def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
             }
         )
 
+    labels = {s["source_id"]: _short_lecture_label(s["source_id"], s["lecture"]) for s in seg.get("sources", [])}
     non_arg_rows = [
         {"pk": item["pk"], "reason": item["reason"]}
         for item in seg.get("non_argument_paragraphs", [])
@@ -259,7 +410,136 @@ def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
         ],
         "units": unit_rows,
         "non_argument_shells": non_arg_rows,
+        "series_argument": _series_argument(folder, labels),
+        "theme_arguments": [x for x in (_series_argument(folder, labels, theme=d.name)
+                                        for d in sorted((folder / "themes").glob("*/")) if d.is_dir()) if x],
     }
+
+
+def _series_argument(folder: Path, src_by_sid: dict[str, str], theme: Optional[str] = None) -> Optional[dict[str, Any]]:
+    """The series argument candidate (#889): question, cross-unit Claims, edges to unit Claims.
+    With ``theme``, the argument of that theme (#913), read from ``themes/<theme>/``.
+
+    ``stale`` lists units whose ``unit-argument.json`` changed since it was generated."""
+    where = folder / "themes" / theme if theme else folder
+    path = where / "series-argument.json"
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    verify_path = where / "series-verify.json"
+    verdicts: dict[tuple[str, str], dict[str, Any]] = {}
+    verified_sha = None
+    if verify_path.exists():
+        vd = json.loads(verify_path.read_text(encoding="utf-8"))
+        verified_sha = vd.get("series_argument_sha256_after") or vd.get("series_argument_sha256")
+        for r in vd.get("all", []):
+            verdicts[(r["from"], r["to"])] = {"verdict": r["final"]["verdict"], "detail": r["final"]["detail"],
+                                              "judge": r["judge"]}
+    current_sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    stale = []
+    for uid, sha in (data.get("unit_sha256") or {}).items():
+        unit_file = folder / "units" / uid / "unit-argument.json"
+        if not unit_file.exists() or hashlib.sha256(unit_file.read_bytes()).hexdigest() != sha:
+            stale.append(uid)
+    sentences = data.get("sentences", {})
+
+    def quote(ids: list[str]) -> list[dict[str, Any]]:
+        out = []
+        for x in ids:
+            row = sentences.get(x)
+            if row:
+                out.append({"text": row["text"], "lecture": src_by_sid.get(row["source_id"], row["source_id"]),
+                            "start_ms": row.get("start_ms"), "unit": row.get("unit")})
+        return out
+
+    nodes = {k: {"statement": n["statement"], "kind": n["kind"], "existing_claim": n.get("existing_claim") or "",
+                 "words": quote(n["at"])} for k, n in data["series_claims"].items()}
+    units = data.get("unit_claims", {})
+    edges = []
+    for e in data["edges"]:
+        a = e["from_id"]
+        edges.append({"from_id": a, "to_id": e["to_id"], "relation": e["relation"], "reason": e["reason"],
+                      "attribution": e["attribution"], "words": quote(e["at"]),
+                      "unit": units[a]["unit"] if a in units else None,
+                      "statement": units[a]["statement"] if a in units else nodes.get(a, {}).get("statement", ""),
+                      "check": verdicts.get((a, e["to_id"]))})
+    return {
+        "status": data.get("status"),
+        "question": {"statement": data["question"]["statement"],
+                     "existing_claim": data["question"].get("existing_claim") or "",
+                     "words": quote(data["question"]["at"])},
+        "nodes": nodes,
+        "edges": edges,
+        "stale_units": stale,
+        "verified": verified_sha == current_sha,
+        "store": _series_argument_store(folder.name, current_sha, theme),
+        "theme": data.get("theme"),
+    }
+
+
+def _series_argument_store(series_id: str, current_sha: str, theme: Optional[str] = None) -> dict[str, Any]:
+    """Which series ChangeSet holds this series, and whether it is this file's version.
+
+    The page reads the file (it carries his sentences and the placements); the store row
+    says whether that same version is what the repository holds."""
+    try:
+        from backend.pipeline import argument_review
+        from backend.pipeline.series_argument_load import Store
+
+        with argument_review.connect() as conn:
+            cs = Store(conn).series_holder(series_id, theme)
+            sha = conn.execute("SELECT source_sha256 FROM wang_knowledge.change_sets WHERE change_set_id=%s",
+                               (cs,)).fetchone() if cs else None
+    except Exception:
+        return {"change_set_id": None, "matches_file": False, "error": True}
+    return {"change_set_id": cs, "matches_file": bool(sha and sha[0] == current_sha)}
+
+
+STAYS_LABEL = {
+    "reading_method": "讀經方法", "application": "應用", "side_topic": "旁支",
+    "unit_only": "本單元自己的判斷", "represented": "由另一條代表", "broader": "比候選更概括",
+}
+
+
+def series_places(folder: Path, unit_id: str) -> Optional[dict[str, Any]]:
+    """Where each of this unit's Claims sits in the series argument (#889), keyed by local id.
+
+    A Claim is a series node itself, links up to series nodes, or stays in the unit with the
+    reason the placement step gave. Claims that support another Claim in the unit were not
+    placed on their own and are absent. Edges are the authority; placements only explain stays."""
+    path = folder / "series-argument.json"
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    stale = (data.get("unit_sha256") or {}).get(unit_id)
+    unit_file = folder / "units" / unit_id / "unit-argument.json"
+    current = unit_file.exists() and hashlib.sha256(unit_file.read_bytes()).hexdigest() == stale
+    nodes = data["series_claims"]
+    targets = {"Q": {"kind": "question", "statement": data["question"]["statement"]},
+               **{k: {"kind": n["kind"], "statement": n["statement"]} for k, n in nodes.items()}}
+    as_ref = {n["existing_claim"]: k for k, n in nodes.items() if n.get("existing_claim")}
+    prefix = unit_id + "/"
+    out: dict[str, dict[str, Any]] = {}
+
+    def entry(local: str) -> dict[str, Any]:
+        return out.setdefault(local, {"series_node": None, "links": [], "stays": None, "reason": ""})
+
+    for ref, sid in as_ref.items():
+        if ref.startswith(prefix):
+            entry(ref[len(prefix):])["series_node"] = {"id": sid, **targets[sid]}
+    for e in data["edges"]:
+        ref = nodes[e["from_id"]].get("existing_claim", "") if e["from_id"] in nodes else e["from_id"]
+        if ref.startswith(prefix):
+            entry(ref[len(prefix):])["links"].append(
+                {"to": e["to_id"], **targets[e["to_id"]], "relation": e["relation"], "reason": e["reason"],
+                 "attribution": e["attribution"]})
+    for pl in data.get("unit_claim_places") or []:
+        if pl["id"].startswith(prefix):
+            ent = entry(pl["id"][len(prefix):])
+            if not ent["links"] and not ent["series_node"]:
+                ent["stays"] = STAYS_LABEL.get(pl.get("stays") or "", pl.get("stays") or "")
+                ent["reason"] = pl.get("reason") or ""
+    return {"current": bool(current), "claims": out}
 
 
 def _resolve_media_map(data_base_dir: Path, sources: list[dict[str, Any]], lec_code_by_sid: dict[str, str]) -> dict[str, dict[str, Any]]:
@@ -282,7 +562,8 @@ def get_unit(data_base_dir: Path, series_id: str, unit_id: str) -> dict[str, Any
     folder = _series_root(data_base_dir) / series_id
     seg_file = folder / "segmentation.json"
     arg_file = folder / "units" / unit_id / "unit-argument.json"
-    if not seg_file.exists() or not arg_file.exists():
+    cand = _read_unit_from_db(series_id, unit_id)
+    if not seg_file.exists() or (cand is None and not arg_file.exists()):
         raise ValueError(f"unit not ready: {series_id}/{unit_id}")
 
     seg = json.loads(seg_file.read_text(encoding="utf-8"))
@@ -290,7 +571,8 @@ def get_unit(data_base_dir: Path, series_id: str, unit_id: str) -> dict[str, Any
     if not unit_meta:
         raise ValueError(f"unit metadata missing: {unit_id}")
 
-    cand = json.loads(arg_file.read_text(encoding="utf-8"))
+    if cand is None:
+        cand = json.loads(arg_file.read_text(encoding="utf-8"))
     lec_code_by_sid = {s["source_id"]: s["lecture"] for s in seg.get("sources", [])}
     media = _resolve_media_map(data_base_dir, cand.get("sources", []), lec_code_by_sid)
 
@@ -343,6 +625,8 @@ def get_unit(data_base_dir: Path, series_id: str, unit_id: str) -> dict[str, Any
             sid = row["source_id"]
             if (
                 grouped
+                and not row.get("native_slide")
+                and not grouped[-1]["_slide"]
                 and grouped[-1]["source_id"] == sid
                 and grouped[-1]["paragraph"] == row["paragraph"]
                 and grouped[-1]["_last_pos"] == pos - 1
@@ -352,16 +636,18 @@ def get_unit(data_base_dir: Path, series_id: str, unit_id: str) -> dict[str, Any
             else:
                 grouped.append(
                     {
-                        "text": row["text"],
+                        "text": _row_text(row),
                         "source_id": sid,
                         "lecture_label": _short_lecture_label(sid, lec_code_by_sid.get(sid)),
                         "paragraph": row["paragraph"],
-                        "start": _parse_clock_seconds(row.get("time")),
+                        "start": _row_start(row),
                         "_last_pos": pos,
+                        "_slide": bool(row.get("native_slide")),
                     }
                 )
         for g in grouped:
             g.pop("_last_pos", None)
+            g.pop("_slide", None)
         return grouped
 
     # Order Claims chronologically
@@ -517,8 +803,8 @@ def get_unit(data_base_dir: Path, series_id: str, unit_id: str) -> dict[str, Any
             )
         transcript_lectures[-1]["paragraphs"][-1]["pieces"].append(
             {
-                "text": row["text"],
-                "start": _parse_clock_seconds(row.get("time")),
+                "text": _row_text(row),
+                "start": _row_start(row),
                 "uses": sorted(sent_uses.get(idx, ())),
             }
         )
@@ -569,4 +855,5 @@ def get_unit(data_base_dir: Path, series_id: str, unit_id: str) -> dict[str, Any
         "fidelity": fidelity_overview,
         "roundtrip": roundtrip_overview,
         "ruling": rulings.get(unit_id),
+        "series_places": series_places(folder, unit_id),
     }

@@ -123,6 +123,30 @@ def test_unbound_receipt_cannot_replace_a_published_subunit(prepared_subunit):
     assert pointer.read_bytes() == before
 
 
+def test_staff_preview_is_private_and_matches_the_published_player(prepared_subunit, tmp_path, monkeypatch):
+    data, passage, sub_id, plan, files = prepared_subunit
+    root = tmp_path / 'private-previews'
+    monkeypatch.setattr(chapter_subunit_publish, 'preview_root', lambda _: root)
+    pointer = chapter_listening_units.published_subunit_path(plan.parent, sub_id)
+    original = chapter_listening_units.build(data, passage)
+
+    ready = chapter_subunit_publish.publish(data, passage, sub_id, **files, preview=True)
+    assert ready['status'] == 'preview'
+    assert not pointer.exists() and chapter_listening_units.build(data, passage) == original
+    snapshot = json.loads((root / f"{ready['version']}.json").read_text())
+    assert snapshot['chapter'] == passage and snapshot['sub_unit'] == sub_id
+    assert len(snapshot['playback']['sections']) == 1
+    with pytest.raises(ValueError, match='differs from the saved preview'):
+        chapter_subunit_publish.publish(data, passage, sub_id, **files, apply=True, preview_version='0'*64)
+    assert not pointer.exists()
+
+    chapter_subunit_publish.publish(data, passage, sub_id, **files, apply=True, preview_version=ready['version'])
+    published = chapter_listening_units.build(data, passage)
+    assert snapshot['playback']['sections'] == [
+        section for section in published['sections'] if section['sub_unit_id'] == sub_id
+    ]
+
+
 def test_production_apply_requires_running_release(prepared_subunit, monkeypatch, tmp_path):
     data, passage, sub_id, plan, files = prepared_subunit
     monkeypatch.setattr(chapter_subunit_publish, '_PRODUCTION_DATA', data)
@@ -132,3 +156,23 @@ def test_production_apply_requires_running_release(prepared_subunit, monkeypatch
     with pytest.raises(ValueError, match='active deployed release'):
         chapter_subunit_publish.publish(data, passage, sub_id, **files, apply=True)
     assert not chapter_listening_units.published_subunit_path(plan.parent, sub_id).exists()
+
+
+def test_supersede_older_previews_keeps_only_latest_for_same_unit(tmp_path):
+    root = tmp_path / 'wang-slide-previews'
+    root.mkdir()
+    old_same = root / 'old111.json'
+    new_same = root / 'new222.json'
+    other_unit = root / 'oth333.json'
+    old_same.write_text(json.dumps({'chapter': 'mat-16-1-28', 'sub_unit': 'U06', 'source': '紐約靈命進深會', 'version': 'old111'}))
+    new_same.write_text(json.dumps({'chapter': 'mat-16-1-28', 'sub_unit': 'U06', 'source': '紐約靈命進深會', 'version': 'new222'}))
+    other_unit.write_text(json.dumps({'chapter': 'mat-16-1-28', 'sub_unit': 'U05', 'source': '紐約靈命進深會', 'version': 'oth333'}))
+
+    archived = chapter_subunit_publish.supersede_older_previews(
+        root, chapter='mat-16-1-28', sub_unit='U06', source='紐約靈命進深會', keep_version='new222'
+    )
+    assert archived == ['old111']
+    assert not old_same.exists()
+    assert (root / 'superseded' / 'old111.json').is_file()
+    assert new_same.is_file()
+    assert other_unit.is_file()

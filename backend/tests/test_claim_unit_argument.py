@@ -141,7 +141,7 @@ def test_connect_batches_when_unit_exceeds_payload_limit(tmp_path, monkeypatch):
                 gaps=[],
             )
 
-    monkeypatch.setattr(creation.f, "GPT_BYTES", 10500)
+    monkeypatch.setattr(creation.f, "GPT_BYTES", 10500 + len(argument.SPEAKER_RULE.encode()))
     ports = BatchPorts(None)
     run = tmp_path / "batched_arg"
     run.mkdir()
@@ -153,6 +153,28 @@ def test_connect_batches_when_unit_exceeds_payload_limit(tmp_path, monkeypatch):
     prev_calls = len(ports.calls)
     assert argument.connect(run, ctx, claims, ports) == receipt
     assert len(ports.calls) == prev_calls
+
+
+def test_bind_graph_rejects_bidirectional_conflicting_support_edges():
+    rows = [
+        dict(source_id="A", paragraph="S0001", time="00:00", sentence_id="S0001#001",
+             start=0, end=10, modality="spoken", text="證據原則。"),
+        dict(source_id="A", paragraph="S0001", time="00:00", sentence_id="S0001#002",
+             start=10, end=20, modality="spoken", text="博士論文例證。"),
+    ]
+    reading = SimpleNamespace(sentences=rows)
+    claims = {"C001": dict(statement="證據原則", at=[1])}
+    answer = dict(
+        new_nodes=[dict(id="N1", kind="example", statement="博士論文例證", at=[2])],
+        edges=[
+            dict(from_id="N1", to_id="C001", relation="illustrates", reason="例證說明原則", at=[2], attribution="explicit"),
+            dict(from_id="C001", to_id="N1", relation="supports", reason="反向互指", at=[1], attribution="explicit"),
+        ],
+        question_states=[],
+        gaps=[],
+    )
+    with pytest.raises(ValueError, match="bidirectional conflicting"):
+        argument.bind_graph(reading, claims, {}, answer)
 
 
 def test_connect_batches_reject_node_id_collision_across_batches(tmp_path, monkeypatch):
@@ -187,8 +209,84 @@ def test_connect_batches_reject_node_id_collision_across_batches(tmp_path, monke
                 gaps=[],
             )
 
-    monkeypatch.setattr(creation.f, "GPT_BYTES", 10500)
+    monkeypatch.setattr(creation.f, "GPT_BYTES", 10500 + len(argument.SPEAKER_RULE.encode()))
     run = tmp_path / "colliding_arg"
     run.mkdir()
     with pytest.raises(ValueError, match="redefined existing node N1"):
         argument.connect(run, ctx, claims, CollidingPorts(None))
+
+
+def test_connection_request_sends_speaker_and_digression_rules(tmp_path, monkeypatch):
+    """#889: the rules once reached only the size estimate, not the request the model received."""
+    seen = []
+    monkeypatch.setattr(argument.creation, "call", lambda root, ports, task, content, contract, prompt, verify, **kw:
+                        seen.append(prompt) or (_ for _ in ()).throw(RuntimeError("stop")))
+    rows = [dict(source_id="A", paragraph="S0001", time="00:00", sentence_id="S0001#001",
+                 start=0, end=3, modality="spoken", text="結論。")]
+    reading = SimpleNamespace(sentences=rows, sources=[{"source_id": "A"}], verify=lambda: None)
+    ctx = SimpleNamespace(reading=reading, plan={"runs": [{"first": 1, "group": "g1"}], "questions": []})
+    claims = {"C001": dict(statement="結論", group="g1", at=[1], answers_question="", support_hint="")}
+    from backend.tests.test_claim_creation_flash import Ports
+    try:
+        argument.connect(tmp_path, ctx, claims, Ports(None))
+    except RuntimeError:
+        pass
+    assert seen and argument.SPEAKER_RULE in seen[0] and argument.DIGRESSION_RULE in seen[0]
+
+
+def _group_fixture():
+    from types import SimpleNamespace
+    sentences = [{"start": 0, "end": 20}]
+    reading = SimpleNamespace(sentences=sentences, verify=lambda: None)
+    passages = [{"key": "R0001", "text": "新約很重要的特點：我要赦免他們的罪孽。", "source_id": "S", "paragraph": "S0233",
+                 "modality": "spoken", "positions": [1]}]
+    return SimpleNamespace(reading=reading), passages
+
+
+def _claim(quote, statement="新約的特點是赦罪。"):
+    return {"conclusion_anchor": {"segment_index": "R0001", "verbatim_excerpt": quote, "start_time": None, "end_time": None},
+            "existing_claim_id": None, "statement": statement, "related_ranges": [{"first": "R0001", "last": "R0001"}]}
+
+
+class _Slides:
+    """Returns the scripted replies in order and records what each call was sent."""
+    def __init__(self, replies):
+        self.replies, self.sent = list(replies), []
+
+    def for_rows(self, rows):
+        return {"slide_images": [{"locator": "slide:c-0210"}]}
+
+    def call(self, root, ports, task, content, contract, prompt, verify):
+        self.sent.append(content)
+        return {"candidates": self.replies.pop(0)}
+
+
+def test_claim_anchored_on_slide_text_is_sent_back_once_then_accepted(tmp_path, monkeypatch):
+    """#913: the 115:52 diagram reached a group that never heard it explained; the model quoted the picture."""
+    from backend.pipeline import claim_unit_argument as ua
+    context, passages = _group_fixture()
+    slides = _Slides([[_claim("一般原則")], []])
+    monkeypatch.setattr(ua.creation, "calibrate", lambda rows, paragraphs: [])
+    got = ua.extract_claims(tmp_path, context, "新約應許", passages, None, slides)
+    assert got == [] and len(slides.sent) == 2
+    assert "rejected_reply" not in slides.sent[0]
+    assert "一般原則" in slides.sent[1]["rejected_reply"]["reason"] and "投影片" in slides.sent[1]["rejected_reply"]["rule"]
+
+
+def test_a_spoken_anchor_is_accepted_without_a_second_call(tmp_path, monkeypatch):
+    from backend.pipeline import claim_unit_argument as ua
+    context, passages = _group_fixture()
+    slides = _Slides([[_claim("我要赦免他們的罪孽")]])
+    monkeypatch.setattr(ua.creation, "calibrate", lambda rows, paragraphs: [])
+    got = ua.extract_claims(tmp_path, context, "新約應許", passages, None, slides)
+    assert len(got) == 1 and len(slides.sent) == 1 and got[0]["at"] == [1]
+
+
+def test_a_second_rejection_still_stops_the_unit(tmp_path, monkeypatch):
+    import pytest
+    from backend.pipeline import claim_unit_argument as ua
+    context, passages = _group_fixture()
+    slides = _Slides([[_claim("一般原則")], [_claim("字句")]])
+    monkeypatch.setattr(ua.creation, "calibrate", lambda rows, paragraphs: [])
+    with pytest.raises(ValueError, match="not bound to its supplied passage"):
+        ua.extract_claims(tmp_path, context, "新約應許", passages, None, slides)

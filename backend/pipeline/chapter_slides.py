@@ -40,6 +40,8 @@ SCHEMA_VERSION = "chapter_slides_v3"
 DEFAULT_MODEL = chapter_exposition.DEFAULT_MODEL
 
 MOST_POINTS = 4
+#: 一個論證單元的投影片：同一主題可多一兩條（負責人 2026-12-01）。
+SUBUNIT_MOST_POINTS = 6
 #: 負責人要求一段講論留在同一張（one_slide 案例）時，這一張最多幾條：他的裁定優先於四條上限。
 MOST_CASE_POINTS = 6
 FEWEST_POINTS = 2
@@ -93,7 +95,7 @@ _SYSTEM_TEMPLATE = """你在為王教授馬太福音講座的錄音配投影片�
 呈現口吻：
 〈原聲投影片口吻〉
 
-要點（points，2 到 4 條，每條不超過 28 字）：
+要點（points，2 到 4 條，每條不超過 28 字；golden 約束要求留在同一張的段落，那一張最多 6 條；論證層所列並列例子的段落，那幾個例子不限條數，他講幾個就寫幾條，每條在他講到時出現）：
 - 每條寫 sentence，按他講的次序排，sentence 遞增。
 〈要點時間規則〉
 - 每條一個意思；同一張裡兩條不可說同一件事（例如「全與天國有關」和「都與天國有關係」只留一條）。
@@ -143,14 +145,15 @@ def for_lecture(prompt: str, lecture: str) -> str:
 INLINE_NOTE_RULES = """逐張找教授用來解經的原文字義、譯法、語法與經文結構，寫入 inline_notes。
 經文下方的文字只用於教授解釋希臘原文（含與希伯來文對照）或原文文法。必須有可回查的原文字詞或文法解說依據；普通中文詞義、英文釋義或一般上下文解經，不因涉及某節經文就自動成為原文短註。這些意思留在要點；original 留空不能作為加入一般釋經短註的理由。經文結構如 inclusio 只高亮對應句，將相關詞句綁到同一講解開始句，original、reading、explanation 全部留空。其他背景、經文複述和一般釋經放在投影片要點或原聲，不加節下文字。
 先看 Claim 證據步驟及 SourceFragment 的句子範圍，包含 reasoning、literary_context 等，再用相鄰逐字稿補足教授的解釋與出現時間。候選主張也須逐字稿支持。
-每條給 sentence（教授開始解釋的句子）、scripture（本張已出現的經文 slug，如 mat-5-3-5）、verse（節號）、span（和合本該節唯一的連續短詞）、original（可核實的原文或教授使用的轉寫）、reading 一律留空、explanation（一句短語，十五字以內，只說原文的意思或文法）。節下文字只佔一行，不重複經文或要點已有的話。無法核實的原文字形留空。
+每條給 sentence（必須落在本張投影片的 [first, last] 句號範圍內，為教授開始解釋的句子）、scripture（必須實際列在本張 scriptures 陣列中的經文 slug，如 mat-5-3-5；若本張未列該經文則勿寫 inline_notes，改寫入要點）、verse（節號）、span（和合本該節正文唯一的連續短詞；若某詞在該節含括號小字出現多次，如「權柄（權柄原文作門）」，須多帶前後 2–3 字構成正文唯一短語如「陰間的權柄」，不可改寫成和合本正文沒有的詞）、original（可核實的原文或教授使用的轉寫）、reading 一律留空、explanation（一句短語，十五字以內，只說原文的意思或文法）。節下文字只佔一行，不重複經文或要點已有的話。無法核實的原文字形留空。
 教授糾正和合本譯法時，span 仍須選和合本實際存在的原字詞；更正的譯詞放 explanation 或要點，不可拿更正後的文字定位和合本。不要為一般譯法比較建立空內容的結構高亮。
 跨經文比較時分別綁到相關經文詞句，講清他在比較什麼。original 欄只填本節實際使用的原文字詞或其轉寫；通常／其他地方的譯詞即使教授確實提到，也不能獨立掛在本節的 original 欄。一般譯法比較放要點；不要把一般譯法當成某節的實際用字。從逐字稿沒有依據的語法、讀法或結論不得加入。無適用處傳空陣列。"""
 
 
 _SUBUNIT_POINT_SOURCE_RULE = """每條要點寫一個完整、可理解的論旨，可以概括連續幾句，保留本張原文的條件與因果。
 - 每條填 evidence_sentence，標出同張支持要點內容的原文。它用來核對內容。顯示位置另由程式與 Jev 確定。
-- 只有分開呈現能讓聽眾更容易跟上時，才拆成多條。先保留承重內容，如空間不足可分張。"""
+- 只有分開呈現能讓聽眾更容易跟上時，才拆成多條。先保留承重內容，如空間不足可分張。
+- 交稿與修稿自檢：① 凡原文談及希臘文／原文／文法／時態的投影片，須有對應 inline_notes 或含原文／文法／時態說明的要點；② 凡 claim_source_ranges 命中的投影片，須至少有一條要點的 source 歸屬對應 claim_id；③ argument_plan 裡每一條推論 ID 都必須完整列入 argument_points 不可遺漏，且若調整了要點或分張，必須同步更新 argument_points，確保每條推論引用的句號皆實際存在於對應來源張與結論張的 points 中；④ 每張普通投影片最多 6 條要點（超過 6 條時必須拆張），且每條 inline_notes 的 sentence 必須落在本張 [first, last] 句號範圍內、scripture 必須已列於本張 scriptures 陣列中。"""
 
 
 SUBUNIT_LOCAL_DISTINCTION_RULE = (
@@ -201,7 +204,24 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
     if subunit:
         prompt = (prompt.replace("- 每條寫 sentence，按他講的次序排，sentence 遞增。", "按論述順序排列要點。")
                   .replace("sentence 寫開始讀它的那一句；ref 寫", "每條只填 ref，由程式定位朗讀。ref 寫")
-                  .replace("完整與同步必須同時成立：不得為了把答案延後顯示而刪掉", "保留完整論證，不刪掉"))
+                  .replace("完整與同步必須同時成立：不得為了把答案延後顯示而刪掉", "保留完整論證，不刪掉")
+                  # Owner 2026-12-01: 「多一兩個 bullet 沒問題，只要是同一主題」.
+                  .replace("每條不超過 28 字", f"每條盡量在 30 字內，最長不超過 {SUBUNIT_MOST_POINT_CHARS} 字")
+                  .replace("要點（points，2 到 4 條", f"要點（points，2 到 {SUBUNIT_MOST_POINTS} 條")
+                  .replace("二到四條要點", f"二到{SUBUNIT_MOST_POINTS}條要點"))
+        prompt += "\n經文概述若只和某一節共享主題或慣用短語，保留在要點。只有原話足以辨認讀的是那一節時，才填入 scriptures。"
+        # Owner 2026-12-01: points were squeezed into fragments nobody can read (U12: 「定罪死讀」).
+        prompt += ("\n要點要簡短，大多數在 30 字內。但壓縮不能到讀者看不懂：每條單獨看，誰、做了什麼或下了什麼判斷、"
+                   "必要的原因都要在，不要壓成只剩關鍵詞的片段"
+                   "（例如「定罪死讀」應寫成「指控者據條文定罪門徒，是死讀經」）。"
+                   "只有不寫長一點就讀不懂的那幾條，才寫到上限。不要為了寫成完整長句而把每一條都拉長，"
+                   "也不要因此增加要點的條數或投影片的張數。")
+        # Owner 2026-12-01 (U12): a sigh or remark that bears none of the argument stays off the slide.
+        prompt += ("\n教授的一句感慨或評語（例如對指控者說「你們只是死念聖經」），沒有另給經文或推理、"
+                   "沒有承重他的論證的，不必出現在投影片上；不要把它併進別的要點，也不要為它加字。")
+        # Owner 2026-12-01: 「生活应用简略提提就行了」 (醫病大會、巧克力與一百美元).
+        prompt += ("\n教授舉的生活類比、個人經歷、順口帶過的統計數字，只用一條簡短要點交代它在論證裡證明什麼，"
+                   "不必保存數字、地點、人物等細節，也不要為它寫好幾條。")
         prompt += "\n\n" + SUBUNIT_LOCAL_DISTINCTION_RULE + "\n\n" + SUBUNIT_LOCAL_ANSWER_RULE
         prompt += "\n\n" + chapter_slide_arguments.EXPLICIT_PREMISE_RULE
         prompt += "同一句原文有完整對照時，可以合寫成一條要點，無須另加一條。"
@@ -217,7 +237,23 @@ def system_prompt(chapter: Chapter, lecture: str = "", *, subunit: bool = False)
 
 #: 程序核對不通過時，把問題交回模型改的次數上限。
 REPAIRS = 2
+#: Program-check repairs of a unit slide answer (not a review round).
+SUBUNIT_REPAIRS = 1
 MOST_POINT_CHARS = 40
+#: A unit slide point may run to a line and a half: U12 needed about 70 characters to say who was
+#: not wrong and who misread (owner 2026-12-01: compress, but keep it understandable).
+SUBUNIT_MOST_POINT_CHARS = 60
+
+
+def is_renderable_diagram(diagram: dict[str, Any]) -> bool:
+    """True for legacy inline SVGs and new content-addressed PNG structural diagrams."""
+    if "svg" in diagram:
+        return True
+    return (
+        diagram.get("media_type") == "image/png"
+        and isinstance(diagram.get("image_url"), str)
+        and bool(diagram["image_url"].strip())
+    )
 
 
 def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
@@ -237,11 +273,18 @@ def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
         scripture = properties["scriptures"]["items"]
         scripture["properties"].pop("sentence")
         scripture["required"].remove("sentence")
+    # The cap goes only where parallel examples are shown item by item (U02); elsewhere the writer
+    # must split a slide instead of writing eleven points (U10). A unit slide holds six.
+    if claim_context.get("scope") == "subunit":
+        schema["properties"]["slides"]["items"]["properties"]["points"]["maxItems"] = SUBUNIT_MOST_POINTS
+    if any(case.get("listed") for case in claim_context.get("argument_cases") or []):
+        # A listed slide may hold one point per thing he says (#921); the program sets its limit.
+        schema["properties"]["slides"]["items"]["properties"]["points"].pop("maxItems", None)
     if "diagram_spans" in claim_context:
         if claim_context["diagram_spans"]:
             schema["properties"]["slides"]["items"]["properties"]["points"].pop("maxItems", None)
     elif refs := sorted({d["sha256"] for claim in claim_context["claims"]
-                         for d in claim.get("diagrams", []) if "svg" in d}):
+                         for d in claim.get("diagrams", []) if is_renderable_diagram(d)}):
         slide = schema["properties"]["slides"]["items"]
         slide["properties"]["diagram_ref"] = {"type": "string", "enum": ["", *refs]}
         slide["required"].append("diagram_ref")
@@ -364,7 +407,7 @@ def user_prompt(lecture: str, decisions_record: dict[str, Any], claim_context: d
     if claim_context is not None and claim_context.get("schema_version") == "chapter-slide-outline-context.v1":
         from backend.pipeline.chapter_slide_cases import cases_for, resolve_cases
         source_lines = sentences(kept)
-        owner_cases = resolve_cases(cases_for(lecture), source_lines,
+        owner_cases = resolve_cases(cases_for(lecture, context=claim_context), source_lines,
                                     partial=subunit)
         source_by_id = {line['id']: line['text'] for line in source_lines}
         if subunit:
@@ -430,12 +473,20 @@ def user_prompt(lecture: str, decisions_record: dict[str, Any], claim_context: d
                      "綁在他引用、念出的那一句（anchors 的句子）所在的投影片；同一段經文在同一張已放過就不必重複。"),
                   "- 標題和要點的論證不得與 evidence_steps 相違：opposed_position 是他反駁的看法，只能寫成「有人說…」並交代他怎麼反駁，"
                   "不可寫成他的主張；理由與結論的方向照 Claim 和它的證據，不倒過來、不寫出與證據相反的推論。",
-                  json.dumps({**{k: v for k, v in claim_context.items() if k != chapter_slide_arguments.PLAN_KEY}, "claims": [
+                  json.dumps({**{k: v for k, v in claim_context.items() if k not in {chapter_slide_arguments.PLAN_KEY, "professor_slide_notes"}}, "claims": [
                       {**{k: v for k, v in claim.items() if k != "diagrams"},
                        **({"diagrams": [{k: d[k] for k in ("title", "origin", "kind", "sha256")}
-                                        for d in claim["diagrams"] if "svg" in d]} if claim.get("diagrams") else {})}
+                                        for d in claim["diagrams"] if is_renderable_diagram(d)]} if claim.get("diagrams") else {})}
                       for claim in claim_context["claims"]
                   ]}, ensure_ascii=False)]
+        if notes := claim_context.get("professor_slide_notes"):
+            lines += [
+                "",
+                "# 教授投影片參考素材（Markdown，僅供準確拼寫原文詞彙與對照結構，非逐字稿原話）",
+                "以下整理自教授錄影畫面上的投影片。只有當逐字稿中教授實際講到該詞或該結構時，"
+                "才採用其中的正確原文拼寫或對照用語；不可憑投影片補入逐字稿沒講的新主張。",
+                json.dumps(notes, ensure_ascii=False),
+            ]
         if claim_context.get("verified_scriptures"):
             lines += ["verified_scriptures 是論證層已驗證的引文，程式依句子顯示。保留含這些句子的原文，"
                       "不必重新辨認出處，也不必另外為同一處填 scriptures。"]
@@ -448,7 +499,7 @@ def user_prompt(lecture: str, decisions_record: dict[str, Any], claim_context: d
                           json.dumps(spans, ensure_ascii=False)]
             else:
                 lines += ["本段未確認有連續的整圖講解。圖由程式處理，不填 diagram_ref。"]
-        elif any("svg" in d for claim in claim_context["claims"] for d in claim.get("diagrams", [])):
+        elif any(is_renderable_diagram(d) for claim in claim_context["claims"] for d in claim.get("diagrams", [])):
             lines += ["每張投影片的 diagram_ref 只填這張要顯示的一張圖的 sha256。"
                       "圖須連到本張實際講述的 Claim；有圖也要保留講論要點。沒有圖就填空字串。"]
     elif claim_context is not None:
@@ -545,6 +596,22 @@ def _earlier_term_introduction(
     return None
 
 
+def parse_unit_verses(text: str, chapter: Chapter, chapters: tuple[int, ...]) -> list[str] | None:
+    """Verse labels of a series unit that spans chapters (U16: 太13:53–58, 太14, 太15:21–28);
+    each label must fall in one of the unit's own chapters."""
+    book = chapter_material.verse_range(chapter.passage)[0]
+    out: list[str] = []
+    for match in chapter_exposition._VERSE.finditer(str(text or "")):
+        first_chapter, first, second_chapter, last = match.groups()
+        if second_chapter and second_chapter != first_chapter:
+            return None
+        start, end = int(first), int(last) if last else int(first)
+        if end < start or int(first_chapter) not in chapters:
+            return None
+        out.append(f"{book}-{int(first_chapter)}-{start}" + (f"-{end}" if end != start else ""))
+    return out or None
+
+
 def parse_slide_verses(text: str, chapter: Chapter) -> list[str] | None:
     if not chapter.slide_scope:
         return chapter_exposition.parse_verses(text, chapter)
@@ -570,6 +637,10 @@ def check(
     *,
     cuv_root: Path | None = None,
     one_slide: list[tuple[str, str]] = (),
+    list_spans: list[tuple[str, str]] = (),
+    most_points: int = MOST_POINTS,
+    most_chars: int = MOST_POINT_CHARS,
+    unit_chapters: tuple[int, ...] = (),
     check_term_timing: bool = True,
     diagram_spans: tuple = (),
     verified_scriptures: tuple = (),
@@ -626,8 +697,8 @@ def check(
                 continue
             # A point is one short line. 510 published points are all ≤ 25 characters; a
             # 2026-11-18 answer carried pasted junk after the point (「新加坡總統府文件…🦉…」).
-            if len(text) > MOST_POINT_CHARS or "\n" in text or re.search(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", text):
-                problems.append(f"{title}: 要點「{text[:30]}…」不是一行短句（最多 {MOST_POINT_CHARS} 字、不換行、無表情符號）")
+            if len(text) > most_chars or "\n" in text or re.search(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", text):
+                problems.append(f"{title}: 要點「{text[:30]}…」不是一行短句（最多 {most_chars} 字、不換行、無表情符號）")
                 continue
             point = {"sentence": item["sentence"], "text": text}
             if str(item.get("source") or "").strip():
@@ -646,11 +717,20 @@ def check(
             problems.append(f"{own_ids[0]}: 沒有標題")
         held = any(own_ids[0] <= a and b in own_ids for a, b in one_slide)
         diagram_span = any(span["first"] in own_ids for span in diagram_spans)
-        limit = len(own_ids) if diagram_span else MOST_CASE_POINTS if held else MOST_POINTS
-        if not FEWEST_POINTS <= len(points) <= limit:
+        # A list he announces and takes item by item (#921) shows each point when he says it,
+        # as a diagram span does: six merged the centurion's start into his comparison 47 s later.
+        listed = any(own_ids[0] <= a and b in own_ids for a, b in list_spans)
+        limit = len(own_ids) if diagram_span else max(MOST_CASE_POINTS, most_points) if held else most_points
+        # Only the items of an announced list (#921) go uncounted; the rest of the slide keeps
+        # the usual limit (U05: two reasons for hating tax collectors let ten points through).
+        counted = [point for point in points
+                   if not any(a <= point["sentence"] <= b for a, b in list_spans)] if listed else points
+        if len(points) < FEWEST_POINTS or len(counted) > limit:
             problems.append(f"{title}: 要點 {len(points)} 條")
         verse_field = str(slide.get("verses") or "")
-        verses = [] if allow_no_chapter_verses and not verse_field.strip() else parse_slide_verses(verse_field, chapter)
+        verses = ([] if allow_no_chapter_verses and not verse_field.strip()
+                  else parse_unit_verses(verse_field, chapter, unit_chapters) if unit_chapters
+                  else parse_slide_verses(verse_field, chapter))
         if verses is None:
             problems.append(f"{title}: 經節讀不出來或不在這一章（{slide.get('verses')}）")
         scriptures = []
@@ -764,21 +844,29 @@ def checked(
         else:
             raw = place_case_diagrams(raw, claim_context, sentences(kept))
         raw = retime(raw, claim_context)
-    spans = []
+    spans, list_spans = [], []
     if claim_context is not None:
         from backend.pipeline.chapter_slide_cases import cases_for, resolve_cases
         try:
-            spans = [(c["from"], c["to"]) for c in resolve_cases(cases_for(claim_context.get("lecture", "")), sentences(kept),
-                     partial=claim_context.get("scope") == "subunit") if c["kind"] == "one_slide"]
+            held = [c for c in resolve_cases(cases_for(claim_context.get("lecture", ""), context=claim_context), sentences(kept),
+                    partial=claim_context.get("scope") == "subunit") if c["kind"] == "one_slide"]
+            spans = [(c["from"], c["to"]) for c in held]
+            list_spans = [(c["from"], c["to"]) for c in held if c.get("owner") == "argument" and c.get("listed")]
         except ValueError:
             spans = []  # check_cases reports the broken case below
     options = {"one_slide": spans} if spans else {}
+    if list_spans:
+        options["list_spans"] = list_spans
     if (claim_context or {}).get("verified_scriptures"):
         options["verified_scriptures"] = claim_context["verified_scriptures"]
     if scripture_placements is not None:
         options["verified_scriptures"] = scripture_placements
     if (claim_context or {}).get("scope") == "subunit":
         options["check_term_timing"] = False
+        options["most_points"] = SUBUNIT_MOST_POINTS
+        options["most_chars"] = SUBUNIT_MOST_POINT_CHARS
+        if claim_context.get("unit_chapters"):
+            options["unit_chapters"] = tuple(claim_context["unit_chapters"])
         options["allow_no_chapter_verses"] = True
         if (claim_context or {}).get("diagram_spans"):
             options["diagram_spans"] = claim_context["diagram_spans"]
@@ -803,7 +891,7 @@ def checked(
                 context=claim_context)["problems"]
             # 負責人指出過的問題（chapter_slide_cases.json），每次都查，不再回來。
             from backend.pipeline.chapter_slide_cases import cases_for, check_cases
-            cases = cases_for(claim_context.get("lecture", ""))
+            cases = cases_for(claim_context.get("lecture", ""), context=claim_context)
             if scripture_placements is not None:
                 cases = [case for case in cases if case["kind"] not in ("point", "not_before")]
             problems += check_cases(slides, cases, sentences(kept), partial=claim_context.get("scope") == "subunit")
@@ -855,7 +943,7 @@ def timed_diagrams(slides: list[dict], lines: list[dict], context: dict, timings
         on_slide = lambda sentence: sentence in by_id and slide["first"] <= sentence <= slide["last"]
         matches = []
         for claim in claims:
-            found = [d for d in claim.get("diagrams", []) if d["sha256"] == ref and "svg" in d]
+            found = [d for d in claim.get("diagrams", []) if d["sha256"] == ref and is_renderable_diagram(d)]
             if not found:
                 continue
             if timings is None and legacy_clock:
@@ -886,12 +974,21 @@ def timed_diagrams(slides: list[dict], lines: list[dict], context: dict, timings
             if sentence is None:
                 continue
             at = by_id[sentence]
-        image = base64.b64encode(item["svg"].encode()).decode("ascii")
-        placed[slide["first"]] = {
-            "at": at, "title": item["title"], "origin": item["origin"], "kind": item["kind"],
-            "sha256": ref, "image_src": "data:image/svg+xml;base64," + image,
-            **({"layout": item["layout"], "labels": item["labels"]} if legacy_clock and item.get("layout") else {}),
-        }
+        if item.get("media_type") == "image/png":
+            placed[slide["first"]] = {
+                "at": at, "title": item["title"], "origin": item["origin"], "kind": item["kind"],
+                "sha256": ref, "media_type": "image/png", "image_src": item["image_url"],
+                **({"width": item["width"], "height": item["height"]}
+                   if isinstance(item.get("width"), int) and isinstance(item.get("height"), int) else {}),
+                **({"alt": item["alt"]} if isinstance(item.get("alt"), str) and item["alt"].strip() else {}),
+            }
+        else:
+            image = base64.b64encode(item["svg"].encode()).decode("ascii")
+            placed[slide["first"]] = {
+                "at": at, "title": item["title"], "origin": item["origin"], "kind": item["kind"],
+                "sha256": ref, "image_src": "data:image/svg+xml;base64," + image,
+                **({"layout": item["layout"], "labels": item["labels"]} if legacy_clock and item.get("layout") else {}),
+            }
     return placed
 
 
@@ -961,6 +1058,7 @@ def decide(
     client: Any,
     force: bool = False,
     claim_context: dict[str, Any] | None = None,
+    revision: str | None = None,
 ) -> dict[str, Any]:
     decisions_path = chapter_exposition.record_path(data_base_dir, chapter.passage, lecture)
     if not decisions_path.exists():
@@ -976,19 +1074,31 @@ def decide(
         from backend.pipeline.chapter_slide_claims import validate_context
         validate_context(claim_context, chapter.passage, lecture, decisions_record,
                          decisions_sha(data_base_dir, chapter.passage, lecture))
-    prompt = user_prompt(lecture, decisions_record, claim_context)
+    prompt = user_prompt(lecture, decisions_record, claim_context) + (revision or "")
     schema = response_schema(claim_context)
     system = system_prompt(chapter, lecture, subunit=(claim_context or {}).get("scope") == "subunit")
     response = client.generate_json(system, prompt, schema)
     result = save(chapter, lecture, data_base_dir, response, prompt, kept, getattr(client, "model", ""), claim_context)
     # 程序核對不通過：把問題和上一份交回模型改，最多 REPAIRS 次。改的是同一份，不換提示詞。
-    repair_limit = REPAIRS if claim_context is not None and claim_context.get("scope") != "subunit" else 0
+    # A unit gets one repair of a program-check failure (U15: an inline note anchored to the wrong
+    # sentence stopped a revision); the reviewer is not called again for it.
+    repair_limit = (SUBUNIT_REPAIRS if (claim_context or {}).get("scope") == "subunit" else REPAIRS) \
+        if claim_context is not None else 0
     for _ in range(repair_limit):
         if result["status"] != "rejected":
             break
+        hint_lines = []
+        if claim_context is not None and any("但它的 source " in p for p in result["problems"]):
+            from backend.pipeline.chapter_slide_claims import source_context_index
+
+            ctx_index = source_context_index(claim_context, sentences(kept))
+            for sid in sorted(set(re.findall(r"綁在 (S\d{4,})", "\n".join(result["problems"])))):
+                covering = sorted(k for k, v in ctx_index.items() if v["first"] <= sid <= v["last"])
+                if covering:
+                    hint_lines.append(f"- 提示：涵蓋 {sid} 的有效 source 為 {', '.join(covering[:8])}")
         repair = (prompt + "\n\n上一份投影片（JSON）：\n" + json.dumps(response, ensure_ascii=False)
                   + "\n\n程序核對不通過，請整份交回並改正這些問題（其他照舊）：\n"
-                  + "\n".join(f"- {p}" for p in result["problems"]))
+                  + "\n".join([*(f"- {p}" for p in result["problems"]), *hint_lines]))
         response = client.generate_json(system, repair, schema)
         result = save(chapter, lecture, data_base_dir, response, prompt, kept, getattr(client, "model", ""), claim_context)
     return result
@@ -1044,6 +1154,7 @@ def save(
     normalized = raw
     placements = None
     preparation_problems = []
+    unplaced: list[str] = []
     content_only = (claim_context or {}).get("scope") == "subunit" and any(
         "evidence_sentence" in point for slide in raw for point in slide.get("points", []))
     if content_only:
@@ -1054,7 +1165,7 @@ def save(
         artifacts = data_base_dir.parent / "scripture-timing"
         placements, preparation_problems = locate_readings(
             raw, sentences(kept), claim_context.get("verified_scriptures", []),
-            lambda state, questions: jev(artifacts, JevPort(), state, questions))
+            lambda state, questions: jev(artifacts, JevPort(), state, questions), unplaced=unplaced)
         normalized = []
         for slide in raw:
             row = {**slide, "scriptures": []}
@@ -1077,7 +1188,7 @@ def save(
             chapter, lecture, subunit=(claim_context or {}).get("scope") == "subunit") + "\n" + prompt).encode("utf-8")).hexdigest(),
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "slides": slides,
-        "unshown_references": unshown,
+        "unshown_references": unshown + unplaced,
         "raw_slides": raw,
         **({"point_anchor_basis": "evidence"} if content_only else {}),
     }
@@ -1089,7 +1200,8 @@ def save(
                 source = sentences(kept)
                 requirements = chapter_slide_arguments.review_requirements(claim_context, source, slides)
                 try:
-                    bound = chapter_slide_arguments.bind_points(requirements, slides, record[key], recover_repeats=True)
+                    bound = chapter_slide_arguments.bind_points(requirements, slides, record[key], recover_repeats=True,
+                                                                  spread_ok=claim_context.get("scope") == "subunit")
                 except ValueError:
                     if claim_context.get("scope") != "subunit" or not isinstance(record[key], list):
                         raise
@@ -1103,7 +1215,8 @@ def save(
                     if not repeats:
                         raise
                     requirements = chapter_slide_arguments.apply_adjacent_repeats(requirements, slides, repeats)
-                    bound = chapter_slide_arguments.bind_points(requirements, slides, record[key], recover_repeats=True)
+                    bound = chapter_slide_arguments.bind_points(requirements, slides, record[key], recover_repeats=True,
+                                                                  spread_ok=claim_context.get("scope") == "subunit")
                     record[chapter_slide_arguments.CONFIRMED_REPEATS_KEY] = repeats
                 point_sentences = {route["id"]: route["writer_points"] for route in bound}
                 normalized = [{**row, "point_sentences": point_sentences[row["id"]]} for row in record[key]]

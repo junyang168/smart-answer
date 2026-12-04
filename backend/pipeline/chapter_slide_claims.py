@@ -427,15 +427,61 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
     for rid, entry in index.items():
         for cid in entry["claims"]:
             steps_of.setdefault(cid, set()).add(rid)
+    # A series unit argument (#921) gives the same thing two IDs: a node (N1) and the link
+    # that carries it (edge-1, N1 illustrates C002). A point usually presents a node together
+    # with the node it directly supports, answers or illustrates, and names only one of them
+    # (U03: 「人子連枕頭之處也沒有，跟隨前要算清代價」 named C002 while he told the scribe, N1).
+    # So for these outlines a point on the node, a directly linked node, or a link between
+    # them presents it.
+    kinds = {claim["claim_id"]: claim.get("kind") for claim in context.get("claims", [])}
+    near: dict[str, set] = {}
+    for claim in context.get("claims", []):
+        for step in claim["evidence_steps"]:
+            source, rid = step.get("source_node_id"), step.get("evidence_step_id")
+            if source and rid:
+                for node in (source, claim["claim_id"]):
+                    near.setdefault(node, set()).update({source, claim["claim_id"], rid})
+    for left, right in context.get("argument_links", []):
+        near.setdefault(left, set()).update({left, right})
+        near.setdefault(right, set()).update({left, right})
+    # A story that supports a point (U13: Pilgrim's Progress supports what he realised) may be
+    # listened to without a point of its own. One that illustrates an announced item (U02's
+    # healings) must still be shown.
+    illustrates = {step['source_node_id'] for claim in context.get('claims', [])
+                   for step in claim['evidence_steps']
+                   if step.get('source_node_id') and step.get('step_type') == 'illustrates'}
+    listened = {claim['claim_id'] for claim in context.get('claims', [])
+                if context.get('scope') == 'subunit' and claim.get('kind') == 'example'
+                and claim['claim_id'] not in illustrates}
+    listened |= {step['evidence_step_id'] for claim in context.get('claims', [])
+                 for step in claim['evidence_steps']
+                 if step.get('source_node_id') in listened and step.get('evidence_step_id')}
     reported = set()
     stated = {c['claim_id']: c['stated'] for c in context.get('claims', [])
               if isinstance(c.get('stated'), str) and c['stated'].startswith('S')}
     for rid, entry in sorted(index.items(), key=lambda kv: (kv[1]["first"], kv[0])):
+        if rid in listened:
+            continue
         at = stated.get(rid) or entry['first']
         slide = next((s for s in slides if s["first"] <= at <= s["last"]), None)
         if slide is None or at in reported:
             continue
         related = {rid} | entry["claims"] | {r for cid in entry["claims"] for r in steps_of.get(cid, ())}
+        if near:
+            nodes = entry["claims"] | ({rid} if rid in near else set())
+            # A question is presented by whatever a slide says about its answers and their support
+            # or the view they refute (U15: Q001 ← C005 ← C010 → N18, the misreading), up to
+            # three steps out.
+            reach = {node for node in nodes if kinds.get(node) == "question"}
+            for _ in range(3):
+                reach |= {other for node in reach for other in near.get(node, ()) if other in near}
+            nodes |= reach
+            nodes |= {step["source_node_id"] for claim in context["claims"] for step in claim["evidence_steps"]
+                      if step.get("evidence_step_id") == rid and step.get("source_node_id")}
+            linked = set().union(*(near.get(node, set()) for node in nodes)) if nodes else set()
+            # A question and its answer present each other: a point on the answer's own link
+            # (U05: edge-7, N7 supports C001) also presents the question N7 answers (N6).
+            related |= linked | {r for node in linked for r in set(steps_of.get(node, ())) | near.get(node, set())}
         if readings.get(rid):
             shown = [parse_reference(item["slug"]) for item in slide.get("scriptures", [])]
             if all(any(chapter_slides.scripture_covers(ref, wanted) for ref in shown)
@@ -1011,10 +1057,12 @@ def main():
 class RecordedClient:
     """Save exact requests and raw CLI replies; replay never starts an unknown call."""
 
-    def __init__(self, client, directory: Path, *, once: bool = False):
+    def __init__(self, client, directory: Path, *, once: bool = False, allowed: int = 1):
         self.client, self.directory = client, directory
         self.model = client.model
         self.once = once
+        #: How many distinct requests a one-shot directory may hold (a writer plus its repairs).
+        self.allowed = allowed
 
     def generate_json(self, system, prompt, schema):
         request = {"system": system, "user": prompt, "schema": schema, "model": self.model}
@@ -1022,7 +1070,7 @@ class RecordedClient:
         root.mkdir(parents=True, exist_ok=True)
         target = root / "request.json"
         saved = root / "answer.json"
-        if self.once and any(path != target for path in self.directory.glob("*/request.json")):
+        if self.once and sum(path != target for path in self.directory.glob("*/request.json")) >= self.allowed:
             raise ValueError("A different one-shot request is already saved for this subunit")
         try:
             with target.open("x", encoding="utf-8") as stream:

@@ -118,7 +118,7 @@ export default function ExtractionHealthPage() {
                       {reason.sentence}
                     </p>
                     {reason.link && (
-                      <Link href={reason.link.href} className="whitespace-nowrap text-[0.8rem] text-indigo-700 hover:underline">
+                      <Link prefetch={false} href={reason.link.href} className="whitespace-nowrap text-[0.8rem] text-indigo-700 hover:underline">
                         {reason.link.label} →
                       </Link>
                     )}
@@ -137,7 +137,7 @@ export default function ExtractionHealthPage() {
         <span>{report.advisory}</span>
         <span>coverage · stranded · sound 由現有的包算出，沒有多跑</span>
         <span>reachable 要等 #148 的第二次執行</span>
-        <Link href="/admin/wang/runs" className="text-indigo-700 hover:underline">
+        <Link prefetch={false} href="/admin/wang/runs" className="text-indigo-700 hover:underline">
           哪幾篇跑過 → 抽取總表
         </Link>
       </footer>

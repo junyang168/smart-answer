@@ -53,6 +53,18 @@ def test_received_prose_traditional_preserves_links_identifiers_and_slides(repo)
     assert entry.presider=='刘纳' and entry.scripture==['1ki-19-1-18']
 
 
+def test_sunday_resources_preserve_worker_names_and_convert_song_titles(monkeypatch):
+    from backend.api import service
+    from backend.api.models import SundaySong, SundayWorker
+
+    monkeypatch.setattr(service, 'list_sunday_workers', lambda: [SundayWorker(name='余克宇')])
+    monkeypatch.setattr(service, 'list_sunday_songs', lambda: [SundaySong(id='song', title='赞美耶稣')])
+
+    resources = service.sunday_service_resources()
+    assert resources.workers[0].name == '余克宇'
+    assert resources.displayLabels == {'赞美耶稣': '讚美耶穌'}
+
+
 def test_week_rollover_freezes_previous_sunday_snapshot(repo,monkeypatch):
     repo._save_sunday_service_entries([SundayServiceEntry(date='2026-11-15',health_prayer_markdown='上週'),SundayServiceEntry(date='2026-11-22')])
     shared=repo.get_sunday_prayer()
