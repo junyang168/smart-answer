@@ -284,6 +284,11 @@ def import_candidate_to_editor(data_root: Path, item: str, out_dir: Path) -> dic
     return receipt
 
 
+def _is_billing_exhausted(exc: Exception) -> bool:
+    msg = f"{type(exc).__name__}: {exc}"
+    return "402" in msg and ("RESOURCE_EXHAUSTED" in msg or "Payment Required" in msg or "prepayment" in msg)
+
+
 def _run_sermon_through_pools(
     entry: dict,
     out_dir: Path,
@@ -298,6 +303,7 @@ def _run_sermon_through_pools(
     skip_completed: bool = True,
     data_root: Path | None = None,
     auto_import: bool = False,
+    billing_exhausted: threading.Event | None = None,
 ) -> dict:
     """Advance one sermon sequentially across the four resource pools."""
     media = Path(entry["media_path"])
@@ -330,6 +336,9 @@ def _run_sermon_through_pools(
         return {"item": entry["item"], "status": "skipped_completed", "editor_import": import_result}
 
     try:
+        if billing_exhausted is not None and billing_exhausted.is_set() and not (out_dir / "transcribe.json").is_file():
+            status_callback(entry["item"], "paused_billing", stage="transcribe", error="Paused after HTTP 402")
+            return {"item": entry["item"], "status": "paused_billing"}
         run_stage(asr_pool, "transcribe")
         run_stage(agy_pool, "flash")
         run_stage(codex_pool, "timing", use_mps=True)
@@ -343,6 +352,8 @@ def _run_sermon_through_pools(
         status_callback(entry["item"], "completed", stage="layout", elapsed_s=elapsed, editor_import=import_result)
         return {"item": entry["item"], "status": "completed", "elapsed_s": elapsed, "editor_import": import_result}
     except Exception as exc:
+        if billing_exhausted is not None and _is_billing_exhausted(exc):
+            billing_exhausted.set()
         elapsed = round(time.monotonic() - started, 2)
         status_callback(entry["item"], "failed", error=f"{type(exc).__name__}: {exc}", elapsed_s=elapsed)
         return {"item": entry["item"], "status": "failed", "error": str(exc), "elapsed_s": elapsed}
@@ -400,6 +411,7 @@ def run_series_batch(
     save_json(status_path, {"updated_at": _now_iso(), "items": list(statuses.values())})
 
     mps_lock = threading.Lock()
+    billing_exhausted = threading.Event()
     driver_workers = max(1, asr_workers + agy_workers + codex_workers)
     with (
         ThreadPoolExecutor(max_workers=max(1, asr_workers)) as asr_pool,
@@ -422,6 +434,7 @@ def run_series_batch(
                 skip_completed=skip_completed,
                 data_root=data_root,
                 auto_import=auto_import,
+                billing_exhausted=billing_exhausted,
             )
             for entry in ready
         ]
