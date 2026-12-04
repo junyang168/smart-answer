@@ -9,9 +9,10 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.bible_study.paths import data_base_dir, load_env
 from backend.pipeline.chapter_preview_publish import catalog, digest, preview_root
@@ -26,14 +27,25 @@ REVIEW_PROMPT = """獨立核對候選查經入口。對照完整口述、經文�
 逐題核對是否重列同一講解，並從讀經和解說確認主解段落首尾，檢查有無漏掉收束經節或納入旁引。
 章號、投影片、單元標題與旁引僅供定位。只收錄實際展開目標經文的講解。
 例證和僅短暫提到的內容不另設入口。空候選也須核實確無符合條件的講解。
-issues 逐項記錄具體缺陷及原句位置。只有完整候選能發布時，approved 為 true 且 issues 為空。"""
+每一項具體缺陷填入 findings（含 severity 與 detail，標明原句位置），issues 可留空：
+- major（須停下檢查系統或提示詞）：非釋經／例證／短暫旁引誤建入口、將旁引他章掛到目標章或大範圍掛錯經節、遺漏整段獨立釋經、導讀嚴重超出或扭曲原話、切掉核心論證前提導致聽眾完全聽不懂、或誤併大段無關內容。
+- minor（局部邊界微調，可給一次修正機會）：主解主題與經文方向正確，僅起聽或收束邊界差少許鋪墊句、相鄰過渡經節差一兩節、或標題導讀局部措辭需微調。
+在合理連續譜內、不影響聽眾獨立聽懂與原話忠實度的細微偏好差異，不列為缺陷。
+只有完整候選能發布時，approved 為 true 且 findings、issues 皆為空。"""
 TERMINAL = {"published", "no_entries", "review_required", "source_changed"}
+
+
+class ReviewFinding(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    severity: Literal["minor", "major"]
+    detail: str
 
 
 class Review(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     approved: bool
-    issues: list[str]
+    findings: list[ReviewFinding] = Field(default_factory=list)
+    issues: list[str] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -196,10 +208,10 @@ def review_payload(review_input):
     return payload
 
 
-def review_payloads(review_input):
+def review_payloads(review_input, *, prefix="review"):
     """Return one payload when it fits, or lossless per-recording slices for multi-lecture units."""
     try:
-        return [("review", None, review_payload(review_input))]
+        return [(prefix, None, review_payload(review_input))]
     except ValueError:
         pass
     source = review_input["source"]
@@ -247,11 +259,34 @@ def review_payloads(review_input):
                                       if t["recording"] in recording_ids],
             "candidate": part_candidates,
         }
-        slices.append((f"review-{index}", src, review_payload(part_input)))
+        slices.append((f"{prefix}-{index}", src, review_payload(part_input)))
     all_recordings = {t["recording"] for t in review_input["published_transcripts"]}
     if covered_recordings != all_recordings or covered_candidates != len(review_input["candidate"]):
         raise ValueError("分堂審閱無法無損涵蓋全部錄音與候選，未送出")
     return slices
+
+
+def _run_review(reviewer, directory, review_input, *, prefix="review"):
+    """Run one review pass (single or lossless per-recording). Unclassified issues fail closed to major."""
+    slices = review_payloads(review_input, prefix=prefix)
+    all_approved = True
+    findings = []
+    for subdir, label, payload in slices:
+        response = RecordedClient(reviewer, directory / subdir, once=True).generate_json(
+            REVIEW_PROMPT, payload, Review.model_json_schema())
+        part = Review.model_validate(response)
+        tag = f"[{label}] " if label else ""
+        part_findings = [
+            ReviewFinding(severity=f.severity, detail=f"{tag}{f.detail}")
+            for f in part.findings
+        ]
+        if part.issues and not part.findings:
+            part_findings.extend(ReviewFinding(severity="major", detail=f"{tag}{text}") for text in part.issues)
+        if not part.approved or part_findings:
+            all_approved = False
+            findings.extend(part_findings or [ReviewFinding(severity="major", detail=f"{tag}獨立核對未通過")])
+    issues = [f.detail for f in findings]
+    return Review(approved=all_approved and not findings, findings=findings, issues=issues)
 
 
 def process(data, release, generator, reviewer, verify):
@@ -292,29 +327,43 @@ def process(data, release, generator, reviewer, verify):
         return
     if current(data, release) is None:
         return
-    review_input = {"source": packet, "published_transcripts": [
+    published_transcripts = [
         {"section": s["passage"], "recording": r["source_id"], "lines": r["transcript"]}
         for s in audio["sections"] for r in s["sermons"]
-    ], "candidate": compiled["entries"]}
+    ]
+    review_input = {"source": packet, "published_transcripts": published_transcripts, "candidate": compiled["entries"]}
     try:
-        slices = review_payloads(review_input)
-        all_approved = True
-        all_issues = []
-        for subdir, label, payload in slices:
-            response = RecordedClient(reviewer, directory / subdir, once=True).generate_json(
-                REVIEW_PROMPT, payload, Review.model_json_schema())
-            part_verdict = Review.model_validate(response)
-            if not part_verdict.approved or part_verdict.issues:
-                all_approved = False
-                prefix = f"[{label}] " if label else ""
-                all_issues.extend(f"{prefix}{issue}" for issue in (part_verdict.issues or ["獨立核對未通過"]))
-        verdict = Review(approved=all_approved and not all_issues, issues=all_issues)
+        verdict = _run_review(reviewer, directory, review_input, prefix="review")
     except ValueError as exc:
         set_state(data, release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
         return
-    if not verdict.approved or verdict.issues:
-        set_state(data, release, "review_required", "；".join(verdict.issues) or "獨立核對未通過")
-        return
+    initial_verdict = None
+    if not verdict.approved or verdict.findings or verdict.issues:
+        # Major issues stop immediately so we inspect system/prompt causes; minor-only issues get one revision.
+        minor_only = bool(verdict.findings) and all(f.severity == "minor" for f in verdict.findings)
+        if not minor_only:
+            set_state(data, release, "review_required", "；".join(verdict.issues) or "獨立核對未通過")
+            return
+        if current(data, release) is None:
+            return
+        initial_verdict = verdict
+        feedback = {"previous_entries": selection["entries"], "minor_issues": [f.detail for f in verdict.findings]}
+        try:
+            selection = extract_entries(
+                scope, graph, audio, verses,
+                RecordedClient(generator, directory / "selection-rev1", once=True),
+                feedback=feedback,
+            )
+            compiled = {**compile_passage(selection, graph, audio, verses), "text": verses}
+            review_input = {"source": packet, "published_transcripts": published_transcripts,
+                            "candidate": compiled["entries"]}
+            verdict = _run_review(reviewer, directory, review_input, prefix="review-rev1")
+        except ValueError as exc:
+            set_state(data, release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
+            return
+        if not verdict.approved or verdict.findings or verdict.issues:
+            set_state(data, release, "review_required", "；".join(verdict.issues) or "局部修正後獨立核對仍未通過")
+            return
     if current(data, release) is None:
         return
     new_scope, new_graph, new_audio, new_verses = preview_inputs(data, release.series, release.version, published=True)
@@ -326,6 +375,9 @@ def process(data, release, generator, reviewer, verify):
                "inputs_sha256": fingerprint, "candidate_sha256": digest(selection),
                "review_input_sha256": digest(review_input), "compiled_sha256": digest(compiled),
                "review": verdict.model_dump(), "models": [generator.model, reviewer.model]}
+    if initial_verdict is not None:
+        receipt["initial_review"] = initial_verdict.model_dump()
+        receipt["revision_count"] = 1
     if row := publish_study(data, release, compiled, receipt):
         read_result(data, release, row, verify)
 

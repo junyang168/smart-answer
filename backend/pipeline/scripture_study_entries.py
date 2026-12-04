@@ -148,7 +148,7 @@ EXTRACT_PROMPT = (
     "reading_matches 列出整節讀經與口述序號的文字匹配提示，未匹配不代表沒讀，有匹配也不代表必有獨立講解。"
     "若明示連續讀完一段並作為同一主解事件展開，包含構成事件收束的經節，verses 填完整讀段的首節與末節（含末節），即使重點只在其中一句；核對所讀節數與末節減首節加一是否相符。"
     "保留整個主解段落的首尾，不可只取關鍵引句，也不可因旁引或投影片列出較廣範圍就擴大。\n"
-    "每個入口從 positions[0] 起聽須具備完整起聽語境，若段內回指前文所立的前提、定義或圖示（如「我畫的那個圖」「前面說的原則」），positions[0] 必須往前包進該必要前提的起點，不可只截最後結論；到 positions[1] 須有完整收束，勿納入無關的轉場過渡語。"
+    "每個入口從 positions[0] 起聽須具備完整起聽語境，若段內回指前文所立的核心論證前提或圖示（如「我畫的那個圖」），positions[0] 必須往前包進該核心論證的起點，不可只截最後結論；但不可為了單純詞語呼應而把整單元開頭通讀或無關插話併入本題；到 positions[1] 須有完整收束，勿納入無關的轉場過渡語。"
     "同一單元的 sentences 可能橫跨多堂錄音（不同 source）；每個入口的 positions 首末句必須全部落在同一個 source 內，嚴禁跨越不同 source 的邊界。"
     "輸出 section 使用對應實際播放段的 passage（包括續講），一個 section 可有多個獨立問題。"
     "nodes 列出的每一個節點，其 at 必須至少有一個句號落在該入口自己的 positions[0]..positions[1] 閉區間內（且位於可聽段內，非 left_out）；延伸題也不可引用只出現在父題範圍內的節點。\n"
@@ -158,12 +158,22 @@ EXTRACT_PROMPT = (
 )
 
 
-def extract_entries(spec, graph, audio, verses, client):
-    """Generate a blind candidate, with no reference labels or previously selected ranges."""
+def extract_entries(spec, graph, audio, verses, client, *, feedback=None):
+    """Generate a blind candidate, or a bounded revision when minor review feedback is supplied."""
     from backend.pipeline.chapter_slide_claims import digest
 
     packet = study_packet(spec, graph, audio, verses)
-    answer = client.generate_json(EXTRACT_PROMPT, json.dumps(packet, ensure_ascii=False), Candidates.model_json_schema())
+    if feedback is None:
+        prompt, payload = EXTRACT_PROMPT, packet
+    else:
+        prompt = (
+            EXTRACT_PROMPT + "\n"
+            "以下是初稿候選與獨立複核指出的局部微調意見（minor）。"
+            "只針對列出的意見修正對應入口的起訖邊界、經節或導讀措辭，保留其餘已合格入口，"
+            "並確保輸出仍嚴格滿足單一 source、節點在 positions 內及所有原話規則。"
+        )
+        payload = {**packet, "revision_feedback": feedback}
+    answer = client.generate_json(prompt, json.dumps(payload, ensure_ascii=False), Candidates.model_json_schema())
     rows = Candidates.model_validate(answer).model_dump()["entries"]
     # Preserve the recorded reply. Only identical rows may collapse, never ID conflicts.
     unique = []
@@ -171,7 +181,7 @@ def extract_entries(spec, graph, audio, verses, client):
         if row not in unique:
             unique.append(row)
     return {**spec, "entries": unique, "index_version": audio["resume_version"],
-            "candidate_origin": client.model, "request_packet_sha256": digest(packet)}
+            "candidate_origin": client.model, "request_packet_sha256": digest(payload)}
 
 
 def boundary(sentences, position, transcript, *, edge):

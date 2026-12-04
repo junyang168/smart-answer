@@ -304,3 +304,64 @@ def test_oversized_multi_recording_review_splits_losslessly_by_recording():
     assert second["review_scope"]["other_recording_candidates"][0]["id"] == "c1"
     assert len(first["source"]["edges"]) == 1 and len(second["source"]["edges"]) == 1
     assert all(len(payload.encode()) <= study.REVIEW_MAX_BYTES for _, _, payload in slices)
+
+
+class SequenceModel:
+    def __init__(self, name, answers):
+        self.model = name
+        self.answers = list(answers)
+        self.calls = []
+
+    def generate_json(self, system, payload, schema):
+        self.calls.append(json.loads(payload))
+        return self.answers.pop(0)
+
+
+def test_major_finding_stops_without_revision(release_case, monkeypatch):
+    data, versions, _ = release_case
+    entry = {"id": "topic", "title": "一題", "intro": "", "verses": [13, 13],
+             "nodes": ["C1"], "positions": [1, 1], "section": "mat-19-1-30-series-U18", "extension_of": ""}
+    gen = SequenceModel("gpt", [{"entries": [entry]}])
+    rev = SequenceModel("neon", [{
+        "approved": False,
+        "findings": [
+            {"severity": "minor", "detail": "邊界微調"},
+            {"severity": "major", "detail": "掛錯經節"},
+        ],
+        "issues": [],
+    }])
+    monkeypatch.setattr(study, "wake", lambda path: study.run(path, clients=(gen, rev), verify=lambda *_: None))
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    release = study.StudyRelease("series", "U18", versions["U18"])
+    assert study.state(data, release)["status"] == "review_required"
+    assert "掛錯經節" in study.state(data, release)["detail"]
+    assert [len(gen.calls), len(rev.calls)] == [1, 1]
+
+
+@pytest.mark.parametrize("second_approved", [True, False])
+def test_minor_only_finding_gets_single_bounded_revision(release_case, monkeypatch, second_approved):
+    data, versions, _ = release_case
+    entry = {"id": "topic", "title": "一題", "intro": "", "verses": [13, 13],
+             "nodes": ["C1"], "positions": [1, 1], "section": "mat-19-1-30-series-U18", "extension_of": ""}
+    revised = {**entry, "title": "修正後標題"}
+    gen = SequenceModel("gpt", [{"entries": [entry]}, {"entries": [revised]}])
+    rev = SequenceModel("neon", [
+        {"approved": False, "findings": [{"severity": "minor", "detail": "標題局部微調"}], "issues": []},
+        {"approved": second_approved,
+         "findings": [] if second_approved else [{"severity": "minor", "detail": "仍需微調"}],
+         "issues": []},
+    ])
+    monkeypatch.setattr(study, "wake", lambda path: study.run(path, clients=(gen, rev), verify=lambda *_: None))
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    release = study.StudyRelease("series", "U18", versions["U18"])
+    assert [len(gen.calls), len(rev.calls)] == [2, 2]
+    assert gen.calls[1]["revision_feedback"]["minor_issues"] == ["標題局部微調"]
+    if second_approved:
+        assert study.state(data, release)["status"] == "published"
+        receipt_key = listening.catalog(data)["series"]["U18"]["study_receipt"]
+        receipt = json.loads((listening.preview_root(data) / "published/study/receipts" / f"{receipt_key}.json").read_text())
+        assert receipt["revision_count"] == 1
+        assert receipt["initial_review"]["findings"][0]["severity"] == "minor"
+    else:
+        assert study.state(data, release)["status"] == "review_required"
+        assert "study_receipt" not in listening.catalog(data)["series"]["U18"]
