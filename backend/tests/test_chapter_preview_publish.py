@@ -120,3 +120,34 @@ def test_reviewed_study_and_listening_share_one_catalog_switch(tmp_path, monkeyp
     assert compiled["section"] == index["sections"][0]["passage"]
     assert saved["index_version"] == index["sections"][0]["study_version"]
     assert pub.inventory(data)[0]["units"][0]["choices"][0]["study_pending"] is False
+
+
+def test_promote_accepts_unit_mode_semantic_eval_across_multiple_recordings(tmp_path, monkeypatch):
+    data = tmp_path / "web/data"
+    spec = data / "unit_argument_series/series/segmentation.json"
+    spec.parent.mkdir(parents=True)
+    spec.write_text(json.dumps({"series": "八", "sources": [{"lecture": "L1", "source_id": "l1"},
+                                                            {"lecture": "L2", "source_id": "l2"}],
+                                "units": [{"unit_id": "U02", "passage": "太24", "ranges": ["L1-S1", "L2-S1"]}]}))
+    root = pub.preview_root(data)
+    root.mkdir()
+    sermons = [
+        {"source_id": sid, "transcript_id": sid, "slides": [{"at": 2, "title": "解經"}],
+         "media_url": "audio", "stretches": [{"start": 2, "end": 4}],
+         "transcript": [{"at": 2, "end": 4, "text": "原句"}]}
+        for sid in ("l1", "l2")
+    ]
+    base = {"sub_unit": "U02", "title": "再臨", "source": "紐約靈命進深會", "chapter": "mat-24-1-51",
+            "playback": {"selection_preview": True, "sections": [{"sermons": sermons}]}}
+    monkeypatch.setattr(pub, "reviewed_media", lambda *_: None)
+
+    unified = {**base, "files": {"slides": "s", "selection": "sel", "semantic-eval": "ev"}}
+    v_ok = pub.digest(unified)
+    (root / (v_ok + ".json")).write_text(json.dumps({**unified, "version": v_ok}))
+    assert pub.promote(data, "series", {"U02": v_ok}, whole=True, previous={}) == 1
+
+    partial = {**base, "files": {"slides": "s", "selection": "sel", "semantic-eval-1": "ev1"}}
+    v_bad = pub.digest(partial)
+    (root / (v_bad + ".json")).write_text(json.dumps({**partial, "version": v_bad}))
+    with pytest.raises(ValueError, match="Eval"):
+        pub.promote(data, "series", {"U02": v_bad}, whole=True, previous={})
