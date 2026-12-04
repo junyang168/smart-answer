@@ -152,3 +152,27 @@ def test_inline_note_invalid_scripture_slug_returns_problem_instead_of_raising()
     ]
     problems, _, _ = chapter_slides.check(slides, kept, chapter)
     assert any("cor1-10-33" in p for p in problems)
+
+
+def test_inline_note_span_mismatch_includes_cuv_verse_text_hint():
+    from backend.pipeline.chapter_material import resolve_chapter
+
+    chapter = resolve_chapter("mat-24-1-51")
+    kept = [
+        {"id": "U001", "start": 0.0, "end": 5.0, "text": "馬太福音二十四章四十二節說你們要警醒。",
+         "sentences": [{"start": 0.0, "end": 5.0, "text": "馬太福音二十四章四十二節說你們要警醒。"}]},
+    ]
+    slides = [
+        {
+            "first": "S0001",
+            "title": "警醒",
+            "verses": "24:42",
+            "points": [{"sentence": "S0001", "text": "要警醒。"}],
+            "scriptures": [{"sentence": "S0001", "ref": "太24:42"}],
+            "inline_notes": [
+                {"sentence": "S0001", "scripture": "mat-24-42", "verse": 42, "span": "你們要警醒", "note": "原文意思"}
+            ],
+        }
+    ]
+    problems, _, _ = chapter_slides.check(slides, kept, chapter)
+    assert any("儆醒" in p and "該節和合本原文" in p for p in problems)

@@ -809,7 +809,8 @@ def check(
                 # 模型寫「得著」、和合本檔是「得着」：同一個字。存和合本的寫法，頁面才找得到。
                 note = {**note, "span": text[folded:folded + len(note["span"])]}
             if text.count(note["span"]) != 1:
-                problems.append(f"{title}: 無法在和合本 {note['scripture']} 第 {note['verse']} 節唯一定位「{note['span']}」")
+                hint = f"（該節和合本原文：「{text}」，請改用其中完全相符且唯一出現的連續字串）" if text else ""
+                problems.append(f"{title}: 無法在和合本 {note['scripture']} 第 {note['verse']} 節唯一定位「{note['span']}」{hint}")
                 continue
             inline_notes.append({**note, "reading": ""})  # 不另列讀法（負責人 2026-11-15）
         normalised.append({
