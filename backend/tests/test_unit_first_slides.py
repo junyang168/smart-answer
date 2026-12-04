@@ -232,6 +232,12 @@ def test_evaluate_ignores_transcript_editor_note_for_original_language_check():
     assert res["problems"] == []
 
 
+def test_reads_scripture_matches_multi_verse_reading_across_range():
+    bible = chapter_slide_eval.Bible()
+    sentence = "「在那些日子，那災難以後，日頭要變黑了，月亮也不放光，眾星要從天上墜落，天勢都要震動。"
+    assert chapter_slide_eval.reads_scripture(sentence, "mrk-13-24-27", bible) is True
+
+
 def test_evaluate_recognizes_plural_suffix_grammar_point():
     kept = [
         {"id": "U001", "start": 0.0, "end": 5.0,
@@ -248,3 +254,9 @@ def test_evaluate_recognizes_plural_suffix_grammar_point():
     ]
     res = chapter_slide_eval.evaluate(slides, kept, candidates=[])
     assert res["problems"] == []
+
+
+def test_reads_scripture_matches_multi_verse_reading_across_range():
+    bible = chapter_slide_eval.Bible()
+    sentence = "「在那些日子，那災難以後，日頭要變黑了，月亮也不放光，眾星要從天上墜落，天勢都要震動。"
+    assert chapter_slide_eval.reads_scripture(sentence, "mrk-13-24-27", bible) is True

@@ -111,7 +111,13 @@ class Bible:
 
 
 def reads_scripture(text: str, slug: str, bible: Bible) -> bool:
-    return any(_is_reading(sample, verse) for sample in _reading_samples(text) for _, verse in bible.verses(slug))
+    verses = [verse for _, verse in bible.verses(slug)]
+    if len(verses) > 1:
+        union: set[str] = set()
+        for v in verses:
+            union.update(v)
+        verses.append(union)
+    return any(_is_reading(sample, verse) for sample in _reading_samples(text) for verse in verses)
 
 
 def evaluate(
