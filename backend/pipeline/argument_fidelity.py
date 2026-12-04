@@ -29,8 +29,9 @@ RULE = ('他是口語講課，這不是法律條文：措辭、語氣、詳略�
 # The reviewer's side of claim_unit_argument.SPEAKER_RULE (#889): the writer is told who is speaking,
 # so the judge must count the same mistakes. Not in JEV_QUESTION, whose threshold was measured without it.
 SPEAKER_CHECK = ('分清說話的人。以下都算 changed：把他念出的經文字面、聽眾的話、他轉述別人的話（他沒有明說同意）寫成他的判斷；'
-                 '把他講自己的事寫成講所有人；把他明說錯誤、笑話或不可能的看法寫成中性的疑問或他的看法。'
-                 '照實寫成經文說、聽眾說、別人說，或他接過別人的話自己接著講下去而寫成他的判斷，都不算。')
+                 '把他講自己的事寫成講所有人；把耶穌對某人說的話、或他用耶穌的口吻對經文中某人說的話寫成對所有人的教導（他沒有明說推及聽眾）；'
+                 '把他明說錯誤、笑話或不可能的看法寫成中性的疑問或他的看法。'
+                 '照實寫成經文說、聽眾說、別人說、耶穌對那人說，或他接過別人的話自己接著講下去而寫成他的判斷，都不算。')
 INSTRUCTION = ('你核對另一個模型從講道逐字稿寫出的記錄。每個工作給出記錄的種類（kind）、它寫的一句話（statement），'
                '這條記錄所根據的他的原話（his_words），和同一段論證裡他前後的話（context）。'
                '判斷以 his_words 為主；statement 裡的話若在 context 裡他說過，不算添加。\n' + RULE + '\n' + SPEAKER_CHECK + '\n'
