@@ -230,3 +230,21 @@ def test_evaluate_ignores_transcript_editor_note_for_original_language_check():
     ]
     res = chapter_slide_eval.evaluate(slides, kept, candidates=[])
     assert res["problems"] == []
+
+
+def test_evaluate_recognizes_plural_suffix_grammar_point():
+    kept = [
+        {"id": "U001", "start": 0.0, "end": 5.0,
+         "text": "希伯來文神的名字 אֱלֹהִים 是複數。",
+         "sentences": [{"start": 0.0, "end": 5.0, "text": "希伯來文神的名字 אֱלֹהִים 是複數。"}]},
+    ]
+    slides = [
+        {
+            "first": "S0001",
+            "title": "猶太用語",
+            "points": [{"sentence": "S0001", "text": "Elohim 的複數及 -im 後綴強調神的大能。"}],
+            "scriptures": [],
+        }
+    ]
+    res = chapter_slide_eval.evaluate(slides, kept, candidates=[])
+    assert res["problems"] == []

@@ -30,7 +30,7 @@ READING_SHARE = 0.7
 #: 已顯示的經文只要有一節與這句這麼相近，就算畫面上有他念的經文。
 SHOWN_SHARE = 0.5
 _ORIGINAL_SCRIPT = re.compile(r"[Ͱ-Ͽἀ-῿֐-׿]")
-_GRAMMAR_WORDS = re.compile(r"原文|希臘文|希伯來文|時態|現在式|將來式|未來式|過去式|不定過去")
+_GRAMMAR_WORDS = re.compile(r"原文|希臘文|希伯來文|亞蘭文|時態|現在式|將來式|未來式|過去式|不定過去|複數|單數|後綴|字根|語態")
 # A language name alone is background, not a note to show (owner 2026-12-01, U11: 「只懂希臘文的人
 # 不會這樣講」 argues from the Aramaic setting). He is explaining the original only when the
 # sentence also talks about a word, its meaning or its grammar, or names a tense.
