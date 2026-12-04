@@ -410,18 +410,14 @@ export default function ChapterSlide({
   const hasDiagram = Boolean(currentDiagram);
   const hasVerse = shown.length > 0;
   const hasSecondary = hasDiagram || hasVerse;
-  const latestVerseAt = shown[0]?.at ?? -1;
-  const defaultSecondary: "diagram" | "verse" =
-    hasDiagram && hasVerse
-      ? (latestVerseAt > currentDiagram!.at ? "verse" : "diagram")
-      : hasDiagram
-        ? "diagram"
-        : "verse";
+  // Once a slide's structural diagram is active, keep showing it by default so quoting
+  // verses mid-explanation never preempts the diagram; listeners can still toggle to 經文.
+  const defaultSecondary: "diagram" | "verse" = hasDiagram ? "diagram" : "verse";
   const [secondaryOverride, setSecondaryOverride] = useState<{
     key: string;
     tab: "diagram" | "verse";
   } | null>(null);
-  const secondaryKey = `${slide.at}:${currentDiagram?.sha256 ?? ""}:${latestVerseAt}`;
+  const secondaryKey = `${slide.at}:${currentDiagram?.sha256 ?? ""}`;
   const activeSecondary: "diagram" | "verse" =
     secondaryOverride && secondaryOverride.key === secondaryKey
       ? secondaryOverride.tab
