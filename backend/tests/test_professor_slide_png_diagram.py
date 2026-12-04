@@ -180,3 +180,108 @@ def test_original_audio_slide_diagram_endpoint(tmp_path: Path, monkeypatch: pyte
         with pytest.raises(HTTPException) as exc:
             original_audio.slide_diagram(bad)
         assert exc.value.status_code == 404
+
+
+def test_gold_key_diagrams_carry_across_cuts_and_pass_eval(tmp_path: Path):
+    """Gold Key regression for 2021/U01 Slide 2 (Chiasm) and Slide 3 (Seven Woes).
+
+    When a slide with a structural diagram is split across short audio stretches,
+    the diagram must remain attached to every subsequent slice of that slide
+    (just like revealed points and scriptures), never vanishing after the first slice.
+    """
+    from backend.pipeline import chapter_listening_cuts
+
+    raw = _minimal_png()
+    sha = hashlib.sha256(raw).hexdigest()
+    diag_dir = tmp_path / "slide_diagrams"
+    diag_dir.mkdir()
+    (diag_dir / f"{sha}.png").write_bytes(raw)
+
+    # Gold Key 2: Slide 3 (406.04..576.0) split across multiple cuts after diagram.at=408.0
+    row = {
+        "stretches": [{"start": 406.04, "end": 576.0}],
+        "slides": [{
+            "at": 406.04,
+            "seconds": 169.96,
+            "title": "七禍的交叉結構與重點",
+            "points": [{"at": 440.0, "text": "七段按A、B、C、D，再返回C′、B′、A′，彼此相連。"}],
+            "scriptures": [],
+            "verses": ["mat-23-13-32"],
+            "diagram": {
+                "at": 408.0,
+                "title": "太 23:13–32 七禍交錯結構",
+                "origin": "professor_slide",
+                "kind": "chiasm",
+                "sha256": sha,
+                "media_type": "image/png",
+                "image_src": f"/api/public/original-audio/diagrams/{sha}.png",
+            },
+        }],
+        "transcript": [
+            {"at": 408.0, "end": 411.8, "text": "太23:13-32"},
+            {"at": 418.13, "end": 420.8, "text": "A. 13不承認耶穌為彌賽亞"},
+            {"at": 440.0, "end": 448.0, "text": "七段彼此相連"},
+        ],
+    }
+    edit = {
+        "media": "2021-u01.mp3",
+        "excluded": [],
+        "audio_sha256": "e" * 64,
+        "clock": [
+            {"start": 406.04, "end": 411.85, "media_start": 319.04},
+            {"start": 418.13, "end": 420.81, "media_start": 331.13},
+            {"start": 422.75, "end": 576.0, "media_start": 335.75},
+        ],
+    }
+    projected = chapter_listening_cuts._project_row(row, edit)
+    assert len(projected["slides"]) == 3
+    for sl in projected["slides"]:
+        assert sl.get("diagram") is not None, f"Diagram vanished on slice at={sl['at']}"
+        assert sl["diagram"]["sha256"] == sha
+
+    # Must also pass diagram_index_problems on all carried-over slices!
+    index = {"sections": [{"sermons": [projected]}]}
+    assert chapter_listening_eval.diagram_index_problems(index, data_root=tmp_path) == []
+
+    # Conversely, a slice BEFORE diagram.at (like Slide 1 88.0..222.87 before diagram.at=223.18)
+    # must NOT show the diagram prematurely.
+    row_pre = {
+        "stretches": [{"start": 88.0, "end": 340.0}],
+        "slides": [{
+            "at": 88.0,
+            "seconds": 252.0,
+            "title": "諷刺與真話並不矛盾",
+            "points": [{"at": 198.36, "text": "問題"}],
+            "scriptures": [{"at": 166.3, "scripture": "mat-23-1-4", "label": "馬太福音 23:1-4"}],
+            "verses": ["mat-23-1-4"],
+            "diagram": {
+                "at": 223.18,
+                "title": "太 23:2–4 諷刺與真話的交錯結構",
+                "origin": "professor_slide",
+                "kind": "chiasm",
+                "sha256": sha,
+                "media_type": "image/png",
+                "image_src": f"/api/public/original-audio/diagrams/{sha}.png",
+            },
+        }],
+        "transcript": [
+            {"at": 166.3, "end": 170.0, "text": "經文"},
+            {"at": 223.18, "end": 224.2, "text": "太23:2-4"},
+            {"at": 231.32, "end": 240.0, "text": "講解"},
+        ],
+    }
+    edit_pre = {
+        "media": "2021-u01.mp3",
+        "excluded": [],
+        "audio_sha256": "e" * 64,
+        "clock": [
+            {"start": 88.0, "end": 222.87, "media_start": 1.0},
+            {"start": 223.18, "end": 224.26, "media_start": 136.18},
+            {"start": 231.32, "end": 340.0, "media_start": 144.32},
+        ],
+    }
+    proj_pre = chapter_listening_cuts._project_row(row_pre, edit_pre)
+    assert proj_pre["slides"][0].get("diagram") is None
+    assert proj_pre["slides"][1].get("diagram") is not None
+    assert proj_pre["slides"][2].get("diagram") is not None
+

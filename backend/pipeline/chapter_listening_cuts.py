@@ -537,7 +537,7 @@ def _project_row(row, edit):
                         # Previously revealed points can carry across a cut if
                         # their own anchors are still playable.
                         rendered[key] = [p for p in slide[key] if inside(p['at']) and p['at'] < end]
-                if 'diagram' in slide and not (span['start'] <= slide['diagram']['at'] < end):
+                if 'diagram' in slide and not (inside(slide['diagram']['at']) and slide['diagram']['at'] < end):
                     rendered.pop('diagram')
                 # A title can cover more than one retained stretch. Keep it
                 # before its first surviving point, respecting that point's time.
