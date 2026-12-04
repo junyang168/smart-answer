@@ -50,7 +50,7 @@ def _check_projection(data_root, passage, plan, sub_id, bundle):
         raise ValueError('PPT publication would change lecture playback or another Sub-unit')
     displayed = {'sections': target}
     problems = (chapter_listening_eval.playback_alignment_problems(displayed)
-                + chapter_listening_eval.diagram_index_problems(displayed))
+                + chapter_listening_eval.diagram_index_problems(displayed, data_root=data_root))
     if problems:
         raise ValueError(f'Sub-unit playback alignment failed: {problems}')
     return {**after, 'sections': target, 'sermons': []}

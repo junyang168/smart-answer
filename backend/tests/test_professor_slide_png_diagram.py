@@ -285,3 +285,20 @@ def test_gold_key_diagrams_carry_across_cuts_and_pass_eval(tmp_path: Path):
     assert proj_pre["slides"][1].get("diagram") is not None
     assert proj_pre["slides"][2].get("diagram") is not None
 
+    # Continuity guard: if a subsequent slice of the same slide ever drops its diagram,
+    # diagram_index_problems must fail closed and block stage/publish.
+    broken = {
+        "sections": [{
+            "sermons": [{
+                **projected,
+                "slides": [
+                    projected["slides"][0],
+                    {k: v for k, v in projected["slides"][1].items() if k != "diagram"},
+                    projected["slides"][2],
+                ],
+            }],
+        }],
+    }
+    broken_problems = chapter_listening_eval.diagram_index_problems(broken, data_root=tmp_path)
+    assert any("Diagram disappeared across cut" in p for p in broken_problems)
+
