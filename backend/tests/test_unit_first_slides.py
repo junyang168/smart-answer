@@ -128,3 +128,27 @@ def test_reusable_passed_windows_inherits_only_fully_passed_matching_windows(tmp
         prev_receipt, model="gemini-4-neon-high", criteria={"faithfulness": "changed", "coverage": "c"}
     )
     assert diff_criteria == {}
+
+
+def test_inline_note_invalid_scripture_slug_returns_problem_instead_of_raising():
+    from backend.pipeline.chapter_material import resolve_chapter
+
+    chapter = resolve_chapter("mat-26-1-75")
+    kept = [
+        {"id": "U001", "start": 0.0, "end": 5.0, "text": "保羅在哥林多前書十章三十三節說。",
+         "sentences": [{"start": 0.0, "end": 5.0, "text": "保羅在哥林多前書十章三十三節說。"}]},
+    ]
+    slides = [
+        {
+            "first": "S0001",
+            "title": "測試標題",
+            "verses": "26:28",
+            "points": [{"sentence": "S0001", "text": "第一條要點。"}],
+            "scriptures": [],
+            "inline_notes": [
+                {"sentence": "S0001", "scripture": "cor1-10-33", "verse": 33, "span": "益處", "note": "原文意思"}
+            ],
+        }
+    ]
+    problems, _, _ = chapter_slides.check(slides, kept, chapter)
+    assert any("cor1-10-33" in p for p in problems)

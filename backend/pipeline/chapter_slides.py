@@ -769,7 +769,11 @@ def check(
                     unshown.append(f"{title}（{line['id']}）：逐字稿裡有 {slug}")
         inline_notes = []
         for note in slide.get("inline_notes", []):
-            wanted = parse_reference(note["scripture"])
+            try:
+                wanted = parse_reference(note["scripture"])
+            except ValueError:
+                problems.append(f"{title}: 經文註解的經文代號格式無效「{note['scripture']}」（{note['sentence']}）")
+                continue
             matching = [item for item in scriptures if wanted is not None
                         and (ref := parse_reference(item["slug"])) is not None
                         and (ref["slug_book"], ref["chapter"]) == (wanted["slug_book"], wanted["chapter"])
