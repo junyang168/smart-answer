@@ -102,7 +102,7 @@ def resolve_sermon_media(
         candidate = tr_dir / f"source{ext}"
         if candidate.is_file():
             return candidate
-    if item in ingest_map and ingest_map[item].is_file():
+    if item in ingest_map and ingest_map[item].is_file() and ingest_map[item].suffix.lower() in MEDIA_EXTENSIONS:
         return ingest_map[item]
     rec_path = tr_dir / "source-record.json"
     if rec_path.is_file():
