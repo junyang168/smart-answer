@@ -142,3 +142,37 @@ def test_joined_transcript_line_has_only_two_verified_time_boundaries():
     sentences[3]['source_id'] = '另一講'
     with pytest.raises(ValueError, match='unresolved'):
         boundary(sentences, 3, transcript, edge='start')
+
+
+@pytest.mark.parametrize('variant', ['identical', 'conflict', 'independent'])
+def test_entry_identity_across_sources(variant):
+    spec, graph, audio, verses = material()
+    first = spec['entries'][0]
+    other = deepcopy(first)
+    if variant == 'conflict':
+        other['verses'] = [17, 17]
+    elif variant == 'independent':
+        other.update(id='second', title='另一題', verses=[18, 18])
+
+    class Replay:
+        model = 'fixture'
+
+        def generate_json(self, system, prompt, schema):
+            return {'entries': [first, other]}
+
+    result = extract_entries(spec, graph, audio, verses, Replay())
+    if variant == 'conflict':
+        with pytest.raises(ValueError, match='duplicate'):
+            compile_passage(result, graph, audio, verses)
+    else:
+        rows = compile_passage(result, graph, audio, verses)['entries']
+        assert len(rows) == (1 if variant == 'identical' else 2)
+        assert rows[0]['verses'] == first['verses']
+
+
+def test_reading_matches_are_hints_only_for_unique_whole_verses():
+    from backend.pipeline.scripture_study_entries import reading_matches
+
+    target = {'3': '跟着他到這裏。', '4': '重複', '5': '重複', '6': '事情完了。'}
+    lines = [{'text': text} for text in ['「跟著他到這裡！', '重複', '事情', '事情完了。」']]
+    assert reading_matches(lines, target) == [{'position': 1, 'verse': 3}, {'position': 4, 'verse': 6}]

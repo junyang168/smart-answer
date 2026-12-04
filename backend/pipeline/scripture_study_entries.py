@@ -106,11 +106,26 @@ def listening_outline(graph, audio, target):
     return outline
 
 
+def reading_matches(sentences, target):
+    """Only unique whole-verse matches are hints. Keep original text for judgement."""
+    def key(text):
+        return re.sub(r'[^a-zA-Z0-9一-鿿]', '', text).replace('着', '著').replace('裏', '裡')
+
+    lookup = defaultdict(list)
+    for verse, text in target.items():
+        if key(text):
+            lookup[key(text)].append(int(verse))
+    return [{"position": i, "verse": matches[0]}
+            for i, sentence in enumerate(sentences, 1)
+            if len(matches := lookup.get(key(sentence["text"]), [])) == 1]
+
+
 def study_packet(spec, graph, audio, verses):
     passage = f"{spec['book'].lower()}-{spec['chapter']}-{spec['first_verse']}-{spec['last_verse']}"
     sections = listening_outline(graph, audio, passage)
+    target = {str(v): verses[str(v)] for v in range(spec["first_verse"], spec["last_verse"] + 1)}
     return {
-        "target": {str(v): verses[str(v)] for v in range(spec["first_verse"], spec["last_verse"] + 1)},
+        "target": target, "reading_matches": reading_matches(graph["sentences"], target),
         "unit_revision": graph["change_set_id"], "listening_version": audio["resume_version"],
         "sections": sections, "nodes": graph["nodes"], "edges": graph["edges"],
         "question_states": graph.get("question_states", []),
@@ -130,14 +145,19 @@ def extract_entries(spec, graph, audio, verses, client):
         "先沿用這個大綱判斷哪些頁共同展開同一題，再從論證與原句驗證主解經文、起點與收束。"
         "換頁、投影片中的要點及旁證本身不構成新入口。來自他講或編輯整理的圖只作導航，"
         "頁面用語不能當作本講原話。輸出 section 使用實際播放段的 passage（包括續講），"
-        "一個 section 可有多題。只提一句或單獨聽不懂的論據留在主題內，不另設入口。"
-        "先定主解起訖節 verses、同講口述的首末句序號 positions 和依據的 nodes，再擬繁體中文短題 title。"
+        "一個 section 可有多個獨立問題。同一講解在大綱、投影片、論證及口述中反覆出現，只輸出一次。每個入口的 id 必須唯一，交卷前逐項核對，不得換 id 重列同一題。只提一句或單獨聽不懂的論據留在主題內，不另設入口。"
+        "reading_matches 列出整節讀經與口述序號的文字匹配，未匹配不代表沒讀。若明示讀一段且連續讀完，投影片也指向同一主解段，verses 填完整讀段的首節與末節（含末節），即使重點只在其中一句。核對所讀節數與末節減首節加一是否相符。保留整個主解段落的首尾，包括構成事件收束的經節。不可只取關鍵引句，也不可因旁引或投影片列出較廣範圍就擴大。先定主解起訖節 verses、同講口述的首末句序號 positions 和依據的 nodes，再擬繁體中文短題 title。"
         "可獨立理解且實際回答的原問題可摘用，其餘用中性主題。intro 給一句從經文出發的聆聽線索。"
         "只作延伸的題列在主題之後，以 extension_of 指向先前的 id，其餘填空字串。無合適講解可回空。"
     )
     answer = client.generate_json(prompt, json.dumps(packet, ensure_ascii=False), Candidates.model_json_schema())
     rows = Candidates.model_validate(answer).model_dump()["entries"]
-    return {**spec, "entries": rows, "index_version": audio["resume_version"],
+    # Preserve the recorded reply. Only identical rows may collapse, never ID conflicts.
+    unique = []
+    for row in rows:
+        if row not in unique:
+            unique.append(row)
+    return {**spec, "entries": unique, "index_version": audio["resume_version"],
             "candidate_origin": client.model, "request_packet_sha256": digest(packet)}
 
 
