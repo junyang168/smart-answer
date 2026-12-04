@@ -323,9 +323,10 @@ def apply_turn_patches(text: str, patches: list[dict]) -> tuple[str, list[dict],
     return result, [x[3] for x in accepted], rejected
 
 
-def agy_audio_call(model_name: str, audio_paths: Path | list[Path], prompt: str, packet: dict, schema: dict, *, timeout_s: int = 300) -> dict:
+def agy_audio_call(model_name: str, audio_paths: Path | list[Path], prompt: str, packet: dict, schema: dict, *, timeout_s: int = 360, max_attempts: int = 2) -> dict:
     """Invoke Gemini model via Antigravity (agy) subscription CLI with audio read_file."""
     import tempfile
+    import time
     from backend.pipeline.agy_subscription_client import _resolve_executable, subscription_environment
 
     paths = [audio_paths] if isinstance(audio_paths, Path) else list(audio_paths)
@@ -354,13 +355,27 @@ def agy_audio_call(model_name: str, audio_paths: Path | list[Path], prompt: str,
             "--json-schema", str(schema_path),
             f"--print={full_prompt}",
         ]
-        completed = subprocess.run(cmd, cwd="/tmp", capture_output=True, text=True, env=env, timeout=timeout_s, check=False)
-        if completed.returncode != 0:
-            raise RuntimeError(f"agy subscription call failed ({completed.returncode}): {(completed.stderr or completed.stdout)[-1000:]}")
-        envelope = json.loads(completed.stdout)
-        if envelope.get("status") != "SUCCESS" or not isinstance(envelope.get("structured_output"), dict):
-            raise RuntimeError(f"agy returned invalid structured output: {json.dumps(envelope, ensure_ascii=False)[:800]}")
-        return envelope
+        last_error = None
+        for attempt in range(1, max(1, max_attempts) + 1):
+            try:
+                completed = subprocess.run(cmd, cwd="/tmp", capture_output=True, text=True, env=env, timeout=timeout_s, check=False)
+            except subprocess.TimeoutExpired as exc:
+                last_error = RuntimeError(f"agy subscription call timed out after {timeout_s}s (attempt {attempt}/{max_attempts})")
+                if attempt < max_attempts:
+                    time.sleep(5)
+                    continue
+                raise last_error from exc
+            if completed.returncode != 0:
+                last_error = RuntimeError(f"agy subscription call failed ({completed.returncode}): {(completed.stderr or completed.stdout)[-1000:]}")
+                if attempt < max_attempts:
+                    time.sleep(5)
+                    continue
+                raise last_error
+            envelope = json.loads(completed.stdout)
+            if envelope.get("status") != "SUCCESS" or not isinstance(envelope.get("structured_output"), dict):
+                raise RuntimeError(f"agy returned invalid structured output: {json.dumps(envelope, ensure_ascii=False)[:800]}")
+            return envelope
+        raise last_error or RuntimeError("agy subscription call failed")
     finally:
         schema_path.unlink(missing_ok=True)
 
