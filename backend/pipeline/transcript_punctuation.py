@@ -52,13 +52,21 @@ COMBINED_PROMPT = """對完整講道逐字稿同時補標點和分段。輸入�
 COMBINED_SCHEMA = obj({"o": {"type": "array", "items": {"type": "string"}}})
 
 
-def combined_operations(turns, folder):
-    model = VisionReviewer("openai", COMBINED_PROMPT, COMBINED_SCHEMA)
-    model.config.update(max_output_tokens=12000, reasoning={"effort": "medium"})
+def combined_operations(turns, folder, *, transport="api", sol_model="gpt-6.1-sol"):
     packet = [[i, t["speaker"], t["text"]] for i, t in enumerate(turns, 1)]
     folder.mkdir(parents=True, exist_ok=True)
-    answer = saved_response(folder, "combined", model, packet, lambda: cleanup_generate(
-        model, json.dumps(packet, ensure_ascii=False, separators=(",", ":"))))
+    if transport == "codex":
+        from backend.pipeline.transcript_gemini_proofreading import codex_saved_call
+        answer = codex_saved_call(
+            folder, "combined", sol_model, "medium", 12000,
+            COMBINED_PROMPT, json.dumps(packet, ensure_ascii=False, separators=(",", ":")),
+            COMBINED_SCHEMA, input_record=packet,
+        )
+    else:
+        model = VisionReviewer("openai", COMBINED_PROMPT, COMBINED_SCHEMA)
+        model.config.update(max_output_tokens=12000, reasoning={"effort": "medium"})
+        answer = saved_response(folder, "combined", model, packet, lambda: cleanup_generate(
+            model, json.dumps(packet, ensure_ascii=False, separators=(",", ":"))))
     check_schema(answer, COMBINED_SCHEMA)
     return answer["o"]
 

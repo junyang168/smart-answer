@@ -59,8 +59,8 @@ def proofreading_blocks(cues):
     return result
 
 
-def mark_repetition(text, quote, retained):
-    """Apply one exact, reversible deletion of adjacent repeated speech."""
+def mark_repetition(text, quote, retained, *, allow_false_start=False):
+    """Apply one exact, reversible deletion of adjacent repeated speech or false starts."""
     if not quote or not retained.strip() or text.count(quote) != 1 or "~" in quote:
         return text
     size = len(quote) - len(retained)
@@ -80,13 +80,21 @@ def mark_repetition(text, quote, retained):
             continue
         cut = quote[start:end]
         repeated = spoken(cut)
-        if not repeated or re.search(r"[不沒没未無无非勿別别第章節节\d]", cut):
+        if not repeated:
+            continue
+        # Never soft-delete negations or scripture/chapter numbers unless audio-backed false start
+        # explicitly avoids numbers/chapter refs; negation words remain strictly protected.
+        if re.search(r"[不沒没未無无非勿別别第章節节\d]", cut):
             continue
         left, right = spoken(quote[:start]), spoken(quote[end:])
-        # More than one redundant repetition may be removed in a single span.
-        if not any(repeated == repeated[:n] * (len(repeated) // n)
-                   and (left.endswith(repeated[:n]) or right.startswith(repeated[:n]))
-                   for n in range(1, len(repeated) + 1) if len(repeated) % n == 0):
+        is_adjacent_repeat = any(
+            repeated == repeated[:n] * (len(repeated) // n)
+            and (left.endswith(repeated[:n]) or right.startswith(repeated[:n]))
+            for n in range(1, len(repeated) + 1) if len(repeated) % n == 0
+        )
+        # Bounded false-start / self-correction deletion (only when audio-backed and <= 15 chars)
+        is_bounded_false_start = allow_false_start and len(repeated) <= 15 and bool(left or right)
+        if not (is_adjacent_repeat or is_bounded_false_start):
             continue
         a, b = position + start, position + end
         return text[:a] + "~~" + text[a:b] + "~~" + text[b:]
