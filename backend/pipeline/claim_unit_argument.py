@@ -219,6 +219,8 @@ SPEAKER_RULE = (
     "他念出的經文寫成經文說的（「24:36說……」），他接著的解釋才是他的判斷，經文字面與他的解釋不同時照他的解釋寫；"
     "聽眾的話、他轉述別人的話（「有人跟我講」）不是他的判斷，除非他明說同意；"
     "他講自己的事（「我是神學教授，神要跟我算帳」）不改寫成講所有人；"
+    "耶穌對某人說的話，或他用耶穌的口吻對經文中某人說的話（「你好好的計算計算」「你的優先次序要搞清楚」），"
+    "寫成耶穌對那人說的，不改寫成對所有人的教導，除非他明說推及聽眾；"
     "他明說錯誤、笑話或不可能的看法，寫成他否定，不寫成中性的疑問；他說的「只有」「決定性」「絕對」照原強度保留。"
 )
 
@@ -276,8 +278,19 @@ GRAPH_PROMPT = (
     "所有question都填状态，未答的保留未答，不补答案。gaps只列读过原文后仍无法落实的必要承接。"
     "不要为把图连满而强加关系，不用任何外部资料。"
 )
+# Items he announces and then takes one by one (#921: 太 8:1–17 「三個耶穌治病的插曲」 — only the
+# long centurion story got a node; the leper and Peter's mother-in-law lived only inside the summary
+# Claim's sentence, anchored where he said they were chosen, so no listener step could reach them).
+ENUMERATION_RULE = (
+    "他先宣告一组分项（如「三个耶稣治病的插曲」「有两个问题」），再依次讲各项时，每一项各有一个节点："
+    "事例用example，论点用claim；at从他开始讲这一项的那一句起，列他讲这一项的句子；"
+    "用illustrates或supports连向宣告或总括这组分项的节点，reason说明这一项是第几项。"
+    "某一项已有节点就直接用，不重复建。不要只把各项写进总括节点的陈述里。"
+    "他没有宣告成组、只是顺口带过的几件事，不按本条拆分。"
+)
+
 # What the connection step actually sends; _request_bytes measures the same text.
-CONNECTION_PROMPT = GRAPH_PROMPT + SPEAKER_RULE + DIGRESSION_RULE
+CONNECTION_PROMPT = GRAPH_PROMPT + SPEAKER_RULE + DIGRESSION_RULE + ENUMERATION_RULE
 
 
 def check_positions(values, length):

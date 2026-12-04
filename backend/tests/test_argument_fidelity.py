@@ -191,3 +191,8 @@ def test_unit_argument_records_tags_refuted_position_and_support_roles():
     assert '[關聯邊 refutes｜被反駁的他方立場，非本Claim主張] 有人說耶穌怕人悔改。' in hw
     assert '[關聯邊 supports｜Evidence] 原文用的是虛擬式。' in hw or '[關聯邊 supports｜Evidence] 因為原文用的是虛擬式。' in hw
     assert '[被轉述／反駁的他方立場] 有人說耶穌怕人悔改。' in by_id['N1']['his_words']
+
+
+def test_speaker_check_mirrors_jesus_to_one_person_rule():
+    assert '把耶穌對某人說的話' in af.SPEAKER_CHECK
+    assert af.SPEAKER_CHECK in af.INSTRUCTION
