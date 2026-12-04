@@ -217,7 +217,7 @@ def test_phase_b_and_recheck_cli_forward_review_model(tmp_path, monkeypatch):
     seen = []
 
     def fake_phase_b(series, **kwargs):
-        seen.append(("phase_b", series, kwargs["review_model"]))
+        seen.append(("phase_b", series, kwargs["review_model"], kwargs["auto_load"]))
         return {"phase": "b", "units": []}
 
     def fake_recheck(series, units, **kwargs):
@@ -228,13 +228,56 @@ def test_phase_b_and_recheck_cli_forward_review_model(tmp_path, monkeypatch):
     monkeypatch.setattr(P, "recheck_fidelity", fake_recheck)
 
     assert P.main(["--series", "2012-nysc-matthew-3", "--phase", "b", "--data-base-dir", str(tmp_path)]) == 0
-    assert P.main(["--series", "2012-nysc-matthew-3", "--phase", "b", "--review-model", "failover",
+    assert P.main(["--series", "2012-nysc-matthew-3", "--phase", "b", "--review-model", "failover", "--no-load",
                    "--data-base-dir", str(tmp_path)]) == 0
     assert P.main(["--series", "2012-nysc-matthew-3", "--phase", "recheck", "--units", "U02",
                    "--review-model", "claude-opus-5-5", "--data-base-dir", str(tmp_path)]) == 0
 
     assert seen == [
-        ("phase_b", "2012-nysc-matthew-3", "gemini-4-neon-high"),
-        ("phase_b", "2012-nysc-matthew-3", "failover"),
+        ("phase_b", "2012-nysc-matthew-3", "gemini-4-neon-high", True),
+        ("phase_b", "2012-nysc-matthew-3", "failover", False),
         ("recheck", "2012-nysc-matthew-3", ["U02"], "claude-opus-5-5"),
     ]
+
+
+def test_phase_b_auto_loads_clean_units_and_skips_dirty_units(tmp_path, monkeypatch):
+    from backend.pipeline import unit_argument_load as loader
+
+    series_dir = tmp_path / "unit_argument_series" / "2012-nysc-matthew-3" / "units"
+    for uid, clean in (("U01", True), ("U02", False)):
+        u = series_dir / uid
+        u.mkdir(parents=True)
+        (u / "unit-argument.json").write_text(json.dumps({"nodes": {"C1": {}}}), encoding="utf-8")
+        (u / "fidelity_summary.json").write_text(
+            json.dumps({"total_nodes": 1, "faithful": 1 if clean else 0, "changed": 0 if clean else 1, "added": 0, "findings": [] if clean else [{"id": "C1"}]}),
+            encoding="utf-8",
+        )
+        (u / "roundtrip_diff.json").write_text(
+            json.dumps({"summary_metrics": {"core_units_missing": 0, "core_units_partial": 0, "omission_count": 0,
+                                            "distortion_count": 0, "noise_count": 0, "silent_omission_count": 0,
+                                            "true_extraction_gap_count": 0}}),
+            encoding="utf-8",
+        )
+
+    synced = []
+    monkeypatch.setattr(
+        loader,
+        "sync_unit",
+        lambda conn, unit_dir, *, series_id, unit_id, **kw: (synced.append(unit_id) or {"status": "loaded", "unit_id": unit_id}),
+    )
+
+    class FakeReviewer:
+        model = "gemini-4-neon-high"
+
+    res = P.run_phase_b(
+        "2012-nysc-matthew-3",
+        data_base_dir=tmp_path,
+        opus_judge_client=FakeReviewer(),
+        opus_attr_client=FakeReviewer(),
+        auto_load=True,
+        db_conn=object(),
+    )
+    assert synced == ["U01"]
+    by_uid = {u["unit_id"]: u for u in res["units"]}
+    assert by_uid["U01"]["clean"] is True and by_uid["U01"]["db_sync"]["status"] == "loaded"
+    assert by_uid["U02"]["clean"] is False and by_uid["U02"]["db_sync"]["status"] == "skipped"

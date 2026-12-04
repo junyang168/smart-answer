@@ -342,3 +342,46 @@ def test_two_units_of_one_lecture_keep_their_own_slides_in_postgres(tmp_path: Pa
     finally:
         with psycopg.connect(base + "/postgres", autocommit=True) as admin:
             admin.execute(f"DROP DATABASE IF EXISTS {db_name}")
+
+
+def test_sync_unit_is_idempotent_and_replaces_without_duplicates(tmp_path, monkeypatch):
+    unit_dir = tmp_path / "U02"
+    _write_json(unit_dir / "unit-argument.json", {"version": "unit_argument_candidate_v1", "nodes": {"C1": {}}})
+    sha_v1 = U.file_sha256(unit_dir / "unit-argument.json")
+
+    state = {"holders": []}
+    load_calls = []
+
+    monkeypatch.setattr(U, "_active_unit_holders", lambda conn, s, u: list(state["holders"]))
+
+    def fake_load(conn, udir, *, series_id, unit_id, replaces=None, **kwargs):
+        sha = U.file_sha256(Path(udir) / "unit-argument.json")
+        cs_id = f"unit-argument-{series_id}-{unit_id}-{sha[:12]}"
+        load_calls.append((cs_id, replaces))
+        state["holders"] = [(cs_id, sha)]
+        return {"change_set_id": cs_id, "read_back": "matches"}
+
+    monkeypatch.setattr(U, "load_unit", fake_load)
+
+    # 1. First sync loads the unit
+    r1 = U.sync_unit(object(), unit_dir, series_id="2012-nysc-matthew-3", unit_id="U02", data_base_dir=tmp_path)
+    assert r1["status"] == "loaded"
+    assert load_calls == [(f"unit-argument-2012-nysc-matthew-3-U02-{sha_v1[:12]}", None)]
+
+    # 2. Second identical sync is a no-op (unchanged, no duplicate write)
+    r2 = U.sync_unit(object(), unit_dir, series_id="2012-nysc-matthew-3", unit_id="U02", data_base_dir=tmp_path)
+    assert r2["status"] == "unchanged"
+    assert len(load_calls) == 1
+
+    # 3. Updated unit-argument.json replaces the active holder cleanly
+    _write_json(unit_dir / "unit-argument.json", {"version": "unit_argument_candidate_v1", "nodes": {"C1": {}, "N1": {}}})
+    sha_v2 = U.file_sha256(unit_dir / "unit-argument.json")
+    r3 = U.sync_unit(object(), unit_dir, series_id="2012-nysc-matthew-3", unit_id="U02", data_base_dir=tmp_path)
+    assert r3["status"] == "replaced"
+    assert r3["replaced"] == f"unit-argument-2012-nysc-matthew-3-U02-{sha_v1[:12]}"
+    assert load_calls[-1] == (f"unit-argument-2012-nysc-matthew-3-U02-{sha_v2[:12]}", r3["replaced"])
+
+    # 4. Duplicate active holders fail closed
+    state["holders"] = [("cs-a", "aaa"), ("cs-b", "bbb")]
+    with pytest.raises(ValueError, match="duplicate active holders"):
+        U.sync_unit(object(), unit_dir, series_id="2012-nysc-matthew-3", unit_id="U02", data_base_dir=tmp_path)
