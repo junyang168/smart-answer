@@ -9,9 +9,19 @@
   "first_verse": 17,
   "last_verse": 20,
   "audio_passage": "mat-5-1-48",
+  "index_version": "6ab1d53bdaf82138c7787b99bdef8e5587337e2b42f9681abc4c4125a7cca348",
+  "text": {
+    "17": "「莫想我來要廢掉律法和先知。我來不是要廢掉，乃是要成全。",
+    "18": "我實在告訴你們，就是到天地都廢去了，律法的一點一畫也不能廢去，都要成全。",
+    "19": "所以，無論何人廢掉這誡命中最小的一條，又教訓人這樣作，他在天國要稱為最小的。但無論何人遵行這誡命，又教訓人遵行，他在天國要稱為大的。",
+    "20": "我告訴你們，你們的義若不勝於文士和法利賽人的義，斷不能進天國。」"
+  },
+  "candidate_origin": "reviewed_pilot_selection",
   "entries": [
     {
       "id": "law-promise",
+      "title": "律法的一點一畫也不能廢去，為什麼今天不用再獻祭？",
+      "intro": "從「直到成全」讀起，再看食物潔淨和獻祭的要求。這個難題延續到第二講。",
       "verses": [
         17,
         18
@@ -27,19 +37,7 @@
         "C004"
       ],
       "section": "mat-5-17-20-sub-3.1-run-1",
-      "title": "律法的一點一畫也不能廢去，為什麼今天不用再獻祭？",
-      "intro": "從「直到成全」讀起，再看食物潔淨和獻祭的要求。這個難題延續到第二講。",
       "source": "2011 NYSC 專題：馬太福音釋經（二）1",
-      "recording": "SRC-nysc_2011_2_1-e855641bcead",
-      "unit_label": "律法不能廢去，為何有些要求不再遵行？",
-      "at": 2106.12,
-      "end": 3183.17,
-      "sentence_ids": [
-        "S0008#305",
-        "S0009#431"
-      ],
-      "body_sha256": "4278e7a8956112c3ceed9776948edd5c906b235e9498ca500440698ab95d2924",
-      "audio_revision": "854f614c86715cf55efd892885f9dc2a84ac3b7a800b8700a64ea1b82ccbd28e",
       "listening_unit": {
         "unit_id": "3",
         "unit_passage": "mat-5-17-20",
@@ -51,7 +49,7 @@
       },
       "slide_refs": [
         {
-          "at": 2106.12,
+          "at": 2104.04,
           "title": "律法不能廢去的限定"
         },
         {
@@ -79,10 +77,22 @@
           "title": "誡命要求與不再獻祭的問題"
         }
       ],
-      "outline_sha256": "2c461297c021e91d2a740934d4ac586b05b8f893285f0ccc8dfde86fd4af6b97"
+      "outline_sha256": "4a28007a8b17e2b36766e3012ad74dd87c41bd8fe5845c33cd756380aaefea9f",
+      "recording": "SRC-nysc_2011_2_1-e855641bcead",
+      "unit_label": "律法不能廢去，為何有些要求不再遵行？",
+      "body_sha256": "4278e7a8956112c3ceed9776948edd5c906b235e9498ca500440698ab95d2924",
+      "audio_revision": "854f614c86715cf55efd892885f9dc2a84ac3b7a800b8700a64ea1b82ccbd28e",
+      "at": 2104.04,
+      "end": 3183.172,
+      "sentence_ids": [
+        "S0008#305",
+        "S0009#431"
+      ]
     },
     {
       "id": "law-covenant",
+      "title": "那麼，今天要遵守的是什麼律法？",
+      "intro": "第二講先重述上一講的難題，再從「約」理解摩西律法與基督律法的關係。",
       "verses": [
         17,
         20
@@ -98,19 +108,7 @@
         "C015"
       ],
       "section": "mat-5-17-20-sub-3.2-run-2",
-      "title": "那麼，今天要遵守的是什麼律法？",
-      "intro": "第二講先重述上一講的難題，再從「約」理解摩西律法與基督律法的關係。",
       "source": "2011 NYSC 專題：馬太福音釋經（二）2",
-      "recording": "SRC-nysc_2011_2_2-debf2ccdd72f",
-      "unit_label": "摩西律法與基督律法",
-      "at": 37.25,
-      "end": 1203.6,
-      "sentence_ids": [
-        "S0001#007",
-        "S0007#175"
-      ],
-      "body_sha256": "d937ccb437295254aa6d983b5382174c676dbba5e91dd0c694786ef3ec969d44",
-      "audio_revision": null,
       "listening_unit": {
         "unit_id": "3",
         "unit_passage": "mat-5-17-20",
@@ -122,7 +120,7 @@
       },
       "slide_refs": [
         {
-          "at": 37.24,
+          "at": 37.2,
           "title": "耶穌與摩西律法"
         },
         {
@@ -130,7 +128,7 @@
           "title": "從約理解律法問題"
         },
         {
-          "at": 178.68,
+          "at": 177.68,
           "title": "遵約與既有的關係"
         },
         {
@@ -146,7 +144,7 @@
           "title": "保羅與律法的關係"
         },
         {
-          "at": 474.32,
+          "at": 473.33,
           "title": "基督徒與基督的律法"
         },
         {
@@ -166,7 +164,7 @@
           "title": "律法誡命與愛人如己"
         },
         {
-          "at": 861.8,
+          "at": 862.67,
           "title": "不義禁令與兩種律法"
         },
         {
@@ -190,11 +188,22 @@
           "title": "基督徒所遵守的律法"
         }
       ],
-      "outline_sha256": "54f8b475134fc88d99e63e561ddb104dfa6b1db675adbaecfe9e98b3c586edca"
+      "outline_sha256": "3c4bc5f3d53a42a81f045d669129b6a31b27875abd347c8a3d437c29bb6b89e0",
+      "recording": "SRC-nysc_2011_2_2-debf2ccdd72f",
+      "unit_label": "摩西律法與基督律法",
+      "body_sha256": "d937ccb437295254aa6d983b5382174c676dbba5e91dd0c694786ef3ec969d44",
+      "audio_revision": null,
+      "at": 37.25,
+      "end": 1203.6,
+      "sentence_ids": [
+        "S0001#007",
+        "S0007#175"
+      ]
     },
     {
       "id": "four-requirements",
-      "extension_of": "law-covenant",
+      "title": "外邦信徒既不用守摩西律法，為什麼還有四項禁戒？",
+      "intro": "延續律法的問題，從使徒行傳十五章的書信看收信人和禁戒的用意。",
       "verses": [
         17,
         20
@@ -210,19 +219,8 @@
         "C019"
       ],
       "section": "mat-5-17-20-sub-3.4-run-3",
-      "title": "外邦信徒既不用守摩西律法，為什麼還有四項禁戒？",
-      "intro": "延續律法的問題，從使徒行傳十五章的書信看收信人和禁戒的用意。",
+      "extension_of": "law-covenant",
       "source": "2011 NYSC 專題：馬太福音釋經（二）2",
-      "recording": "SRC-nysc_2011_2_2-debf2ccdd72f",
-      "unit_label": "四項禁戒與不使人跌倒的原則",
-      "at": 1878.2,
-      "end": 2781.9,
-      "sentence_ids": [
-        "S0012#276",
-        "S0014#396"
-      ],
-      "body_sha256": "d937ccb437295254aa6d983b5382174c676dbba5e91dd0c694786ef3ec969d44",
-      "audio_revision": null,
       "listening_unit": {
         "unit_id": "3",
         "unit_passage": "mat-5-17-20",
@@ -274,15 +272,17 @@
           "title": "按禁戒目的分辨並遵行"
         }
       ],
-      "outline_sha256": "0d95ba5f0f5110845d91d0f4e42bb7bf5116d227e01f299325819ed4cdb4f0d4"
+      "outline_sha256": "733ab9dd9968c7aef8de85f087f4d99a22e1788f07da443ca1f1a41fed1ac5d3",
+      "recording": "SRC-nysc_2011_2_2-debf2ccdd72f",
+      "unit_label": "四項禁戒與不使人跌倒的原則",
+      "body_sha256": "d937ccb437295254aa6d983b5382174c676dbba5e91dd0c694786ef3ec969d44",
+      "audio_revision": null,
+      "at": 1878.2,
+      "end": 2781.9,
+      "sentence_ids": [
+        "S0012#276",
+        "S0014#396"
+      ]
     }
-  ],
-  "index_version": "ea2426e9d8734fe15ae09d52e34a3a50ea26c4c17b0b5ebc8b4918b8a86caabd",
-  "text": {
-    "17": "「莫想我來要廢掉律法和先知。我來不是要廢掉，乃是要成全。",
-    "18": "我實在告訴你們，就是到天地都廢去了，律法的一點一畫也不能廢去，都要成全。",
-    "19": "所以，無論何人廢掉這誡命中最小的一條，又教訓人這樣作，他在天國要稱為最小的。但無論何人遵行這誡命，又教訓人遵行，他在天國要稱為大的。",
-    "20": "我告訴你們，你們的義若不勝於文士和法利賽人的義，斷不能進天國。」"
-  },
-  "candidate_origin": "reviewed_pilot_selection"
+  ]
 }
