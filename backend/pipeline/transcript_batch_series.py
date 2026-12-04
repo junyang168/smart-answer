@@ -120,6 +120,15 @@ def resolve_sermon_media(
     return None
 
 
+def _is_already_published_or_preview(data_root: Path, row: dict) -> bool:
+    item = row.get("item", "")
+    if row.get("status") == "published":
+        return True
+    if "預覽" in item or "预览" in item:
+        return True
+    return (data_root / "script_published" / f"{item}.json").is_file()
+
+
 def build_series_queue(
     data_root: Path,
     *,
@@ -133,7 +142,7 @@ def build_series_queue(
     """Build a series-ordered queue of non-published sermons with protection metadata."""
     sermons = read_json(data_root / "config" / "sermon.json")
     series_list = read_json(data_root / "config" / "sermon_series.json")
-    by_item = {row["item"]: row for row in sermons if row.get("status") != "published"}
+    by_item = {row["item"]: row for row in sermons if not _is_already_published_or_preview(data_root, row)}
 
     media_index = _index_media_dirs(media_search_dirs)
     resolved_ingest = _load_ingest_recordings() if ingest_map is None else ingest_map
@@ -205,7 +214,7 @@ def import_candidate_to_editor(data_root: Path, item: str, out_dir: Path) -> dic
     store = ReviewStore(data_root)
     with store.lock(item):
         _, meta = store.meta(item)
-        if meta.get("status") == "published":
+        if _is_already_published_or_preview(data_root, meta):
             return {"imported": False, "reason": "published_protected"}
         if _has_human_edits(data_root, item):
             return {"imported": False, "reason": "human_edits_protected"}

@@ -21,11 +21,14 @@ def test_build_series_queue_orders_by_series_and_protects_published_and_edited(t
     save_json(data_root / "config" / "sermon.json", [
         {"item": "u1", "status": "ready", "title": "Ungrouped"},
         {"item": "pub1", "status": "published", "title": "Published"},
+        {"item": "pub_file", "status": "ready", "title": "HasPublishedFile"},
+        {"item": "preview_1（字幕對齊預覽）", "status": "ready", "title": "Preview"},
         {"item": "s2", "status": "assigned", "title": "Second"},
         {"item": "s1", "status": "processing", "title": "First"},
     ])
+    save_json(data_root / "script_published" / "pub_file.json", [{"index": "1", "text": "已發布"}])
     save_json(data_root / "config" / "sermon_series.json", [
-        {"id": "series-a", "title": "Series A", "sermons": ["pub1", "s1", "s2"]},
+        {"id": "series-a", "title": "Series A", "sermons": ["pub1", "pub_file", "s1", "s2"]},
     ])
     save_json(data_root / "transcript_review" / "s2" / "context.json", {"revision": 3})
 
