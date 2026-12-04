@@ -109,7 +109,7 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path], *, 
                 "playback": {**index, "sections": index["sections"], "sermons": []}}
     displayed = {"sections": index["sections"]}
     problems = (chapter_listening_eval.playback_alignment_problems(displayed)
-                + chapter_listening_eval.diagram_index_problems(displayed))
+                + chapter_listening_eval.diagram_index_problems(displayed, data_root=data_root))
     if problems:
         raise ValueError(f"Edited slide preview failed playback checks: {problems}")
     version = digest(snapshot)

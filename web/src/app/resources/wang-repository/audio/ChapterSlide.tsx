@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { load, plain } from "./ScriptureSlide";
+import { resolveSecondarySlot, type SecondaryTab } from "./slideDisplay";
 
 /**
  * 按章页面的投影片：模型读保留的逐字稿写的要点，和教授此刻为止读到的经文。
@@ -395,8 +396,6 @@ export default function ChapterSlide({
   className?: string;
 }) {
   const diagram = slide.diagram;
-  const currentDiagram = diagram && diagram.at < clipEnd && diagram.at <= seconds
-    ? diagram : undefined;
   // The speech anchor stays exact while points get a short reading lead.
   const points = slide.points.filter((item) => shouldShowSlideItem(item.at, seconds, clipEnd));
   const activePoint = slide.overview ? undefined : points.filter((item) => item.at <= seconds).at(-1);
@@ -407,22 +406,26 @@ export default function ChapterSlide({
   // 同一段經文再念一次，只留最近的那一次。
   const shown = [...current].reverse().filter((item, index, all) =>
     all.findIndex((other) => other.scripture === item.scripture) === index);
-  const hasDiagram = Boolean(currentDiagram);
-  const hasVerse = shown.length > 0;
-  const hasSecondary = hasDiagram || hasVerse;
-  // Once a slide's structural diagram is active, keep showing it by default so quoting
-  // verses mid-explanation never preempts the diagram; listeners can still toggle to 經文.
-  const defaultSecondary: "diagram" | "verse" = hasDiagram ? "diagram" : "verse";
   const [secondaryOverride, setSecondaryOverride] = useState<{
     key: string;
-    tab: "diagram" | "verse";
+    tab: SecondaryTab;
   } | null>(null);
-  const secondaryKey = `${slide.at}:${currentDiagram?.sha256 ?? ""}`;
-  const activeSecondary: "diagram" | "verse" =
-    secondaryOverride && secondaryOverride.key === secondaryKey
-      ? secondaryOverride.tab
-      : defaultSecondary;
-  const showingDiagram = hasDiagram && activeSecondary === "diagram";
+  const {
+    hasDiagram,
+    hasVerse,
+    hasSecondary,
+    key: secondaryKey,
+    activeTab: activeSecondary,
+    showingDiagram,
+  } = resolveSecondarySlot({
+    slideAt: slide.at,
+    diagram,
+    hasVerse: shown.length > 0,
+    seconds,
+    clipEnd,
+    override: secondaryOverride,
+  });
+  const currentDiagram = hasDiagram ? diagram : undefined;
   // 他在讲解、没在念经文时，新出一条要点就把它转进视野。
   const newestPoint = useRef<HTMLLIElement | null>(null);
   const slidePanel = useRef<HTMLElement | null>(null);

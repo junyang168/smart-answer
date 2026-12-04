@@ -150,10 +150,21 @@ def diagram_index_problems(index, *, data_root: Path | None = None):
     problems = []
     for section in index['sections']:
         for recording in section['sermons']:
+            prev_title = None
+            active_sha = None
             for slide in recording['slides']:
+                title = slide.get('title')
                 diagram = slide.get('diagram')
+                if title != prev_title:
+                    prev_title = title
+                    active_sha = None
+                if active_sha is not None and (not diagram or diagram.get('sha256') != active_sha):
+                    problems.append(
+                        f"Diagram disappeared across cut on slide: {title} (at={slide['at']})"
+                    )
                 if not diagram:
                     continue
+                active_sha = diagram.get('sha256')
                 at = diagram['at']
                 if (not at < slide['at'] + slide['seconds']
                         or not any(s['start'] <= at < s['end'] for s in recording['stretches'])
