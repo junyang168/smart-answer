@@ -696,7 +696,8 @@ def playback_problems(index):
                 previous_end = media_start + end - start
             if any(start < stop and low < end for low, stop in row['excluded_audio']):
                 problems.append('Deleted audio overlaps a playable interval')
-        if any(not any(s['start'] <= line['at'] < line['end'] <= s['end'] for s in row['stretches'])
+        if any(not any(s['start'] <= line['at'] < s['end'] and line['at'] <= line['end'] <= s['end']
+                       for s in row['stretches'])
                for line in row.get('transcript', [])):
             problems.append('A caption crosses an edited audio seam')
     return problems
