@@ -352,10 +352,13 @@ def _run_sermon_through_pools(
         status_callback(entry["item"], "completed", stage="layout", elapsed_s=elapsed, editor_import=import_result)
         return {"item": entry["item"], "status": "completed", "elapsed_s": elapsed, "editor_import": import_result}
     except Exception as exc:
+        msg = f"{type(exc).__name__}: {exc}"
         if billing_exhausted is not None and _is_billing_exhausted(exc):
             billing_exhausted.set()
+        elif "429" in msg or "Too Many Requests" in msg:
+            time.sleep(30)
         elapsed = round(time.monotonic() - started, 2)
-        status_callback(entry["item"], "failed", error=f"{type(exc).__name__}: {exc}", elapsed_s=elapsed)
+        status_callback(entry["item"], "failed", error=msg, elapsed_s=elapsed)
         return {"item": entry["item"], "status": "failed", "error": str(exc), "elapsed_s": elapsed}
 
 
@@ -365,7 +368,7 @@ def run_series_batch(
     *,
     aligner: Path | None = None,
     agy_model: str = "gemini-4-hydrogen-low",
-    asr_workers: int = 2,
+    asr_workers: int = 1,
     agy_workers: int = 3,
     codex_workers: int = 2,
     skip_completed: bool = True,
@@ -468,7 +471,7 @@ def main() -> None:
     parser.add_argument("--series", action="append", dest="series_filter", help="Filter series id or title")
     parser.add_argument("--exclude-series", action="append", dest="exclude_series", help="Exclude series id or title")
     parser.add_argument("--limit", type=int, default=None)
-    parser.add_argument("--asr-workers", type=int, default=2)
+    parser.add_argument("--asr-workers", type=int, default=1)
     parser.add_argument("--agy-workers", type=int, default=3)
     parser.add_argument("--codex-workers", type=int, default=2)
     parser.add_argument("--no-skip-completed", action="store_true")
