@@ -221,6 +221,10 @@ def compile_passage(selection, graph, audio, verses, *, candidate=False):
 
     result = []
     prior_ids = set()
+    aliases = {}
+    canonical = {}
+    answered = {q["question_id"] for q in graph.get("question_states", [])
+                if q.get("state") == "answered" and q.get("question_id")}
 
     def compile_entry(row):
         first, last = row['positions']
@@ -283,13 +287,29 @@ def compile_passage(selection, graph, audio, verses, *, candidate=False):
     rejected = []
     for row in selection['entries']:
         try:
-            result.append(compile_entry(row))
+            entry = compile_entry(row)
         except ValueError as error:
             if not candidate:
                 raise
             rejected.append({'entry': row, 'reason': str(error)})
             continue
         prior_ids.add(row['id'])
+        parent = entry.get("extension_of", "")
+        if parent in aliases:
+            entry["extension_of"] = aliases[parent]
+        # Only coalesce verified identical source spans. Shared verse numbers alone
+        # cannot distinguish two questions that use the same reading.
+        nodes = frozenset(entry["nodes"])
+        questions = answered & nodes
+        title = re.sub(r"[\s，。！？、：；,.!?:;]+", "", entry["title"])
+        identity = ("question", next(iter(questions))) if len(questions) == 1 else ("title", title or entry["id"])
+        key = (entry["section"], tuple(entry["positions"]), tuple(entry["verses"]),
+               entry.get("extension_of", ""), nodes, identity)
+        if key in canonical:
+            aliases[entry["id"]] = canonical[key]
+            continue
+        canonical[key] = entry["id"]
+        result.append(entry)
     compiled = {**selection, 'index_version': audio['resume_version'], 'entries': result,
                 'text': {str(v): verses[str(v)] for v in range(selection['first_verse'], selection['last_verse']+1)}}
     if candidate:

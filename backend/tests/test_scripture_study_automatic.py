@@ -136,11 +136,15 @@ def test_backfill_and_empty_result_never_expose_a_fake_entry(release_case, appro
     assert "study_prepare" not in listening.catalog(data)["series"]["U19"]
     study.backfill(data, "series", {20})
     models = pair(20, "U19", 34, None, approved=approved)
-    study.run(data, clients=models, verify=lambda *_: pytest.fail("empty result is not a reader entry"))
+    checked = []
+    study.run(data, clients=models, verify=lambda _, compiled: checked.append(compiled))
+    assert len(checked) == int(approved)
+    if approved:
+        assert checked[0]["entries"] == [] and len(checked[0]["text"]) == 34
     assert study.state(data, release)["status"] == expected
     assert [len(m.calls) for m in models] == [1, 1]
     row = listening.catalog(data)["series"]["U19"]
-    assert "study" not in row
+    assert ("study" in row) is approved
     assert ("study_receipt" in row) is approved
 
 
@@ -200,3 +204,41 @@ def test_worker_uses_neon_subscription_only(monkeypatch, tmp_path):
     assert writer.model == "gpt-6.1-sol"
     assert (reader.model, reader.backend) == ("gemini-4-neon-high", "agy_subscription")
     assert "GEMINI_API_KEY" not in reader.environment
+
+
+def test_text_only_chapter_retries_public_render_without_models(release_case, monkeypatch):
+    import subprocess
+    from pathlib import Path
+
+    data, versions, _ = release_case
+    models = pair(20, "U19", 34, None)
+    release = study.StudyRelease("series", "U19", versions["U19"])
+    monkeypatch.setattr(study, "wake", lambda path: study.run(path, clients=models))
+    pages = ['<script id="study-passages" type="application/json">[]</script>']
+
+    class Reader:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def get(self, path):
+            assert path == "/resources/scripture-study"
+            return study.httpx.Response(200, text=pages[-1], request=study.httpx.Request("GET", study.PUBLIC_URL + path))
+
+    monkeypatch.setattr(study.httpx, "Client", Reader)
+    listening.publish_request(data, request(versions, "U19"), apply=True)
+    assert study.state(data, release)["status"] == "verifying"
+    pages.append(subprocess.check_output([
+        "node", "--input-type=module", "-e",
+        """import {renderScriptureStudy} from './web/private/scripture-study/render.mjs';
+        process.stdout.write(await renderScriptureStudy('web/private', process.argv[1]));""",
+        str(listening.preview_root(data) / "published"),
+    ], cwd=Path(__file__).resolve().parents[2], text=True))
+    study.run(data)
+    assert study.state(data, release)["status"] == "no_entries"
+    assert [len(m.calls) for m in models] == [1, 1]

@@ -89,10 +89,10 @@ def publish_study(data, release, compiled, receipt):
             return row
         key = digest(receipt)
         write_json(dest / "study" / "receipts" / (key + ".json"), receipt)
-        if compiled["entries"]:
-            compiled_key = digest(compiled)
-            write_json(dest / "study" / (compiled_key + ".json"), compiled)
-            row.update(study=compiled_key, study_input=receipt["candidate_sha256"])
+        # The reader discovers chapters through study objects, including text-only chapters.
+        compiled_key = digest(compiled)
+        write_json(dest / "study" / (compiled_key + ".json"), compiled)
+        row.update(study=compiled_key, study_input=receipt["candidate_sha256"])
         row["study_receipt"] = key
         write_json(dest / "catalog.json", records)
         return row
@@ -111,6 +111,10 @@ def check_public(release, compiled):
         text = {verse: line for part in chapter for verse, line in part["text"].items()}
         if text != compiled["text"]:
             raise ValueError("公開查經頁尚未讀到同一份完整章經文")
+        if not compiled["entries"]:
+            if any(e["index_version"] == release.version for part in chapter for e in part["entries"]):
+                raise ValueError("公開查經頁仍有該版本的舊入口")
+            return
         entries = {e["id"]: e for part in chapter for e in part["entries"]}
         response = client.get("/api/public/original-audio/" + compiled["audio_passage"],
                               params={"source": "紐約靈命進深會"})
@@ -138,7 +142,7 @@ def check_public(release, compiled):
 
 def read_result(data, release, row, verify):
     if not row.get("study"):
-        set_state(data, release, "no_entries")
+        set_state(data, release, "review_required", "核對紀錄缺少可回讀的查經章節")
         return
     published = preview_root(data) / "published" / "study"
     compiled = json.loads((published / (row["study"] + ".json")).read_text())
@@ -150,7 +154,7 @@ def read_result(data, release, row, verify):
         set_state(data, release, "verifying", str(exc))
         return
     if current(data, release):
-        set_state(data, release, "published")
+        set_state(data, release, "published" if compiled["entries"] else "no_entries")
 
 
 def process(data, release, generator, reviewer, verify):

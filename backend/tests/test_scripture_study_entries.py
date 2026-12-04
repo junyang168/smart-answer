@@ -176,3 +176,27 @@ def test_reading_matches_are_hints_only_for_unique_whole_verses():
     target = {'3': '跟着他到這裏。', '4': '重複', '5': '重複', '6': '事情完了。'}
     lines = [{'text': text} for text in ['「跟著他到這裡！', '重複', '事情', '事情完了。」']]
     assert reading_matches(lines, target) == [{'position': 1, 'verse': 3}, {'position': 4, 'verse': 6}]
+
+
+@pytest.mark.parametrize("paraphrase", [False, True])
+def test_same_question_different_ids_redirects_extensions(paraphrase):
+    spec, graph, audio, verses = material()
+    graph["nodes"]["Q"] = {"at": [3]}
+    graph["question_states"] = [{"question_id": "Q", "state": "answered"}] if paraphrase else []
+    main = spec["entries"][0]
+    main["nodes"] = ["C1", "Q"]
+    other = dict(main, id="alias", title="另一種問法" if paraphrase else main["title"] + "？",
+                 intro="換個導讀", nodes=["Q", "C1"])
+    child = dict(main, id="child", title="延伸", extension_of="alias", nodes=["C1"])
+    spec["entries"] += [other, child]
+    compiled = compile_passage(spec, graph, audio, verses)
+    assert [row["id"] for row in compiled["entries"]] == ["e", "child"]
+    assert compiled["entries"][1]["extension_of"] == "e"
+    assert compile_passage(compiled, graph, audio, verses) == compiled
+
+
+def test_distinct_questions_share_playback_and_verses():
+    spec, graph, audio, verses = material()
+    graph["nodes"]["Q2"] = {"at": [3]}
+    spec["entries"].append(dict(spec["entries"][0], id="second", nodes=["Q2"], title="另一題"))
+    assert len(compile_passage(spec, graph, audio, verses)["entries"]) == 2
