@@ -406,3 +406,13 @@ def test_retry_units_archives_previous_attempt_and_requeues(release_case, monkey
     assert study.state(data, release)["status"] == "queued"
     assert list(release.directory(data).glob("archive-*/status.json"))
     assert listening.catalog(data)["series"]["U18"]["study_prepare"] is True
+
+
+def test_process_passes_previous_unit_context_to_generator_and_reviewer(release_case, monkeypatch):
+    data, versions, _ = release_case
+    models = pair(20, "U19", 34, 25)
+    monkeypatch.setattr(study, "wake", lambda path: study.run(path, clients=models, verify=lambda *_: None))
+    listening.publish_request(data, request(versions, "U19"), apply=True)
+    assert models[0].calls[0]["previous_unit"]["unit"] == "U18"
+    assert models[0].calls[0]["previous_unit"]["passage"] == "太19"
+    assert models[1].calls[0]["source"]["previous_unit"]["unit"] == "U18"

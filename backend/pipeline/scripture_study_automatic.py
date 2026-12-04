@@ -374,6 +374,26 @@ def _run_review(reviewer, directory, review_input, *, prefix="review"):
     return Review(approved=all_approved and not findings, findings=findings, issues=issues)
 
 
+def _previous_unit_context(data, release):
+    """Return lightweight preceding-unit metadata from the series segmentation when available."""
+    seg_path = data / "unit_argument_series" / release.series / "segmentation.json"
+    if not seg_path.is_file():
+        return None
+    units = json.loads(seg_path.read_text()).get("units", [])
+    index = next((i for i, u in enumerate(units) if u.get("unit_id") == release.unit), None)
+    if not index:
+        return None
+    prev = units[index - 1]
+    prev_id = prev.get("unit_id", "")
+    prev_row = catalog(data).get(release.series, {}).get(prev_id, {})
+    return {
+        "unit": prev_id,
+        "passage": prev.get("passage", ""),
+        "chapter": prev_row.get("chapter", ""),
+        "title": prev_row.get("title", ""),
+    }
+
+
 def process(data, release, generator, reviewer, verify):
     row = current(data, release)
     if row is None or state(data, release)["status"] in TERMINAL:
@@ -387,7 +407,8 @@ def process(data, release, generator, reviewer, verify):
     except (ValueError, OSError, httpx.HTTPError) as exc:
         set_state(data, release, "waiting_source", str(exc))
         return
-    packet = study_packet(scope, graph, audio, verses)
+    prev_unit = _previous_unit_context(data, release)
+    packet = study_packet(scope, graph, audio, verses, previous_unit=prev_unit)
     # Require each published recording to share an anchor with the applied argument.
     recordings = {r["source_id"] for s in audio["sections"] for r in s["sermons"]}
     matched = {r["recording"] for s in packet["sections"] for r in s["recordings"]
@@ -405,7 +426,11 @@ def process(data, release, generator, reviewer, verify):
         write_json(frozen_path, frozen)
     set_state(data, release, "preparing")
     try:
-        selection = extract_entries(scope, graph, audio, verses, RecordedClient(generator, directory / "selection", once=True))
+        selection = extract_entries(
+            scope, graph, audio, verses,
+            RecordedClient(generator, directory / "selection", once=True),
+            previous_unit=prev_unit,
+        )
         compiled = {**compile_passage(selection, graph, audio, verses), "text": verses}
     except ValueError as exc:
         set_state(data, release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
@@ -438,6 +463,7 @@ def process(data, release, generator, reviewer, verify):
                 scope, graph, audio, verses,
                 RecordedClient(generator, directory / "selection-rev1", once=True),
                 feedback=feedback,
+                previous_unit=prev_unit,
             )
             compiled = {**compile_passage(selection, graph, audio, verses), "text": verses}
             review_input = {"source": packet, "published_transcripts": published_transcripts,

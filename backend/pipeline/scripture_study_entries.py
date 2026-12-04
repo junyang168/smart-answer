@@ -149,7 +149,7 @@ def omitted_markers(graph, audio):
     return sorted(omitted_positions), omitted_nodes
 
 
-def study_packet(spec, graph, audio, verses):
+def study_packet(spec, graph, audio, verses, *, previous_unit=None):
     passage = f"{spec['book'].lower()}-{spec['chapter']}-{spec['first_verse']}-{spec['last_verse']}"
     sections = listening_outline(graph, audio, passage)
     target = {str(v): verses[str(v)] for v in range(spec["first_verse"], spec["last_verse"] + 1)}
@@ -161,6 +161,8 @@ def study_packet(spec, graph, audio, verses):
         "sentences": [{"position": i, "source": s["source_id"], "time": s.get("time"), "text": s["text"]}
                       for i, s in enumerate(graph["sentences"], 1)],
     }
+    if previous_unit:
+        packet["previous_unit"] = previous_unit
     omitted_positions, omitted_nodes = omitted_markers(graph, audio)
     if omitted_positions:
         packet["omitted_positions"] = omitted_positions
@@ -179,7 +181,7 @@ EXTRACT_PROMPT = (
     "換頁、投影片要點、只提一句或單獨聽不懂的論據與旁證本身不構成新入口，留在主題內。"
     "同一講解在大綱、投影片、論證及口述中反覆出現，只輸出一次；每個入口的 id 必須唯一，交卷前逐項核對，不得換 id 重列同一題。"
     "不得在主入口已涵蓋的口述範圍內，再把其中一段論據或旁引另切出重疊入口；只有確有各自獨立展開的不同問題時才分列，且各自的範圍、標題、導讀與節點須與實際口述一致。\n"
-    "verses 只填該段實際展開講解的目標章起訖節。嚴禁把與目標經文無關的旁引他章或他卷講解掛到目標章經節上；但若講者由目標經文直接引出核心神學命題或爭議，並藉他卷經文與神學辨析持續論證、回應本段經文的主旨（如由經文引出預定論、自由意志或不可抗拒恩典的完整展開），此類回扣本段主旨的專題展開應收錄為本段的主入口延續或延伸入口（extension_of），不可只截開頭兩三分鐘就把核心神學論證丟棄；即使本單元未直接朗讀目標章經文（reading_matches 為空），只要講者明確承接目標章脈絡、以他卷經文展開核心釋經或神學論證並回扣目標章主旨，仍屬目標章的有效專題入口，不可誤回空陣列。讀經但明確延後、未實際展開講解的經節不計入 verses；僅因簡短回顧前文詞句而提及前節時，不得把中間跳過或未展開的經節拉進 verses。"
+    "verses 只填該段實際展開講解的目標章起訖節。嚴禁把與目標經文無關的旁引他章或他卷講解掛到目標章經節上；但若講者由目標經文直接引出核心神學命題或爭議，並藉他卷經文與神學辨析持續論證、回應本段經文的主旨（如由經文引出預定論、自由意志或不可抗拒恩典的完整展開），此類回扣本段主旨的專題展開應收錄為本段的主入口延續或延伸入口（extension_of），不可只截開頭兩三分鐘就把核心神學論證丟棄；即使本單元未直接朗讀目標章經文（reading_matches 為空），只要講者明確承接目標章脈絡、以他卷經文展開核心釋經或神學論證並回扣目標章主旨，仍屬目標章的有效專題入口，不可誤回空陣列。若輸入附有 previous_unit，可用它辨認本單元是否緊接前單元展開同章經文的核心神學專題（例如前單元講到目標章某節，本單元緊接著以他卷經文論證其神學推論，應收錄為目標章有效專題入口；若與前單元及目標章皆無關，仍回空陣列）。讀經但明確延後、未實際展開講解的經節不計入 verses；僅因簡短回顧前文詞句而提及前節時，不得把中間跳過或未展開的經節拉進 verses。"
     "reading_matches 列出整節讀經與口述序號的文字匹配提示，未匹配不代表沒讀，有匹配也不代表必有獨立講解。"
     "若明示連續讀完一段並作為同一主解事件展開，包含構成事件收束的經節，verses 填完整讀段的首節與末節（含末節），即使重點只在其中一句；核對所讀節數與末節減首節加一是否相符。"
     "但若開頭先通讀一大段、後續拆成多個入口分段講解，各入口的 verses 只填該入口實際展開講解的經節，首題不可把留待後段講解或從未講解的經節一併填入。"
@@ -195,11 +197,11 @@ EXTRACT_PROMPT = (
 )
 
 
-def extract_entries(spec, graph, audio, verses, client, *, feedback=None):
+def extract_entries(spec, graph, audio, verses, client, *, feedback=None, previous_unit=None):
     """Generate a blind candidate, or a bounded revision when minor review feedback is supplied."""
     from backend.pipeline.chapter_slide_claims import digest
 
-    packet = study_packet(spec, graph, audio, verses)
+    packet = study_packet(spec, graph, audio, verses, previous_unit=previous_unit)
     if feedback is None:
         prompt, payload = EXTRACT_PROMPT, packet
     else:
