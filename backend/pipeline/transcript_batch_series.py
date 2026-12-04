@@ -15,7 +15,7 @@ import threading
 import time
 
 from backend.pipeline import transcript_gemini_proofreading as flow
-from backend.pipeline.slide_change_pilot import read_json, save_json
+from backend.pipeline.slide_change_pilot import file_sha, object_sha, read_json, save_json
 
 DEFAULT_DATA_ROOT = Path("/opt/homebrew/var/www/church/web/data")
 DEFAULT_OUT_ROOT = Path("/Volumes/Jun SSD/sermon-media-batches/eval-v1-batch")
@@ -190,6 +190,91 @@ def _ensure_codex_env() -> None:
             os.environ["CODEX_EXECUTABLE"] = str(DEFAULT_CODEX_FALLBACK)
 
 
+def import_candidate_to_editor(data_root: Path, item: str, out_dir: Path) -> dict:
+    """Safely import a completed layout.json into the Editor for unedited non-published sermons."""
+    from backend.api.sc_api.transcript_review import ReviewStore, atomic, file_hash, read
+
+    layout_path = out_dir / "layout.json"
+    saved = read_json(layout_path)
+    if saved.get("output_sha256") != object_sha(saved.get("value")):
+        raise ValueError(f"Invalid layout checksum in {layout_path}")
+    paragraphs = saved["value"]["paragraphs"]
+    if not paragraphs:
+        raise ValueError(f"Empty paragraphs in {layout_path}")
+
+    store = ReviewStore(data_root)
+    with store.lock(item):
+        _, meta = store.meta(item)
+        if meta.get("status") == "published":
+            return {"imported": False, "reason": "published_protected"}
+        if _has_human_edits(data_root, item):
+            return {"imported": False, "reason": "human_edits_protected"}
+
+        tr_dir = store.folder(item)
+        ctx_path = tr_dir / "context.json"
+        ctx = read(ctx_path, {}) if ctx_path.is_file() else {}
+        if ctx.get("reviews"):
+            return {"imported": False, "reason": "human_reviews_protected"}
+
+        script_path = data_root / "script_review" / f"{item}.json"
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        backup_dir = tr_dir / "backups" / f"pre-batch-{stamp}"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        if script_path.is_file():
+            shutil.copy2(script_path, backup_dir / f"{item}.script_review.json")
+        if ctx_path.is_file():
+            shutil.copy2(ctx_path, backup_dir / "context.json")
+
+        rows = [
+            {"index": str(p["index"]), "text": p["text"], "type": "content"}
+            for p in paragraphs
+        ]
+        atomic(script_path, rows)
+
+        bindings = {
+            str(p["index"]): {
+                "source_paragraph_id": str(p["index"]),
+                "start_ms": round(p["start"] * 1000),
+                "end_ms": round(p["end"] * 1000),
+            }
+            for p in paragraphs
+        }
+        updated_ctx = {
+            "schema_version": ctx.get("schema_version", 1),
+            **ctx,
+            "revision": 1,
+            "script_sha256": file_hash(script_path),
+            "paragraph_bindings": bindings,
+            "groups": ctx.get("groups", []),
+            "reviews": {},
+            "occurrences": ctx.get("occurrences", {}),
+            "gemini_candidate_import": {
+                "layout_sha256": file_sha(layout_path),
+                "imported_at": _now_iso(),
+            },
+        }
+        atomic(ctx_path, updated_ctx)
+        rev1 = tr_dir / "revisions" / "00000001.json"
+        if rev1.is_file() or not list((tr_dir / "revisions").glob("*.json")):
+            atomic(rev1, {"script": rows, "context": updated_ctx})
+
+    actor = meta.get("assigned_to") or "junyang168@gmail.com"
+    try:
+        store.document(actor, item)
+    except Exception:
+        store.document("junyang168@gmail.com", item)
+
+    receipt = {
+        "imported": True,
+        "item": item,
+        "paragraphs": len(rows),
+        "layout_sha256": file_sha(layout_path),
+        "imported_at": _now_iso(),
+    }
+    save_json(out_dir / "editor_import.json", receipt)
+    return receipt
+
+
 def _run_sermon_through_pools(
     entry: dict,
     out_dir: Path,
@@ -202,6 +287,8 @@ def _run_sermon_through_pools(
     status_callback,
     *,
     skip_completed: bool = True,
+    data_root: Path | None = None,
+    auto_import: bool = False,
 ) -> dict:
     """Advance one sermon sequentially across the four resource pools."""
     media = Path(entry["media_path"])
@@ -227,8 +314,11 @@ def _run_sermon_through_pools(
         return pool.submit(_task).result()
 
     if skip_completed and (out_dir / "layout.json").is_file():
-        status_callback(entry["item"], "skipped_completed", stage="layout", elapsed_s=0.0)
-        return {"item": entry["item"], "status": "skipped_completed"}
+        import_result = None
+        if auto_import and data_root is not None and not (out_dir / "editor_import.json").is_file():
+            import_result = import_candidate_to_editor(data_root, entry["item"], out_dir)
+        status_callback(entry["item"], "skipped_completed", stage="layout", elapsed_s=0.0, editor_import=import_result)
+        return {"item": entry["item"], "status": "skipped_completed", "editor_import": import_result}
 
     try:
         run_stage(asr_pool, "transcribe")
@@ -236,9 +326,13 @@ def _run_sermon_through_pools(
         run_stage(codex_pool, "timing", use_mps=True)
         run_stage(agy_pool, "speakers")
         run_stage(codex_pool, "layout")
+        import_result = None
+        if auto_import and data_root is not None:
+            status_callback(entry["item"], "running", stage="editor_import")
+            import_result = import_candidate_to_editor(data_root, entry["item"], out_dir)
         elapsed = round(time.monotonic() - started, 2)
-        status_callback(entry["item"], "completed", stage="layout", elapsed_s=elapsed)
-        return {"item": entry["item"], "status": "completed", "elapsed_s": elapsed}
+        status_callback(entry["item"], "completed", stage="layout", elapsed_s=elapsed, editor_import=import_result)
+        return {"item": entry["item"], "status": "completed", "elapsed_s": elapsed, "editor_import": import_result}
     except Exception as exc:
         elapsed = round(time.monotonic() - started, 2)
         status_callback(entry["item"], "failed", error=f"{type(exc).__name__}: {exc}", elapsed_s=elapsed)
@@ -255,6 +349,8 @@ def run_series_batch(
     agy_workers: int = 3,
     codex_workers: int = 2,
     skip_completed: bool = True,
+    data_root: Path | None = None,
+    auto_import: bool = False,
 ) -> dict:
     """Execute the four-pool batch pipeline for all ready sermons in series order."""
     if codex_workers > 2:
@@ -281,13 +377,17 @@ def run_series_batch(
             statuses[item].update({"status": state, "updated_at": _now_iso(), **fields})
             save_json(status_path, {"updated_at": _now_iso(), "items": list(statuses.values())})
 
-    ready = [
-        entry for entry in queue
-        if entry["media_path"] and not (skip_completed and (out_root / entry["slug"] / "layout.json").is_file())
-    ]
+    ready = []
     for entry in queue:
-        if entry["media_path"] and skip_completed and (out_root / entry["slug"] / "layout.json").is_file():
+        if not entry["media_path"]:
+            continue
+        out_dir = out_root / entry["slug"]
+        already_done = skip_completed and (out_dir / "layout.json").is_file()
+        needs_import = auto_import and data_root is not None and not (out_dir / "editor_import.json").is_file()
+        if already_done and not needs_import:
             statuses[entry["item"]]["status"] = "skipped_completed"
+        else:
+            ready.append(entry)
     save_json(status_path, {"updated_at": _now_iso(), "items": list(statuses.values())})
 
     mps_lock = threading.Lock()
@@ -311,6 +411,8 @@ def run_series_batch(
                 mps_lock,
                 update_status,
                 skip_completed=skip_completed,
+                data_root=data_root,
+                auto_import=auto_import,
             )
             for entry in ready
         ]
@@ -320,6 +422,8 @@ def run_series_batch(
         "total": len(queue),
         "ready_submitted": len(ready),
         "completed": sum(1 for r in results if r["status"] == "completed"),
+        "skipped_completed": sum(1 for r in results if r["status"] == "skipped_completed"),
+        "imported": sum(1 for r in results if (r.get("editor_import") or {}).get("imported")),
         "failed": sum(1 for r in results if r["status"] == "failed"),
         "missing_media": sum(1 for e in queue if not e["media_path"]),
     }
@@ -346,6 +450,7 @@ def main() -> None:
     parser.add_argument("--agy-workers", type=int, default=3)
     parser.add_argument("--codex-workers", type=int, default=2)
     parser.add_argument("--no-skip-completed", action="store_true")
+    parser.add_argument("--no-auto-import", action="store_true", help="Do not auto-import completed unedited drafts into Editor")
     parser.add_argument("--dry-run", action="store_true", help="Print series plan and write batch_manifest.json without running models")
     args = parser.parse_args()
 
@@ -379,6 +484,8 @@ def main() -> None:
         agy_workers=args.agy_workers,
         codex_workers=args.codex_workers,
         skip_completed=not args.no_skip_completed,
+        data_root=args.data_root,
+        auto_import=not args.no_auto_import,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 

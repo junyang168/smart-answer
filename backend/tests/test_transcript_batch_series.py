@@ -68,7 +68,7 @@ def test_run_series_batch_executes_stages_isolates_failures_and_caps_codex(tmp_p
 
     monkeypatch.setattr(batch.flow, "run", fake_run)
     summary = batch.run_series_batch(queue, out_root, asr_workers=2, agy_workers=2, codex_workers=2)
-    assert summary == {"total": 2, "ready_submitted": 2, "completed": 1, "failed": 1, "missing_media": 0}
+    assert summary == {"total": 2, "ready_submitted": 2, "completed": 1, "skipped_completed": 0, "imported": 0, "failed": 1, "missing_media": 0}
     assert [c[1] for c in calls if c[0] == "a.mp3"] == ["transcribe", "flash", "timing", "speakers", "layout"]
     assert all(c[2:] == ("patch", "agy", "codex") for c in calls)
 
@@ -103,3 +103,39 @@ def test_agy_audio_call_retries_once_on_timeout(tmp_path, monkeypatch):
     res = audio.agy_audio_call("gemini-4-hydrogen-low", clip, "prompt", {"x": 1}, {"type": "object"})
     assert res["structured_output"] == {"ok": True}
     assert len(attempts) == 2
+
+
+def test_import_candidate_to_editor_updates_unedited_and_protects_published_and_edited(tmp_path):
+    from backend.api.sc_api.transcript_review import ReviewStore
+    from backend.pipeline.slide_change_pilot import object_sha
+
+    data_root = tmp_path / "data"
+    save_json(data_root / "config" / "config.json", {
+        "users": [{"id": "junyang168@gmail.com"}],
+        "user_roles": [{"user": "junyang168@gmail.com", "role": "editor"}],
+        "role_permissions": [{"role": "editor", "permission": p} for p in ("read_any_item", "write_any_item")],
+    })
+    save_json(data_root / "config" / "sermon.json", [
+        {"item": "s-ready", "status": "ready", "title": "Ready"},
+        {"item": "s-edited", "status": "assigned", "title": "Edited"},
+        {"item": "s-pub", "status": "published", "title": "Pub"},
+    ])
+    save_json(data_root / "script_review" / "s-ready.json", [{"index": "1", "text": "舊草稿", "type": "content"}])
+    save_json(data_root / "transcript_review" / "s-ready" / "context.json", {"revision": 1, "reviews": {}, "groups": [], "occurrences": {}})
+    save_json(data_root / "transcript_review" / "s-edited" / "context.json", {"revision": 2, "reviews": {}, "groups": [], "occurrences": {}})
+    save_json(data_root / "script_review" / "s-edited.json", [{"index": "1", "text": "人工已改", "type": "content"}])
+
+    out_dir = tmp_path / "out"
+    layout_val = {"paragraphs": [{"index": 1, "text": "新草稿。", "start": 0.0, "end": 5.0}]}
+    save_json(out_dir / "layout.json", {"value": layout_val, "output_sha256": object_sha(layout_val)})
+
+    res = batch.import_candidate_to_editor(data_root, "s-ready", out_dir)
+    assert res["imported"] is True
+    assert res["paragraphs"] == 1
+    assert read_json(data_root / "script_review" / "s-ready.json")[0]["text"] == "新草稿。"
+    assert ReviewStore(data_root).document("junyang168@gmail.com", "s-ready")["script"][0]["text"] == "新草稿。"
+
+    assert batch.import_candidate_to_editor(data_root, "s-edited", out_dir) == {"imported": False, "reason": "human_edits_protected"}
+    assert read_json(data_root / "script_review" / "s-edited.json")[0]["text"] == "人工已改"
+    assert batch.import_candidate_to_editor(data_root, "s-pub", out_dir) == {"imported": False, "reason": "published_protected"}
+
