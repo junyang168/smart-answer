@@ -238,6 +238,16 @@ def test_reads_scripture_matches_multi_verse_reading_across_range():
     assert chapter_slide_eval.reads_scripture(sentence, "mrk-13-24-27", bible) is True
 
 
+def test_window_inheritance_skips_malformed_previous_window_checks():
+    expected = {("S0183", "faithfulness"), ("S0202", "faithfulness"), ("S0202", "argument-3")}
+    malformed = [
+        {"slide": "S0183", "criterion": "faithfulness", "passed": True, "evidence": "ok"},
+        {"slide": "S0202", "criterion": "faithfulness", "passed": True, "evidence": "ok"},
+        {"slide": "S0183", "criterion": "argument-3", "passed": True, "evidence": "wrong slide"},
+    ]
+    assert chapter_slide_eval._receipt_checks(malformed, expected) != []
+
+
 def test_evaluate_recognizes_plural_suffix_grammar_point():
     kept = [
         {"id": "U001", "start": 0.0, "end": 5.0,
@@ -260,3 +270,13 @@ def test_reads_scripture_matches_multi_verse_reading_across_range():
     bible = chapter_slide_eval.Bible()
     sentence = "「在那些日子，那災難以後，日頭要變黑了，月亮也不放光，眾星要從天上墜落，天勢都要震動。"
     assert chapter_slide_eval.reads_scripture(sentence, "mrk-13-24-27", bible) is True
+
+
+def test_window_inheritance_skips_malformed_previous_window_checks():
+    expected = {("S0183", "faithfulness"), ("S0202", "faithfulness"), ("S0202", "argument-3")}
+    malformed = [
+        {"slide": "S0183", "criterion": "faithfulness", "passed": True, "evidence": "ok"},
+        {"slide": "S0202", "criterion": "faithfulness", "passed": True, "evidence": "ok"},
+        {"slide": "S0183", "criterion": "argument-3", "passed": True, "evidence": "wrong slide"},
+    ]
+    assert chapter_slide_eval._receipt_checks(malformed, expected) != []

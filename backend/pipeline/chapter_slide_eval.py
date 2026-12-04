@@ -872,15 +872,20 @@ def run_semantic_eval(slide_path: Path, selection_path: Path, receipt_path: Path
         answers, raws = [], []
         for number, window in enumerate(windows, 1):
             w_sha = _raw_sha256(window)
+            window_expected = (
+                {(slide["first"], key) for slide in window["slides"] for key in packet["criteria"]}
+                | {(route["conclusion_slide"], route["id"]) for route in window.get("argument_requirements", [])}
+            )
             if w_sha in reusable:
                 prev_raw, prev_checks = reusable[w_sha]
-                answers.append({"checks": prev_checks})
-                raws.append(prev_raw)
-                inherited_windows[str(number)] = {
-                    "from_receipt_sha256": prev_sha or "",
-                    "window_packet_sha256": w_sha,
-                }
-                continue
+                if not _receipt_checks(prev_checks, window_expected):
+                    answers.append({"checks": prev_checks})
+                    raws.append(prev_raw)
+                    inherited_windows[str(number)] = {
+                        "from_receipt_sha256": prev_sha or "",
+                        "window_packet_sha256": w_sha,
+                    }
+                    continue
             window_row = json.loads(json.dumps(row))
             window_row["properties"]["slide"]["enum"] = [slide["first"] for slide in window["slides"]]
             window_row["properties"]["criterion"]["enum"] = [
