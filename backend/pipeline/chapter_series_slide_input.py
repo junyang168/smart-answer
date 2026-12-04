@@ -16,12 +16,17 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
     pieces = []
     positions = {}
     previous = (0, 0)
+    spoken_rows = projection.spoken_rows
+    if any(not r.get("text") for r in spoken_rows):
+        non_empty = [r for r in spoken_rows if r.get("text")]
+        if non_empty:
+            spoken_rows = non_empty
     for paragraph, entries in groupby(rows, key=lambda item: item[1]["paragraph"]):
         match = re.fullmatch(r"S(\d{4,})", paragraph)
         index = int(match[1]) if match else 0
-        if not 1 <= index <= len(projection.spoken_rows) or index <= previous[0]:
+        if not 1 <= index <= len(spoken_rows) or index <= previous[0]:
             raise ValueError(f"Unknown or unordered paragraph: {source_id}/{paragraph}")
-        raw = projection.spoken_rows[index - 1]
+        raw = spoken_rows[index - 1]
         start, end = raw.get("start_time"), raw.get("end_time")
         if (fix := (corrections or {}).get(paragraph)):
             if fix["was_end_time"] != end:
