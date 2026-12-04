@@ -405,13 +405,24 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *,
                 continue
             if diag.get("media_type") != "image/png" or not diag.get("image_url") or not diag.get("sha256"):
                 raise ValueError(f"Invalid PNG diagram in {prof_slides_path}: {diag.get('title')}")
-            target_claim = claims.get(diag.get("claim_id")) or fallback_claim
-            if target_claim is not None:
-                entry = {
-                    k: diag[k]
-                    for k in ("sha256", "title", "origin", "kind", "media_type", "image_url", "width", "height", "alt", "labels")
-                    if k in diag
-                }
+            entry = {
+                k: diag[k]
+                for k in ("sha256", "title", "origin", "kind", "media_type", "image_url", "width", "height", "alt", "labels")
+                if k in diag
+            }
+            if diag.get("claim_id") and diag["claim_id"] in claims:
+                target_claims = [claims[diag["claim_id"]]]
+            elif diag.get("first") and diag.get("last"):
+                lo, hi = diag["first"], diag["last"]
+                target_claims = [
+                    c for c in claims.values()
+                    if (c.get("stated") and lo <= c["stated"] <= hi)
+                    or any(lo <= s <= hi for p in c.get("own_passages", []) for s in p.get("sentences", []))
+                    or any(lo <= s <= hi for st in c.get("evidence_steps", []) for a in st.get("anchors", []) for s in a.get("sentences", []))
+                ] or ([fallback_claim] if fallback_claim is not None else [])
+            else:
+                target_claims = [fallback_claim] if fallback_claim is not None else []
+            for target_claim in target_claims:
                 target_claim.setdefault("diagrams", []).append(entry)
             if diag.get("first") and diag.get("last"):
                 if diag["first"] not in valid_sids or diag["last"] not in valid_sids or diag["first"] > diag["last"]:
