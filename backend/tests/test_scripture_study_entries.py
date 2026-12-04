@@ -200,3 +200,20 @@ def test_distinct_questions_share_playback_and_verses():
     graph["nodes"]["Q2"] = {"at": [3]}
     spec["entries"].append(dict(spec["entries"][0], id="second", nodes=["Q2"], title="另一題"))
     assert len(compile_passage(spec, graph, audio, verses)["entries"]) == 2
+
+
+def test_extract_prompt_aligns_exclusion_and_structural_constraints_with_reviewer():
+    from backend.pipeline.scripture_study_entries import EXTRACT_PROMPT
+
+    for phrase in (
+        "絕不可僅憑投影片標註或單元歸屬建立入口",
+        "只收錄實際展開目標經文",
+        "例證、牧養勸勉、僅短暫順帶提到",
+        "嚴禁把旁引他章或他卷的講解掛到目標章經節上",
+        "讀經但明確延後、未實際展開講解的經節不計入 verses",
+        "嚴禁跨越不同 source 的邊界",
+        "落在該入口自己的 positions[0]..positions[1] 閉區間內",
+        "延伸題也不可引用只出現在父題範圍內的節點",
+        "嚴禁超出原話",
+    ):
+        assert phrase in EXTRACT_PROMPT
