@@ -176,3 +176,22 @@ def test_inline_note_span_mismatch_includes_cuv_verse_text_hint():
     ]
     problems, _, _ = chapter_slides.check(slides, kept, chapter)
     assert any("儆醒" in p and "該節和合本原文" in p for p in problems)
+
+
+def test_evaluate_multi_verse_reading_covered_by_same_chapter_shown_range():
+    kept = [
+        {"id": "U001", "start": 0.0, "end": 8.0,
+         "text": "民要攻打民，國要攻打國……」飢荒，地震，這都是災難，(θλίψις)災難的起頭。",
+         "sentences": [{"start": 0.0, "end": 8.0,
+                        "text": "民要攻打民，國要攻打國……」飢荒，地震，這都是災難，(θλίψις)災難的起頭。"}]},
+    ]
+    slides = [
+        {
+            "first": "S0001",
+            "title": "災難的起頭",
+            "points": [{"sentence": "S0001", "text": "災難（θλίψις）的起頭指整段時期。"}],
+            "scriptures": [{"sentence": "S0001", "slug": "mat-24-7-8"}],
+        }
+    ]
+    res = chapter_slide_eval.evaluate(slides, kept, candidates=["mat-24-1-51", "mrk-13-1-37"])
+    assert res["problems"] == []

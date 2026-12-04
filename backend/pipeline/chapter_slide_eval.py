@@ -136,11 +136,19 @@ def evaluate(
             continue
         shown = [v for item in slide.get("scriptures", []) if order.get(item["sentence"], 10 ** 9) <= i
                  for v in bible.verses(item["slug"])]
+        shown_by_chapter: dict[str, set[str]] = {}
+        for v_slug, v_pairs in shown:
+            parts = v_slug.split("-")
+            if len(parts) >= 2:
+                shown_by_chapter.setdefault(f"{parts[0]}-{parts[1]}", set()).update(v_pairs)
         missing = set()
         for pairs in _reading_samples(line["text"]):
             best = max((v for v in pool if _is_reading(pairs, v[1])),
                        key=lambda v: _share(pairs, v[1]), default=None)
-            if best and not any(_share(pairs, verse) >= SHOWN_SHARE for _, verse in shown):
+            if best and not (
+                any(_share(pairs, verse) >= SHOWN_SHARE for _, verse in shown)
+                or any(_share(pairs, ch_pairs) >= SHOWN_SHARE for ch_pairs in shown_by_chapter.values())
+            ):
                 missing.add(best[0])
         for slug in sorted(missing):
             problems.append(f"{slide['title']}（{line['id']}）: 他在念 {slug}，畫面沒有顯示這節經文")
