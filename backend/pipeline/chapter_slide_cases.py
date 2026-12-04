@@ -21,13 +21,34 @@ from typing import Any
 CASES = Path(__file__).with_name("chapter_slide_cases.json")
 
 
+def _contradicts_hard_boundary(case: dict[str, Any], context: dict | None) -> bool:
+    """An argument-implied one_slide rule cannot cross a recording boundary or diagram span boundary."""
+    if case.get("owner") != "argument" or case.get("kind") != "one_slide" or not context:
+        return False
+    start, end = case.get("from"), case.get("to")
+    if not start or not end:
+        return False
+    for boundary in context.get("recording_boundaries") or []:
+        if start < boundary <= end:
+            return True
+    for span in context.get("diagram_spans") or []:
+        first, last = span.get("first"), span.get("last")
+        if first and start < first <= end:
+            return True
+        if last and start <= last < end:
+            return True
+    return False
+
+
 def cases_for(lecture: str, path: Path = CASES, context: dict | None = None) -> list[dict[str, Any]]:
     """The owner's cases for a lecture, plus those a series unit's argument implies (#921).
 
     A unit argument records each item of a list he announces as its own node; the slide
     adapter turns such a list into a one_slide case, so the items stay where he announced them."""
     cases = json.loads(path.read_text(encoding="utf-8"))["lectures"].get(lecture, [])
-    return cases + list((context or {}).get("argument_cases") or [])
+    arg_cases = [c for c in ((context or {}).get("argument_cases") or [])
+                 if not _contradicts_hard_boundary(c, context)]
+    return cases + arg_cases
 
 
 def diagrams_for_lecture(lecture: str, path: Path = CASES) -> list[dict[str, str]]:

@@ -77,10 +77,107 @@ def playback_index(data_root: Path, passage: str, unit_id: str, unit_title: str,
     return {**index, "sections": [s for s in index["sections"] if s.get("sub_unit_id") == unit_id]}
 
 
+def _split_unit_by_source(selection: dict, slides: dict) -> list[tuple[dict, dict]]:
+    """Split a unified multi-recording unit run into per-recording (selection, slides) pairs.
+
+    Preserves 100% compatibility with `_row()` and `wang_original_audio_index_v4` playback.
+    """
+    sources = selection.get("sources") or []
+    if not selection.get("unit_mode") or len(sources) <= 1:
+        return [(selection, slides)]
+    decisions_by_id = {d["id"]: d for d in selection["decisions"]}
+    out: list[tuple[dict, dict]] = []
+    for meta in sources:
+        sid = meta["source_id"]
+        first_s, last_s = meta["first_sentence"], meta["last_sentence"]
+        offset = int(first_s[1:]) - 1
+
+        def remap(sent_id: str) -> str:
+            return f"S{int(sent_id[1:]) - offset:04d}"
+
+        rec_pieces = [p for p in selection["pieces"] if p.get("source_id") == sid]
+        if not rec_pieces:
+            raise ValueError(f"Unit selection has no pieces for recording: {sid}")
+        rec_sel = {
+            **{k: v for k, v in selection.items() if k not in ("unit_mode", "sources")},
+            "lecture": sid,
+            "source_id": sid,
+            "transcript_file": meta["transcript_file"],
+            "transcript_sha256": meta["transcript_sha256"],
+            "pieces": rec_pieces,
+            "decisions": [decisions_by_id[p["id"]] for p in rec_pieces],
+        }
+        rec_slides = []
+        for sl in slides["slides"]:
+            if sl["first"] >= first_s and sl["last"] <= last_s:
+                remapped = {
+                    **sl,
+                    "first": remap(sl["first"]),
+                    "last": remap(sl["last"]),
+                    "points": [{**pt, "sentence": remap(pt["sentence"])} for pt in sl.get("points", [])],
+                    "scriptures": [{**sc, "sentence": remap(sc["sentence"])} for sc in sl.get("scriptures", [])],
+                    **({"inline_notes": [{**n, "sentence": remap(n["sentence"])} for n in sl["inline_notes"]]}
+                       if sl.get("inline_notes") else {}),
+                }
+                rec_slides.append(remapped)
+            elif sl["first"] <= last_s and sl["last"] >= first_s:
+                raise ValueError(f"Slide {sl['title']} ({sl['first']}..{sl['last']}) crosses recording boundary {sid}")
+        if not rec_slides:
+            raise ValueError(f"No slides assigned to recording in unit mode: {sid}")
+        rec_adjustments = [
+            {
+                **adj,
+                "slide": remap(adj["slide"]),
+                **({"from": remap(adj["from"])} if adj.get("from") else {}),
+                **({"to": remap(adj["to"])} if adj.get("to") else {}),
+                **({"sentence": remap(adj["sentence"])} if adj.get("sentence") else {}),
+            }
+            for adj in (slides.get("point_timing_adjustments") or [])
+            if first_s <= adj["slide"] <= last_s
+        ]
+        rec_diag_timing = None
+        if slides.get("diagram_timing") is not None:
+            rec_diag_timing = {
+                remap(k): {**v, "sentence": remap(v["sentence"]) if v.get("sentence") else None}
+                for k, v in slides["diagram_timing"].items()
+                if first_s <= k <= last_s
+            }
+        rec_ctx = slides.get("claim_context") or {}
+        if rec_ctx.get("claims"):
+            remapped_claims = []
+            for claim in rec_ctx["claims"]:
+                remapped_claims.append({
+                    **claim,
+                    "stated": remap(claim["stated"]) if claim.get("stated") and first_s <= claim["stated"] <= last_s else "",
+                    "evidence_steps": [
+                        {
+                            **step,
+                            "anchors": [
+                                {**a, "sentences": [remap(x) for x in a.get("sentences", []) if first_s <= x <= last_s]}
+                                for a in step.get("anchors", [])
+                            ],
+                        }
+                        for step in claim.get("evidence_steps", [])
+                    ],
+                })
+            rec_ctx = {**rec_ctx, "claims": remapped_claims}
+        rec_slide_doc = {
+            **slides,
+            "lecture": sid,
+            "slides": rec_slides,
+            "claim_context": rec_ctx,
+            **({"point_timing_adjustments": rec_adjustments} if "point_timing_adjustments" in slides else {}),
+            **({"diagram_timing": rec_diag_timing} if rec_diag_timing is not None else {}),
+        }
+        out.append((rec_sel, rec_slide_doc))
+    return out
+
+
 def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path], *, as_chapter: str | None = None) -> dict:
     """Write one preview file; return its page address and any playback problems.
 
-    `run_dirs` are the `--out` directories of the unit's recordings, in playing order."""
+    Supports both legacy per-lecture `run_dirs` (one per recording in playing order)
+    and a single unified `unit_mode` run directory (split per recording at projection time)."""
     runs, files, titles = [], {}, []
     for number, run_dir in enumerate(run_dirs, 1):
         chapter = run_dir / "data"
@@ -93,7 +190,7 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path], *, 
             raise ValueError(f"Unit slides did not pass semantic Eval: {problems}")
         selection, slides = json.loads(selection_path.read_text()), json.loads(slides_path.read_text())
         titles.append(selection.get("subunit", {}).get("title", unit_id))
-        runs.append((selection, slides))
+        runs.extend(_split_unit_by_source(selection, slides))
         suffix = "" if len(run_dirs) == 1 else f"-{number}"
         files.update({f"{key}{suffix}": chapter_exposition.file_sha256(path) for key, path in
                       {"slides": slides_path, "selection": selection_path, "semantic-eval": receipt}.items()})

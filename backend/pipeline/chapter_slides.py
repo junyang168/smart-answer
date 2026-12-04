@@ -487,6 +487,13 @@ def user_prompt(lecture: str, decisions_record: dict[str, Any], claim_context: d
                 "才採用其中的正確原文拼寫或對照用語；不可憑投影片補入逐字稿沒講的新主張。",
                 json.dumps(notes, ensure_ascii=False),
             ]
+        if boundaries := claim_context.get("recording_boundaries"):
+            lines += [
+                "",
+                "# 跨堂錄音邊界（硬性分張線）",
+                f"本單元橫跨多堂錄音，以下句子是下一堂錄音的起點：{', '.join(boundaries)}。"
+                "每一張投影片都必須完全落在同一堂錄音內，遇到上述邊界句必須另起一張新投影片，不可橫跨邊界。",
+            ]
         if claim_context.get("verified_scriptures"):
             lines += ["verified_scriptures 是論證層已驗證的引文，程式依句子顯示。保留含這些句子的原文，"
                       "不必重新辨認出處，也不必另外為同一處填 scriptures。"]
@@ -762,7 +769,11 @@ def check(
                     unshown.append(f"{title}（{line['id']}）：逐字稿裡有 {slug}")
         inline_notes = []
         for note in slide.get("inline_notes", []):
-            wanted = parse_reference(note["scripture"])
+            try:
+                wanted = parse_reference(note["scripture"])
+            except ValueError:
+                problems.append(f"{title}: 經文註解的經文代號格式無效「{note['scripture']}」（{note['sentence']}）")
+                continue
             matching = [item for item in scriptures if wanted is not None
                         and (ref := parse_reference(item["slug"])) is not None
                         and (ref["slug_book"], ref["chapter"]) == (wanted["slug_book"], wanted["chapter"])
@@ -798,7 +809,8 @@ def check(
                 # 模型寫「得著」、和合本檔是「得着」：同一個字。存和合本的寫法，頁面才找得到。
                 note = {**note, "span": text[folded:folded + len(note["span"])]}
             if text.count(note["span"]) != 1:
-                problems.append(f"{title}: 無法在和合本 {note['scripture']} 第 {note['verse']} 節唯一定位「{note['span']}」")
+                hint = f"（該節和合本原文：「{text}」，請改用其中完全相符且唯一出現的連續字串）" if text else ""
+                problems.append(f"{title}: 無法在和合本 {note['scripture']} 第 {note['verse']} 節唯一定位「{note['span']}」{hint}")
                 continue
             inline_notes.append({**note, "reading": ""})  # 不另列讀法（負責人 2026-11-15）
         normalised.append({
@@ -871,6 +883,13 @@ def checked(
         if (claim_context or {}).get("diagram_spans"):
             options["diagram_spans"] = claim_context["diagram_spans"]
     problems, unshown, slides = check(raw, kept, chapter, **options)
+    if slides and (boundaries := (claim_context or {}).get("recording_boundaries")):
+        for slide in slides:
+            crossed = [b for b in boundaries if slide["first"] < b <= slide["last"]]
+            if crossed:
+                problems.append(
+                    f"{slide['title']}: 投影片不可橫跨不同堂錄音邊界（{', '.join(crossed)} 為下一堂錄音起點，請從邊界句另起一張）"
+                )
     if not problems and claim_context is not None:
         from backend.pipeline.chapter_slide_claims import argument_alignment, evidence_scripture_gaps
         problems = evidence_scripture_gaps(claim_context, slides,
@@ -1082,7 +1101,8 @@ def decide(
     # 程序核對不通過：把問題和上一份交回模型改，最多 REPAIRS 次。改的是同一份，不換提示詞。
     # A unit gets one repair of a program-check failure (U15: an inline note anchored to the wrong
     # sentence stopped a revision); the reviewer is not called again for it.
-    repair_limit = (SUBUNIT_REPAIRS if (claim_context or {}).get("scope") == "subunit" else REPAIRS) \
+    repair_limit = (SUBUNIT_REPAIRS if (claim_context or {}).get("scope") == "subunit"
+                    and not (claim_context or {}).get("unit_mode") else REPAIRS) \
         if claim_context is not None else 0
     for _ in range(repair_limit):
         if result["status"] != "rejected":
