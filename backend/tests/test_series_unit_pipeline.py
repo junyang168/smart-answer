@@ -211,3 +211,30 @@ def test_unit_manifest_rejects_raw_script_even_with_matching_hash(tmp_path):
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "ranges": [{"first": "S0001", "last": "S0001"}]}]}))
     with pytest.raises(ValueError, match="Unsupported argument source schema"):
         P.unit_plan.read_unit(manifest)
+
+
+def test_phase_b_and_recheck_cli_forward_review_model(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_phase_b(series, **kwargs):
+        seen.append(("phase_b", series, kwargs["review_model"]))
+        return {"phase": "b", "units": []}
+
+    def fake_recheck(series, units, **kwargs):
+        seen.append(("recheck", series, units, kwargs["review_model"]))
+        return {"phase": "recheck", "units": []}
+
+    monkeypatch.setattr(P, "run_phase_b", fake_phase_b)
+    monkeypatch.setattr(P, "recheck_fidelity", fake_recheck)
+
+    assert P.main(["--series", "2012-nysc-matthew-3", "--phase", "b", "--data-base-dir", str(tmp_path)]) == 0
+    assert P.main(["--series", "2012-nysc-matthew-3", "--phase", "b", "--review-model", "failover",
+                   "--data-base-dir", str(tmp_path)]) == 0
+    assert P.main(["--series", "2012-nysc-matthew-3", "--phase", "recheck", "--units", "U02",
+                   "--review-model", "claude-opus-5-5", "--data-base-dir", str(tmp_path)]) == 0
+
+    assert seen == [
+        ("phase_b", "2012-nysc-matthew-3", "gemini-4-neon-high"),
+        ("phase_b", "2012-nysc-matthew-3", "failover"),
+        ("recheck", "2012-nysc-matthew-3", ["U02"], "claude-opus-5-5"),
+    ]

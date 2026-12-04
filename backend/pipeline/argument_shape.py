@@ -89,20 +89,21 @@ def judge(items, root, client):
     return decided
 
 
-def judged_report(pre, items, decided, *, model=af.JUDGE_MODEL, day=None):
+def judged_report(pre, items, decided, *, model=af.JUDGE_MODEL, backend=None, day=None):
     """His own -> ruled by the program; others_or_story -> a finding with no ruling, for the owner."""
     from datetime import date
     day = day or date.today().isoformat()
+    short_name, channel = af.review_client_label(model, backend=backend)
     by_id = {r['job_id']: r for r in items}
     looks, findings = [], []
     for look in pre['needs_look']:
         g = decided[look['id']]
         if g['source'] == 'his_own':
-            looks.append(look | {'ruling': f"Claude {day} ({model}, program; final judge per owner): his own teaching. {g['detail']}".rstrip()})
+            looks.append(look | {'ruling': f"{short_name} {day} ({model}, program; final judge per owner): his own teaching. {g['detail']}".rstrip()})
         else:
             findings.append(look | {'verdict': g['source'], 'detail': g['detail'], 'his_words': by_id[look['id']]['his_words']})
     return pre | {'findings': findings, 'needs_look': looks,
-                  'judged_by': f'{model} through the claude CLI (subscription), program `argument_shape --judge`'}
+                  'judged_by': f'{channel}, program `argument_shape --judge`'}
 
 
 def calibrate(root, ports, runs_dir):
@@ -134,7 +135,8 @@ def run_judge(candidate, out_dir, client, *, day=None):
         todo = af.verify_prefilter_binding(pre, candidate, items, count_key='claims', check_by_kind=False)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
-    report = judged_report(pre, items, judge(todo, out, client) if todo else {}, model=client.model, day=day)
+    report = judged_report(pre, items, judge(todo, out, client) if todo else {},
+                           model=client.model, backend=getattr(client, 'backend', None), day=day)
     final.write_text(json.dumps(report, ensure_ascii=False, indent=1))
     return report
 
@@ -143,12 +145,14 @@ def main():
     from dotenv import load_dotenv
     from backend.pipeline.codex_subscription_client import CodexSubscriptionClient
     from backend.pipeline.evidence_refresh import Models
-    p = argparse.ArgumentParser(description='Story check: is each Claim his own teaching (Jev prefilter, Claude judge)')
+    p = argparse.ArgumentParser(description='Story check: is each Claim his own teaching (Jev prefilter, subscription judge)')
     p.add_argument('--candidate')
     p.add_argument('--out', required=True, help='the lecture run\'s shape/ directory')
-    p.add_argument('--calibrate', metavar='RUNS_DIR', help='Jev on the ruled calibration Claims; no Claude call')
+    p.add_argument('--calibrate', metavar='RUNS_DIR', help='Jev on the ruled calibration Claims; no judge call')
     p.add_argument('--prefilter', action='store_true')
     p.add_argument('--judge', action='store_true')
+    p.add_argument('--review-model', default=af.JUDGE_MODEL,
+                   help='Subscription reviewer for --judge (gemini-4-neon-high, claude-opus-5-5, or failover)')
     a = p.parse_args()
     load_dotenv('.env')
     out = Path(a.out)
@@ -169,8 +173,7 @@ def main():
         (out / 'prefilter.json').write_text(json.dumps(report, ensure_ascii=False, indent=1))
         print(json.dumps({'claims': report['claims'], 'to_judge': len(report['needs_look'])}, ensure_ascii=False))
         return
-    from backend.pipeline.claude_subscription_client import ClaudeSubscriptionClient
-    client = ClaudeSubscriptionClient(model=af.JUDGE_MODEL, reasoning_effort='high')
+    client = af.build_review_client(a.review_model, claude_reasoning_effort='high')
     report = run_judge(candidate, out, client)
     print(json.dumps({'looks': len(report['needs_look']) + len(report['findings']),
                       'his_own': len(report['needs_look']),

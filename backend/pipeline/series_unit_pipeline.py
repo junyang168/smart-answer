@@ -1,13 +1,14 @@
-"""Two-phase series-to-unit argument pipeline (Phase A: GPT+Jev, Phase B: Claude Opus).
+"""Two-phase series-to-unit argument pipeline (Phase A: GPT+Jev, Phase B: subscription reviewer).
 
-Decouples high-volume GPT/Jev generation & prefiltering (Phase A) from Opus
-verification (Phase B), and explicitly avoids Gemini:
-  - Phase A (GPT ``gpt-6.1-sol`` + Jev, zero Opus, zero Gemini):
+Decouples high-volume GPT/Jev generation & prefiltering (Phase A) from
+verification (Phase B):
+  - Phase A (GPT ``gpt-6.1-sol`` + Jev):
       1. Layer 1 series segmentation (``series_unit_segmentation``)
       2. Unit planning & argument extraction (``claim_unit_plan`` + ``claim_unit_argument``)
       3. Fidelity prefilter (``argument_fidelity`` prefilter via Jev)
       4. Round-trip Stage 1 blind reconstruction (``argument_roundtrip_verify`` stage1_only)
-  - Phase B (Claude Opus ``claude-opus-5-5``, zero Gemini):
+  - Phase B (default ``gemini-4-neon-high`` via ``agy`` subscription; switchable via
+    ``--review-model`` to ``claude-opus-5-5`` or ``failover``):
       1. Fidelity judge (``argument_fidelity.run_judge`` -> ``fidelity_summary.json``)
       2. Round-trip Stage 2 & 3 (``argument_roundtrip_verify`` reusing Stage 1 ->
          ``roundtrip_diff.json`` & optional ``roundtrip_attribution.json``)
@@ -38,6 +39,7 @@ from backend.pipeline import series_unit_segmentation as seg
 DEFAULT_DATA_BASE_DIR = Path("/opt/homebrew/var/www/church/web/data")
 DEFAULT_GPT_MODEL = "gpt-6.1-sol"
 DEFAULT_OPUS_MODEL = "claude-opus-5-5"
+DEFAULT_REVIEW_MODEL = fidelity.JUDGE_MODEL
 
 SERIES_PRESETS: dict[str, dict[str, str]] = {
     "2021-nysc-matthew-8": {"title": "2021 NYSC 專題：馬太福音釋經（八)"},
@@ -140,6 +142,15 @@ def _build_opus_clients(model: str = DEFAULT_OPUS_MODEL) -> tuple[Any, Any]:
     load_dotenv(".env")
     judge_client = ClaudeSubscriptionClient(model=model, reasoning_effort="high")
     attr_client = ClaudeSubscriptionClient(model=model, reasoning_effort="medium")
+    return judge_client, attr_client
+
+
+def _build_review_clients(model: str = DEFAULT_REVIEW_MODEL) -> tuple[Any, Any]:
+    from dotenv import load_dotenv
+
+    load_dotenv(".env")
+    judge_client = fidelity.build_review_client(model, claude_reasoning_effort="high")
+    attr_client = fidelity.build_review_client(model, claude_reasoning_effort="medium")
     return judge_client, attr_client
 
 
@@ -361,6 +372,7 @@ def recheck_fidelity(
     data_base_dir: Path = DEFAULT_DATA_BASE_DIR,
     gpt_client: Any = None,
     opus_judge_client: Any = None,
+    review_model: str = DEFAULT_REVIEW_MODEL,
     wait_on_quota: bool = False,
 ) -> dict[str, Any]:
     """Prefilter and judge again from the saved unit candidate, reading no live source.
@@ -370,7 +382,7 @@ def recheck_fidelity(
     only changed ones are sent. The round-trip files are not touched. A prefilter that still binds to the candidate
     is reused; the summary must be moved aside first."""
     series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
-    judge_client = opus_judge_client or _build_opus_clients()[0]
+    judge_client = opus_judge_client or _build_review_clients(review_model)[0]
     if wait_on_quota and not isinstance(judge_client, QuotaWaitingClient):
         judge_client = QuotaWaitingClient(judge_client)
     out = []
@@ -407,16 +419,17 @@ def run_phase_b(
     gpt_client: Any = None,
     opus_judge_client: Any = None,
     opus_attr_client: Any = None,
+    review_model: str = DEFAULT_REVIEW_MODEL,
     wait_on_quota: bool = False,
 ) -> dict[str, Any]:
-    """Run Phase B (Claude Opus 5.5 verification, zero Gemini) for one series."""
+    """Run Phase B verification (default Gemini 4 Neon subscription; switchable to Claude Opus or failover)."""
     series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
     units = _unit_dirs(series_dir)
     if not units:
         raise FileNotFoundError(f"No units found under {series_dir / 'units'}; run --phase a first")
 
     if opus_judge_client is None or opus_attr_client is None:
-        default_judge, default_attr = _build_opus_clients()
+        default_judge, default_attr = _build_review_clients(review_model)
         opus_judge_client = opus_judge_client or default_judge
         opus_attr_client = opus_attr_client or default_attr
     if wait_on_quota:
@@ -495,6 +508,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--workers", type=int, default=1, help="Parallel unit workers for Phase A")
     parser.add_argument("--units", nargs="*", default=None, help="Run Phase A for only these units, e.g. U07")
     parser.add_argument("--wait-on-quota", action="store_true", help="Sleep until quota reset and retry transient errors in Phase B")
+    parser.add_argument("--review-model", default=DEFAULT_REVIEW_MODEL,
+                        help="Subscription reviewer for Phase B / recheck (gemini-4-neon-high, claude-opus-5-5, or failover)")
     parser.add_argument("--load", action="store_true", help="Load units into PostgreSQL after pipeline completes")
     args = parser.parse_args(argv)
 
@@ -503,7 +518,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if not args.units:
             parser.error("--phase recheck needs --units")
         out["recheck"] = recheck_fidelity(args.series, args.units, data_base_dir=args.data_base_dir,
-                                          wait_on_quota=args.wait_on_quota)
+                                          review_model=args.review_model, wait_on_quota=args.wait_on_quota)
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
     if args.phase != "segment" and (args.offline_dir or args.include_unconfirmed):
@@ -529,6 +544,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         out["phase_b"] = run_phase_b(
             args.series,
             data_base_dir=args.data_base_dir,
+            review_model=args.review_model,
             wait_on_quota=args.wait_on_quota,
         )
     if args.load:

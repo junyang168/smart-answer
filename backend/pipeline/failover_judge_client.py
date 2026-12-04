@@ -82,14 +82,24 @@ class FailoverJudgeClient:
         for _, c in self.members:
             c.call_artifacts = value
 
-    def generate_json(self, system_prompt, user_prompt, json_schema):
-        names = [n for n, _ in self.members]
+    def generate_json(self, system_prompt, user_prompt, json_schema, **kwargs):
+        has_images = bool(kwargs.get("image_paths"))
+        eligible = [
+            (n, c) for n, c in self.members
+            if not has_images or getattr(c, "supports_images", True)
+        ]
+        if not eligible:
+            raise ValueError("no failover judge member supports image_paths attachments")
+        names = [n for n, _ in eligible]
         last_exc = None
-        for name, client in self.members:
+        for name, client in eligible:
             if not self.state.usable(name):
                 continue
             try:
-                out = client.generate_json(system_prompt, user_prompt, json_schema)
+                if kwargs:
+                    out = client.generate_json(system_prompt, user_prompt, json_schema, **kwargs)
+                else:
+                    out = client.generate_json(system_prompt, user_prompt, json_schema)
             except Exception as exc:  # noqa: BLE001
                 if is_quota_error(exc):
                     self.state.block(name, reset_seconds(str(exc)))

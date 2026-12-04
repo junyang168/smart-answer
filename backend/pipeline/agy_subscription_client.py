@@ -63,6 +63,7 @@ class AgySubscriptionClient:
     """Adapt ``agy --print --output-format json --json-schema`` to ``generate_json``."""
 
     backend = "agy_subscription"
+    supports_images = False
 
     def __init__(
         self,
@@ -90,7 +91,14 @@ class AgySubscriptionClient:
         system_prompt: str,
         user_prompt: str,
         json_schema: dict[str, Any],
+        *,
+        image_paths: Any = None,
     ) -> dict[str, Any]:
+        if image_paths:
+            raise AgySubscriptionError(
+                "AgySubscriptionClient does not support image_paths attachments; "
+                "use a claude-* review model or failover for visual units"
+            )
         full_prompt = (
             "Ignore any plugin setup notices. Do not call any tools or read any files. "
             "Respond strictly with valid JSON matching the provided JSON schema.\n\n"

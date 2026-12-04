@@ -141,8 +141,51 @@ def prefilter_report(rows, risk, *, candidate=None):
             'judge': 'Claude reads each look against his words; owner rules on what Claude finds changed'}
 
 
-JUDGE_MODEL = 'claude-opus-5-5'
+DEFAULT_GEMINI_REVIEW_MODEL = 'gemini-4-neon-high'
+DEFAULT_CLAUDE_REVIEW_MODEL = 'claude-opus-5-5'
+JUDGE_MODEL = DEFAULT_GEMINI_REVIEW_MODEL
 JUDGE_BATCH = 8  # records per call; his words run to 8,000 characters each
+
+
+def build_review_client(model: str = JUDGE_MODEL, *, claude_reasoning_effort: str = 'high'):
+    """Build a subscription-only reviewer client for argument-layer verification.
+
+    Supported values:
+      - ``gemini-*`` (default ``gemini-4-neon-high``) -> ``AgySubscriptionClient`` (agy CLI subscription)
+      - ``claude-*`` (e.g. ``claude-opus-5-5``) -> ``ClaudeSubscriptionClient`` (claude CLI subscription)
+      - ``failover`` -> ``FailoverJudgeClient`` (Gemini 4 Neon first, switching to Claude Opus on quota)
+    """
+    selected = (model or JUDGE_MODEL).strip()
+    if selected.lower() == 'failover':
+        from backend.pipeline.agy_subscription_client import AgySubscriptionClient
+        from backend.pipeline.claude_subscription_client import ClaudeSubscriptionClient
+        from backend.pipeline.failover_judge_client import FailoverJudgeClient
+
+        return FailoverJudgeClient([
+            ('gemini', AgySubscriptionClient(model=DEFAULT_GEMINI_REVIEW_MODEL)),
+            ('opus', ClaudeSubscriptionClient(model=DEFAULT_CLAUDE_REVIEW_MODEL, reasoning_effort=claude_reasoning_effort)),
+        ])
+    if selected.startswith('gemini-'):
+        from backend.pipeline.agy_subscription_client import AgySubscriptionClient
+
+        return AgySubscriptionClient(model=selected)
+    if selected.startswith('claude-'):
+        from backend.pipeline.claude_subscription_client import ClaudeSubscriptionClient
+
+        return ClaudeSubscriptionClient(model=selected, reasoning_effort=claude_reasoning_effort)
+    raise ValueError(
+        f"Unsupported subscription review model: {selected!r} (expected gemini-*, claude-*, or failover)"
+    )
+
+
+def review_client_label(model: str = JUDGE_MODEL, *, backend: str | None = None) -> tuple[str, str]:
+    """Return ``(short_name, channel_description)`` matching the actual subscription reviewer."""
+    selected = (model or JUDGE_MODEL).strip()
+    if backend == 'failover_subscription':
+        return ('Gemini/Claude failover', f'{selected} through failover subscription (agy/claude CLI)')
+    if backend == 'agy_subscription' or selected.startswith('gemini-'):
+        return ('Gemini', f'{selected} through the agy CLI (subscription)')
+    return ('Claude', f'{selected} through the claude CLI (subscription)')
 
 
 def judge_jobs(rows):
@@ -190,24 +233,25 @@ def judge(rows, root, client, *, candidate=None):
     return decided
 
 
-def judged_report(pre, rows, decided, *, model=JUDGE_MODEL, day=None):
-    """The prefilter report with Claude's verdicts: faithful looks are ruled; changed or added go to the owner.
+def judged_report(pre, rows, decided, *, model=JUDGE_MODEL, backend=None, day=None):
+    """The prefilter report with the judge's verdicts: faithful looks are ruled; changed or added go to the owner.
 
     A finding has no ``ruling``, so ``argument_instance_load`` refuses the lecture until the owner rules on it
     (owner 2026-11-20: 「出問題的轉人工」).
     """
     from datetime import date
     day = day or date.today().isoformat()
+    short_name, channel = review_client_label(model, backend=backend)
     by_id = {r['job_id']: r for r in rows}
     looks, findings = [], []
     for look in pre['needs_look']:
         g = decided[look['id']]
         if g['verdict'] == 'faithful':
-            looks.append(look | {'ruling': f"Claude {day} ({model}, program; final judge per owner): faithful. {g['detail']}".rstrip()})
+            looks.append(look | {'ruling': f"{short_name} {day} ({model}, program; final judge per owner): faithful. {g['detail']}".rstrip()})
         else:
             findings.append(look | {'verdict': g['verdict'], 'detail': g['detail'], 'his_words': by_id[look['id']]['his_words']})
     return pre | {'findings': findings, 'needs_look': looks,
-                  'judged_by': f'{model} through the claude CLI (subscription), program `argument_fidelity --judge`; '
+                  'judged_by': f'{channel}, program `argument_fidelity --judge`; '
                                'owner 2026-11-17 「jev is used for prefilter and you are the final judge」',
                   'judge': 'faithful looks are ruled by the program; changed or added findings wait for the owner'}
 
@@ -444,7 +488,7 @@ def run_judge(candidate, out_dir, client, *, day=None):
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     decided = judge(rows, out, client, candidate=candidate) if rows else {}
-    result = judged_report(pre, all_rows, decided, model=client.model, day=day)
+    result = judged_report(pre, all_rows, decided, model=client.model, backend=getattr(client, 'backend', None), day=day)
     final.write_text(json.dumps(result, ensure_ascii=False, indent=1))
     return result
 
@@ -458,16 +502,17 @@ def main():
     p.add_argument('--out', required=True)
     p.add_argument('--count', action='store_true', help='only count the records and the calls; no model call')
     p.add_argument('--no-jev', action='store_true')
-    p.add_argument('--prefilter', action='store_true', help='Jev prefilter only (owner 2026-11-17); Claude judges the looks')
+    p.add_argument('--prefilter', action='store_true', help='Jev prefilter only (owner 2026-11-17); judge checks the looks')
     p.add_argument('--recheck', help='an earlier fidelity.json: re-ask only its findings and looks; the rest passed a stricter check')
     p.add_argument('--judge', action='store_true',
-                   help="after --prefilter: Claude judges its looks; writes fidelity-final.json, findings left for the owner")
+                   help="after --prefilter: judge its looks; writes fidelity-final.json, findings left for the owner")
+    p.add_argument('--review-model', default=JUDGE_MODEL,
+                   help='Subscription reviewer for --judge (gemini-4-neon-high, claude-opus-5-5, or failover)')
     a = p.parse_args()
     load_dotenv('.env')
     candidate = json.loads(Path(a.candidate).read_text())
     if a.judge:
-        from backend.pipeline.claude_subscription_client import ClaudeSubscriptionClient
-        client = ClaudeSubscriptionClient(model=JUDGE_MODEL, reasoning_effort='high')
+        client = build_review_client(a.review_model, claude_reasoning_effort='high')
         result = run_judge(candidate, a.out, client)
         print(json.dumps({'looks': len(result['needs_look']) + len(result['findings']),
                           'faithful': len(result['needs_look']),

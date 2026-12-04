@@ -68,3 +68,22 @@ def test_model_is_the_preferred_one_and_artifacts_propagate(tmp_path):
 def test_reset_seconds_parses_the_provider_hint():
     assert fj.reset_seconds("Resets in 2h9m19s") == 2 * 3600 + 9 * 60 + 19 + 30
     assert fj.reset_seconds("no hint") == fj.DEFAULT_COOLDOWN
+
+
+def test_image_paths_skips_non_visual_member_and_forwards_kwargs(tmp_path):
+    class TextOnly(Fake):
+        supports_images = False
+
+    class Visual(Fake):
+        supports_images = True
+        def generate_json(self, s, u, sc, **kwargs):
+            self.seen_kwargs = kwargs
+            return super().generate_json(s, u, sc)
+
+    gem = TextOnly("gemini-4-neon-high", [{"v": "should_not_run"}])
+    opus = Visual("claude-opus-5-5", [{"v": "visual_ok"}])
+    img = tmp_path / "slide.png"
+    out = make(gem, opus).generate_json("s", "u", {}, image_paths=[img])
+    assert out == {"v": "visual_ok"}
+    assert gem.calls == 0 and opus.calls == 1
+    assert opus.seen_kwargs == {"image_paths": [img]}
