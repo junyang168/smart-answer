@@ -63,6 +63,12 @@ scripts/install-scripture-study-recovery-agent.sh
 backend/.venv/bin/python -m backend.pipeline.scripture_study_automatic --backfill 2017-nysc-matthew-6 19 20
 ```
 
+若個別單元因 `major` 缺陷或工程障礙停在 `review_required`，標準處置流程為：先做 RCA 區分系統／提示詞缺口與內容歸屬問題，修復並部署後，以 `--retry` 歸檔舊紀錄並重跑該單元（不覆蓋既有稽核紀錄）：
+
+```sh
+backend/.venv/bin/python -m backend.pipeline.scripture_study_automatic --retry <SERIES> <UNIT> [UNIT ...]
+```
+
 ## 6. 太 19–20 隔離驗收紀錄（2026-12-03）
 
 以 #951 的 19d560fd 及當日正式聆聽快照，經 publish_request 一次提交九個指定單元。隔離測試以同步呼叫工作程序入口代替背景喚起，公開查經頁由實際渲染程式在本機產生，播放器使用正式站。未點正式後台按鈕，未改正式目錄。U18 重用已核對的原始選段及複核回答。其餘八個單元各用一次 Sol 選段。六個進入 Neon 複核，另有一個 U01 的傳送修正複核。整體未通過。

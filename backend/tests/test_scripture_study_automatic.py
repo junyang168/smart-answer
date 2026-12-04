@@ -365,3 +365,44 @@ def test_minor_only_finding_gets_single_bounded_revision(release_case, monkeypat
     else:
         assert study.state(data, release)["status"] == "review_required"
         assert "study_receipt" not in listening.catalog(data)["series"]["U18"]
+
+
+def test_oversized_single_recording_splits_into_lossless_chunks():
+    big = "長句" * 16000
+    packet = {
+        "source": {
+            "target": {"24": "經文"},
+            "reading_matches": [],
+            "sections": [{"passage": "s1", "recordings": [{"source": "甲", "recording": "r1", "slides": []}]}],
+            "nodes": {"N1": {"at": [1]}, "N2": {"at": [2]}},
+            "edges": [],
+            "question_states": [],
+            "sentences": [
+                {"source": "甲", "position": 1, "time": 1.0, "text": big},
+                {"source": "甲", "position": 2, "time": 100.0, "text": big + "續"},
+            ],
+        },
+        "published_transcripts": [
+            {"section": "s1", "recording": "r1", "lines": [
+                {"at": 1, "end": 2, "text": big},
+                {"at": 100, "end": 101, "text": big + "續"},
+            ]},
+        ],
+        "candidate": [{"id": "c1", "title": "長題", "verses": [24, 24], "source": "甲", "positions": [1, 2], "extension_of": ""}],
+    }
+    slices = study.review_payloads(packet)
+    assert len(slices) == 2
+    assert all(len(payload.encode()) <= study.REVIEW_MAX_BYTES for _, _, payload in slices)
+
+
+def test_retry_units_archives_previous_attempt_and_requeues(release_case, monkeypatch):
+    data, versions, _ = release_case
+    models = pair(19, "U18", 30, 13, approved=False)
+    monkeypatch.setattr(study, "wake", lambda path: study.run(path, clients=models, verify=lambda *_: None))
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    release = study.StudyRelease("series", "U18", versions["U18"])
+    assert study.state(data, release)["status"] == "review_required"
+    study.retry_units(data, "series", ["U18"])
+    assert study.state(data, release)["status"] == "queued"
+    assert list(release.directory(data).glob("archive-*/status.json"))
+    assert listening.catalog(data)["series"]["U18"]["study_prepare"] is True

@@ -219,8 +219,22 @@ def test_extract_prompt_aligns_exclusion_and_structural_constraints_with_reviewe
         "嚴禁跨越不同 source 的邊界",
         "不可因「不重列同題」而遺漏續講錄音",
         "若新堂只是簡短前情回顧",
+        "仍屬目標章的有效專題入口，不可誤回空陣列",
+        "若輸入含有 omitted_positions 或 omitted_nodes",
         "落在該入口自己的 positions[0]..positions[1] 閉區間內",
         "延伸題也不可引用只出現在父題範圍內的節點",
         "嚴禁超出原話",
     ):
         assert phrase in EXTRACT_PROMPT
+
+
+def test_study_packet_marks_omitted_and_unresolved_positions_and_nodes():
+    from backend.pipeline.scripture_study_entries import study_packet
+
+    spec, graph, audio, verses = material()
+    rec = audio["sections"][0]["sermons"][0]
+    rec["stretches"] = [dict(start=0, end=2), dict(start=2, end=3, left_out=True), dict(start=3, end=10)]
+    graph["nodes"]["OMIT"] = {"at": [3]}
+    pkt = study_packet(spec, graph, audio, verses)
+    assert 3 in pkt["omitted_positions"]
+    assert "OMIT" in pkt["omitted_nodes"]
