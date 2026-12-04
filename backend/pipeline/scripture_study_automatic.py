@@ -182,6 +182,7 @@ def review_payload(review_input):
                           {k: v for k, v in line.items() if k not in {"at", "end", "text"}}])
         transcripts.append({**recording, "lines": lines})
     compact = {
+        **review_input,
         "format": "sentences 每列為口述序號、sources 下標（從零起）、時間、原句。"
                   "lines 每列為起秒、末秒、原句或其完全相同的口述序號、其他欄位。"
                   "序號只代替文字，錄音及時間以本列為準。",
@@ -193,6 +194,64 @@ def review_payload(review_input):
     if len(payload.encode()) > REVIEW_MAX_BYTES:
         raise ValueError("完整審閱材料超出可驗證的傳送範圍，未送出")
     return payload
+
+
+def review_payloads(review_input):
+    """Return one payload when it fits, or lossless per-recording slices for multi-lecture units."""
+    try:
+        return [("review", None, review_payload(review_input))]
+    except ValueError:
+        pass
+    source = review_input["source"]
+    sources = list(dict.fromkeys(s["source"] for s in source["sentences"]))
+    if len(sources) <= 1:
+        raise ValueError("完整審閱材料超出可驗證的傳送範圍，未送出")
+    slices = []
+    covered_recordings = set()
+    covered_candidates = 0
+    for index, src in enumerate(sources, 1):
+        recording_ids = {r["recording"] for sec in source["sections"]
+                         for r in sec["recordings"] if r["source"] == src}
+        covered_recordings |= recording_ids
+        part_sentences = [s for s in source["sentences"] if s["source"] == src]
+        pos_set = {s["position"] for s in part_sentences}
+        part_nodes = {nid: node for nid, node in source["nodes"].items()
+                      if any(p in pos_set for p in node.get("at", []))}
+        part_edges = [e for e in source["edges"]
+                      if e.get("from_id") in part_nodes or e.get("to_id") in part_nodes]
+        part_candidates = [e for e in review_input["candidate"] if e["source"] == src]
+        covered_candidates += len(part_candidates)
+        part_input = {
+            "review_scope": {
+                "part": index,
+                "total": len(sources),
+                "source": src,
+                "note": "本單元跨多堂錄音，按單堂完整送審；只核對本堂口述、逐字稿與本堂候選入口，"
+                        "並對照 other_recording_candidates 檢查有無跨堂重複立題。",
+                "other_recording_candidates": [
+                    {k: e[k] for k in ("id", "title", "verses", "source", "extension_of") if k in e}
+                    for e in review_input["candidate"] if e["source"] != src
+                ],
+            },
+            "source": {
+                **source,
+                "reading_matches": [m for m in source["reading_matches"] if m["position"] in pos_set],
+                "sections": [{**sec, "recordings": [r for r in sec["recordings"] if r["source"] == src]}
+                             for sec in source["sections"] if any(r["source"] == src for r in sec["recordings"])],
+                "nodes": part_nodes,
+                "edges": part_edges,
+                "question_states": [q for q in source["question_states"] if q.get("question_id") in part_nodes],
+                "sentences": part_sentences,
+            },
+            "published_transcripts": [t for t in review_input["published_transcripts"]
+                                      if t["recording"] in recording_ids],
+            "candidate": part_candidates,
+        }
+        slices.append((f"review-{index}", src, review_payload(part_input)))
+    all_recordings = {t["recording"] for t in review_input["published_transcripts"]}
+    if covered_recordings != all_recordings or covered_candidates != len(review_input["candidate"]):
+        raise ValueError("分堂審閱無法無損涵蓋全部錄音與候選，未送出")
+    return slices
 
 
 def process(data, release, generator, reviewer, verify):
@@ -238,9 +297,18 @@ def process(data, release, generator, reviewer, verify):
         for s in audio["sections"] for r in s["sermons"]
     ], "candidate": compiled["entries"]}
     try:
-        response = RecordedClient(reviewer, directory / "review", once=True).generate_json(
-            REVIEW_PROMPT, review_payload(review_input), Review.model_json_schema())
-        verdict = Review.model_validate(response)
+        slices = review_payloads(review_input)
+        all_approved = True
+        all_issues = []
+        for subdir, label, payload in slices:
+            response = RecordedClient(reviewer, directory / subdir, once=True).generate_json(
+                REVIEW_PROMPT, payload, Review.model_json_schema())
+            part_verdict = Review.model_validate(response)
+            if not part_verdict.approved or part_verdict.issues:
+                all_approved = False
+                prefix = f"[{label}] " if label else ""
+                all_issues.extend(f"{prefix}{issue}" for issue in (part_verdict.issues or ["獨立核對未通過"]))
+        verdict = Review(approved=all_approved and not all_issues, issues=all_issues)
     except ValueError as exc:
         set_state(data, release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
         return

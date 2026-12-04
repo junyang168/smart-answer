@@ -262,3 +262,45 @@ def test_large_review_reuses_only_exact_text_and_keeps_recording_times():
     packet["candidate"].append({"intro": text})
     with pytest.raises(ValueError, match="未送出"):
         study.review_payload(packet)
+
+
+def test_oversized_multi_recording_review_splits_losslessly_by_recording():
+    t1, t2 = "講一" * 16000, "講二" * 16000
+    packet = {
+        "source": {
+            "target": {"16": "經文"},
+            "reading_matches": [{"position": 1, "verse": 16}, {"position": 2, "verse": 16}],
+            "sections": [{"passage": "s1", "recordings": [
+                {"source": "甲", "recording": "r1", "slides": []},
+                {"source": "乙", "recording": "r2", "slides": []},
+            ]}],
+            "nodes": {"N1": {"at": [1]}, "N2": {"at": [2]}},
+            "edges": [{"from_id": "N1", "to_id": "N2", "relation": "supports"}],
+            "question_states": [{"question_id": "N1", "state": "answered"}],
+            "sentences": [
+                {"source": "甲", "position": 1, "time": 1.0, "text": t1},
+                {"source": "乙", "position": 2, "time": 2.0, "text": t2},
+            ],
+        },
+        "published_transcripts": [
+            {"section": "s1", "recording": "r1", "lines": [{"at": 1, "end": 2, "text": t1}]},
+            {"section": "s1", "recording": "r2", "lines": [{"at": 2, "end": 3, "text": t2}]},
+        ],
+        "candidate": [
+            {"id": "c1", "title": "題一", "verses": [16, 16], "source": "甲", "extension_of": ""},
+            {"id": "c2", "title": "題二", "verses": [16, 16], "source": "乙", "extension_of": ""},
+        ],
+    }
+    with pytest.raises(ValueError, match="未送出"):
+        study.review_payload(packet)
+    slices = study.review_payloads(packet)
+    assert [name for name, _, _ in slices] == ["review-1", "review-2"]
+    assert [label for _, label, _ in slices] == ["甲", "乙"]
+    first = json.loads(slices[0][2])
+    second = json.loads(slices[1][2])
+    assert [e["id"] for e in first["candidate"]] == ["c1"]
+    assert [e["id"] for e in second["candidate"]] == ["c2"]
+    assert first["review_scope"]["other_recording_candidates"][0]["id"] == "c2"
+    assert second["review_scope"]["other_recording_candidates"][0]["id"] == "c1"
+    assert len(first["source"]["edges"]) == 1 and len(second["source"]["edges"]) == 1
+    assert all(len(payload.encode()) <= study.REVIEW_MAX_BYTES for _, _, payload in slices)
