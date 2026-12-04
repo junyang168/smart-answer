@@ -211,6 +211,8 @@ def test_extract_prompt_aligns_exclusion_and_structural_constraints_with_reviewe
         "例證、牧養勸勉、僅短暫順帶提到",
         "嚴禁把旁引他章或他卷的講解掛到目標章經節上",
         "讀經但明確延後、未實際展開講解的經節不計入 verses",
+        "不得把中間跳過或未展開的經節拉進 verses",
+        "positions[0] 必須往前包進該必要前提的起點",
         "嚴禁跨越不同 source 的邊界",
         "落在該入口自己的 positions[0]..positions[1] 閉區間內",
         "延伸題也不可引用只出現在父題範圍內的節點",
