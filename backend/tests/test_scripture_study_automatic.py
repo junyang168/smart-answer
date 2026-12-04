@@ -242,3 +242,23 @@ def test_text_only_chapter_retries_public_render_without_models(release_case, mo
     study.run(data)
     assert study.state(data, release)["status"] == "no_entries"
     assert [len(m.calls) for m in models] == [1, 1]
+
+
+def test_large_review_reuses_only_exact_text_and_keeps_recording_times():
+    text = "原句" * 16000
+    packet = {"source": {"sentences": [{"source": "甲", "position": 1, "time": None, "text": text}]},
+              "published_transcripts": [{"recording": "乙", "lines": [
+                  {"at": 4, "end": 6, "text": text, "other": 2},
+                  {"at": 6, "end": 7, "text": "原句！"}]}], "candidate": [{"id": "a"}]}
+    raw = json.dumps(packet, ensure_ascii=False)
+    assert len(raw.encode()) > study.REVIEW_MAX_BYTES
+    payload = json.loads(study.review_payload(packet))
+    assert payload["candidate"] == packet["candidate"]
+    assert payload["source"]["sentences"] == [[1, 0, None, text]]
+    assert payload["source"]["sources"] == ["甲"]
+    assert payload["published_transcripts"] == [
+        {"recording": "乙", "lines": [[4, 6, 1, {"other": 2}], [6, 7, "原句！", {}]]}]
+    assert json.dumps(packet, ensure_ascii=False) == raw
+    packet["candidate"].append({"intro": text})
+    with pytest.raises(ValueError, match="未送出"):
+        study.review_payload(packet)

@@ -157,6 +157,44 @@ def read_result(data, release, row, verify):
         set_state(data, release, "published" if compiled["entries"] else "no_entries")
 
 
+# A 210 KB review lost its tail in Antigravity. Leave space for CLI instructions.
+REVIEW_MAX_BYTES = 175_000
+
+
+def review_payload(review_input):
+    raw = json.dumps(review_input, ensure_ascii=False)
+    if len(raw.encode()) <= REVIEW_MAX_BYTES:
+        return raw
+    source = review_input["source"]
+    # Keep the spoken text once. Only exact text matches may become references.
+    sources = list(dict.fromkeys(s["source"] for s in source["sentences"]))
+    positions = {}
+    sentences = []
+    for s in source["sentences"]:
+        positions.setdefault(s["text"], s["position"])
+        sentences.append([s["position"], sources.index(s["source"]), s["time"], s["text"]])
+    transcripts = []
+    for recording in review_input["published_transcripts"]:
+        lines = []
+        for line in recording["lines"]:
+            text = line["text"]
+            lines.append([line["at"], line["end"], positions.get(text, text),
+                          {k: v for k, v in line.items() if k not in {"at", "end", "text"}}])
+        transcripts.append({**recording, "lines": lines})
+    compact = {
+        "format": "sentences 每列為口述序號、sources 下標（從零起）、時間、原句。"
+                  "lines 每列為起秒、末秒、原句或其完全相同的口述序號、其他欄位。"
+                  "序號只代替文字，錄音及時間以本列為準。",
+        "candidate": review_input["candidate"],
+        "source": {**source, "sources": sources, "sentences": sentences},
+        "published_transcripts": transcripts,
+    }
+    payload = json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
+    if len(payload.encode()) > REVIEW_MAX_BYTES:
+        raise ValueError("完整審閱材料超出可驗證的傳送範圍，未送出")
+    return payload
+
+
 def process(data, release, generator, reviewer, verify):
     row = current(data, release)
     if row is None or state(data, release)["status"] in TERMINAL:
@@ -201,7 +239,7 @@ def process(data, release, generator, reviewer, verify):
     ], "candidate": compiled["entries"]}
     try:
         response = RecordedClient(reviewer, directory / "review", once=True).generate_json(
-            REVIEW_PROMPT, json.dumps(review_input, ensure_ascii=False), Review.model_json_schema())
+            REVIEW_PROMPT, review_payload(review_input), Review.model_json_schema())
         verdict = Review.model_validate(response)
     except ValueError as exc:
         set_state(data, release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
