@@ -9,58 +9,9 @@
   "audio_passage": "mat-5-1-48",
   "slug": "matthew-5-u01",
   "title": "教導與醫治的首尾呼應",
-  "index_version": "ea2426e9d8734fe15ae09d52e34a3a50ea26c4c17b0b5ebc8b4918b8a86caabd",
+  "index_version": "6ab1d53bdaf82138c7787b99bdef8e5587337e2b42f9681abc4c4125a7cca348",
   "candidate_origin": "gpt-6.1-sol",
   "request_packet_sha256": "2ff1cd010bb26b87792e18a0c4130a496f437e495ff24b8593a4ae503babe282",
-  "entries": [
-    {
-      "id": "teaching-healing-frame",
-      "title": "登山寶訓與後面的醫治為什麼放在一起？",
-      "intro": "對讀太 4:23 與 9:35，聽首尾重複的「教導、傳福音、醫治」怎樣標出這一大段的範圍。",
-      "verses": [
-        1,
-        1
-      ],
-      "positions": [
-        1,
-        10
-      ],
-      "nodes": [
-        "N2",
-        "N3",
-        "C001"
-      ],
-      "context_reference": "馬太福音 4:23–9:35",
-      "section": "mat-5-1-48-2012-nysc-matthew-3-U01",
-      "extension_of": "",
-      "source": "2012 NYSC 專題：馬太福音釋經（三）1",
-      "listening_unit": {
-        "unit_id": "2012-nysc-matthew-3-U01",
-        "unit_label": "太4:23—9:35 · 教導與醫治的首尾呼應及篇章結構",
-        "sub_unit_id": "U01",
-        "continued": false,
-        "passage": "mat-5-1-48-2012-nysc-matthew-3-U01",
-        "label": "教導與醫治的首尾呼應及篇章結構"
-      },
-      "slide_refs": [
-        {
-          "at": 58.62,
-          "title": "首尾呼應與篇章結構"
-        }
-      ],
-      "outline_sha256": "04ee0931defaebb26eaeb498f13d17b5d61f7a0eeb3e53c2ae287b145f480f1b",
-      "recording": "2012 NYSC 專題：馬太福音釋經（三）1",
-      "unit_label": "教導與醫治的首尾呼應及篇章結構",
-      "body_sha256": "e491e90a318629c399b88eabf6948233bf59dc4c0d56aa46ab2110e97a06cf2f",
-      "audio_revision": "c40000899d4862ce176b00575f273976a1fa68d90dd07e23bc4db69aa5b8bcfb",
-      "at": 58.62,
-      "end": 214.19,
-      "sentence_ids": [
-        "S0002#006",
-        "S0002#015"
-      ]
-    }
-  ],
   "text": {
     "1": "耶穌看見這許多的人，就上了山，既已坐下，門徒到他跟前來，",
     "2": "他就開口教訓他們，說：",
@@ -112,5 +63,53 @@
     "48": "所以，你們要完全，像你們的天父完全一樣。」"
   },
   "selection_origin": "editorial_context_entry_after_empty_model_candidate",
-  "model_answer_sha256": "498ca50ab1b22eb01c73569d8d8538c1f5e47f45d7a72bd72803a39a3206d8aa"
+  "model_answer_sha256": "498ca50ab1b22eb01c73569d8d8538c1f5e47f45d7a72bd72803a39a3206d8aa",
+  "entries": [
+    {
+      "id": "teaching-healing-frame",
+      "title": "登山寶訓與後面的醫治為什麼放在一起？",
+      "intro": "對讀太 4:23 與 9:35，聽首尾重複的「教導、傳福音、醫治」怎樣標出這一大段的範圍。",
+      "verses": [
+        1,
+        1
+      ],
+      "positions": [
+        1,
+        10
+      ],
+      "nodes": [
+        "N2",
+        "N3",
+        "C001"
+      ],
+      "section": "mat-5-1-48-2012-nysc-matthew-3-U01",
+      "extension_of": "",
+      "source": "2012 NYSC 專題：馬太福音釋經（三）1",
+      "listening_unit": {
+        "unit_id": "2012-nysc-matthew-3-U01",
+        "unit_label": "太4:23—9:35 · 教導與醫治的首尾呼應及篇章結構",
+        "sub_unit_id": "U01",
+        "continued": false,
+        "passage": "mat-5-1-48-2012-nysc-matthew-3-U01",
+        "label": "教導與醫治的首尾呼應及篇章結構"
+      },
+      "slide_refs": [
+        {
+          "at": 58.62,
+          "title": "首尾呼應與篇章結構"
+        }
+      ],
+      "outline_sha256": "04ee0931defaebb26eaeb498f13d17b5d61f7a0eeb3e53c2ae287b145f480f1b",
+      "recording": "2012 NYSC 專題：馬太福音釋經（三）1",
+      "unit_label": "教導與醫治的首尾呼應及篇章結構",
+      "body_sha256": "e491e90a318629c399b88eabf6948233bf59dc4c0d56aa46ab2110e97a06cf2f",
+      "audio_revision": "c40000899d4862ce176b00575f273976a1fa68d90dd07e23bc4db69aa5b8bcfb",
+      "at": 58.62,
+      "end": 214.19,
+      "sentence_ids": [
+        "S0002#006",
+        "S0002#015"
+      ]
+    }
+  ]
 }
