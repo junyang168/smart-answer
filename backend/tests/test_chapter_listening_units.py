@@ -294,3 +294,16 @@ def test_retained_audio_range_cannot_cut_a_selected_sentence():
         f"{first['sub_unit_id']}:1": [{**clip, 'start': clip['start'] + 1}]}
     with pytest.raises(ValueError, match='exclude the selected transcript'):
         project(plan, recordings)
+
+
+def test_retained_audio_range_tolerates_small_retiming_drift_and_snaps_start():
+    plan, recordings, _ = example()
+    [first, *_] = project(plan, recordings)['sections']
+    row = first['sermons'][0]
+    clip = row['stretches'][0]
+    recordings[row['source_id']]['media']['media_duration'] = 100000
+    shifted = {**clip, 'start': round(clip['start'] + 0.05, 2)}
+    plan['units']['mat-5-1-12']['retained_clips'] = {f"{first['sub_unit_id']}:1": [shifted]}
+    revised = project(plan, recordings)['sections'][0]['sermons'][0]
+    assert revised['stretches'] == [shifted]
+    assert revised['transcript'][0]['at'] == shifted['start']

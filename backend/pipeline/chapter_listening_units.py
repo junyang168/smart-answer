@@ -94,6 +94,9 @@ def owner_timing(slides: dict, selection: dict) -> tuple[dict, list]:
 
 
 
+RETAINED_CLIP_START_TOLERANCE = 0.1
+
+
 def align_playback_intervals(row: dict) -> dict:
     """Record how long the active slide stays visible within a retained clip."""
     slides = [dict(slide) for slide in row['slides']]
@@ -109,9 +112,9 @@ def align_playback_intervals(row: dict) -> dict:
         slide['seconds'] = max(slide['seconds'], round(visible_until - at, 2))
     transcript = []
     for line in row['transcript']:
-        # Two equivalent clocks rounded to cents can straddle the clip start.
+        # Two equivalent clocks (or a small retimer drift after transcript migration) can straddle the clip start.
         start = next((clip['start'] for clip in clips
-                      if 0 < round(clip['start'] - line['at'], 2) <= .01), line['at'])
+                      if 0 < round(clip['start'] - line['at'], 2) <= RETAINED_CLIP_START_TOLERANCE), line['at'])
         transcript.append({**line, 'at': start})
     return {**row, 'slides': slides, 'transcript': transcript}
 
@@ -245,7 +248,8 @@ def project(plan: dict, recordings: dict, unit_recordings: dict | None = None) -
                     raise ValueError('Invalid retained audio range')
                 if any(a['end'] > b['start'] for a, b in zip(clips, clips[1:])):
                     raise ValueError('Retained audio ranges must be ordered')
-                if any(not any(clip['start'] - .011 <= line['at'] < clip['end'] for clip in clips)
+                if any(not any(clip['start'] - (RETAINED_CLIP_START_TOLERANCE + 0.001) <= line['at'] < clip['end']
+                               for clip in clips)
                        for line in row['transcript']):
                     raise ValueError('Retained audio ranges exclude the selected transcript')
                 row.update(stretches=clips, seconds=sum(clip['end'] - clip['start'] for clip in clips))
