@@ -1101,7 +1101,8 @@ def decide(
     # 程序核對不通過：把問題和上一份交回模型改，最多 REPAIRS 次。改的是同一份，不換提示詞。
     # A unit gets one repair of a program-check failure (U15: an inline note anchored to the wrong
     # sentence stopped a revision); the reviewer is not called again for it.
-    repair_limit = (SUBUNIT_REPAIRS if (claim_context or {}).get("scope") == "subunit" else REPAIRS) \
+    repair_limit = (SUBUNIT_REPAIRS if (claim_context or {}).get("scope") == "subunit"
+                    and not (claim_context or {}).get("unit_mode") else REPAIRS) \
         if claim_context is not None else 0
     for _ in range(repair_limit):
         if result["status"] != "rejected":

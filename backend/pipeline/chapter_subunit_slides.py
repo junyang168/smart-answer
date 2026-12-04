@@ -84,7 +84,8 @@ def revision_request(previous: Path, passage: str) -> str:
     the original run directory, its receipt and its verdict stay as they are. The revision is
     written and fully reviewed again in a new directory (one review per revision)."""
     answers = sorted((previous / "calls").glob("*/answer.json"), key=lambda p: (p.stat().st_mtime, str(p)))
-    if not 1 <= len(answers) <= 1 + chapter_slides.SUBUNIT_REPAIRS:
+    repairs = chapter_slides.REPAIRS if (previous / "claims-context.json").exists() and json.loads((previous / "claims-context.json").read_text()).get("unit_mode") else chapter_slides.SUBUNIT_REPAIRS
+    if not 1 <= len(answers) <= 1 + repairs:
         raise ValueError("The previous run must hold a recorded writer answer")
     latest_answer = answers[-1]
     slides_path = next(p for p in sorted((previous / "data" / "chapter_slides" / passage).glob("*.json"))
@@ -165,7 +166,8 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
         temp.write_text(json.dumps(context, ensure_ascii=False, indent=1))
         temp.replace(context_path)
     if not slides_path.exists():
-        client = _client(SLIDE_MODEL, out / "calls", allowed=1 + chapter_slides.SUBUNIT_REPAIRS)
+        repairs = chapter_slides.REPAIRS if context.get("unit_mode") else chapter_slides.SUBUNIT_REPAIRS
+        client = _client(SLIDE_MODEL, out / "calls", allowed=1 + repairs)
         made = chapter_slides.decide(chapter, lecture, data_base_dir=data, client=client, force=True,
                                      claim_context=context, revision=revision)
         if made["status"] != "saved":
