@@ -106,35 +106,82 @@ def listening_outline(graph, audio, target):
     return outline
 
 
-def extract_entries(spec, graph, audio, verses, client):
-    """Generate a blind candidate, with no reference labels or previously selected ranges."""
-    from backend.pipeline.chapter_slide_claims import digest
+def reading_matches(sentences, target):
+    """Only unique whole-verse matches are hints. Keep original text for judgement."""
+    def key(text):
+        return re.sub(r'[^a-zA-Z0-9一-鿿]', '', text).replace('着', '著').replace('裏', '裡')
 
+    lookup = defaultdict(list)
+    for verse, text in target.items():
+        if key(text):
+            lookup[key(text)].append(int(verse))
+    return [{"position": i, "verse": matches[0]}
+            for i, sentence in enumerate(sentences, 1)
+            if len(matches := lookup.get(key(sentence["text"]), [])) == 1]
+
+
+def study_packet(spec, graph, audio, verses):
     passage = f"{spec['book'].lower()}-{spec['chapter']}-{spec['first_verse']}-{spec['last_verse']}"
     sections = listening_outline(graph, audio, passage)
-    packet = {
-        "target": {str(v): verses[str(v)] for v in range(spec["first_verse"], spec["last_verse"] + 1)},
+    target = {str(v): verses[str(v)] for v in range(spec["first_verse"], spec["last_verse"] + 1)}
+    return {
+        "target": target, "reading_matches": reading_matches(graph["sentences"], target),
         "unit_revision": graph["change_set_id"], "listening_version": audio["resume_version"],
         "sections": sections, "nodes": graph["nodes"], "edges": graph["edges"],
         "question_states": graph.get("question_states", []),
         "sentences": [{"position": i, "source": s["source_id"], "time": s.get("time"), "text": s["text"]}
                       for i, s in enumerate(graph["sentences"], 1)],
     }
-    prompt = (
-        "先讀聆聽大單元、子單元、播放段 passage 及 continued 的關係，再依序讀段內同步投影片的標題、"
-        "要點、經節、引文、註解和圖解來源。matched_positions 是與單元口述逐字相符的定位線索。"
-        "先沿用這個大綱判斷哪些頁共同展開同一題，再從論證與原句驗證主解經文、起點與收束。"
-        "換頁、投影片中的要點及旁證本身不構成新入口。來自他講或編輯整理的圖只作導航，"
-        "頁面用語不能當作本講原話。輸出 section 使用實際播放段的 passage（包括續講），"
-        "一個 section 可有多題。只提一句或單獨聽不懂的論據留在主題內，不另設入口。"
-        "先定主解起訖節 verses、同講口述的首末句序號 positions 和依據的 nodes，再擬繁體中文短題 title。"
-        "可獨立理解且實際回答的原問題可摘用，其餘用中性主題。intro 給一句從經文出發的聆聽線索。"
-        "只作延伸的題列在主題之後，以 extension_of 指向先前的 id，其餘填空字串。無合適講解可回空。"
-    )
-    answer = client.generate_json(prompt, json.dumps(packet, ensure_ascii=False), Candidates.model_json_schema())
+
+
+EXTRACT_PROMPT = (
+    "章號、投影片、單元標題與旁引僅供定位，絕不可僅憑投影片標註或單元歸屬建立入口。"
+    "只收錄實際展開目標經文（target）的獨立釋經講解。"
+    "例證、牧養勸勉、僅短暫順帶提到（如表示日後再談）、或承接前文而單獨起聽欠缺語境的內容，不另設入口。"
+    "若整段皆無實際展開目標經文的獨立講解，必須回傳空陣列。\n"
+    "先讀聆聽大單元、子單元、播放段 passage 及 continued 的關係，再對照同步投影片的標題、要點、經節、引文、註解、圖解來源，以及論證與原句，驗證主解經文、起點與收束。"
+    "matched_positions 是與單元口述逐字相符的定位線索。"
+    "換頁、投影片要點、只提一句或單獨聽不懂的論據與旁證本身不構成新入口，留在主題內。"
+    "同一講解在大綱、投影片、論證及口述中反覆出現，只輸出一次；每個入口的 id 必須唯一，交卷前逐項核對，不得換 id 重列同一題。"
+    "不得在主入口已涵蓋的口述範圍內，再把其中一段論據或旁引另切出重疊入口；只有確有各自獨立展開的不同問題時才分列，且各自的範圍、標題、導讀與節點須與實際口述一致。\n"
+    "verses 只填該段實際展開講解的目標章起訖節。嚴禁把旁引他章或他卷的講解掛到目標章經節上；讀經但明確延後、未實際展開講解的經節不計入 verses；僅因簡短回顧前文詞句而提及前節時，不得把中間跳過或未展開的經節拉進 verses。"
+    "reading_matches 列出整節讀經與口述序號的文字匹配提示，未匹配不代表沒讀，有匹配也不代表必有獨立講解。"
+    "若明示連續讀完一段並作為同一主解事件展開，包含構成事件收束的經節，verses 填完整讀段的首節與末節（含末節），即使重點只在其中一句；核對所讀節數與末節減首節加一是否相符。"
+    "保留整個主解段落的首尾，不可只取關鍵引句，也不可因旁引或投影片列出較廣範圍就擴大。\n"
+    "每個入口從 positions[0] 起聽須具備完整起聽語境，若段內回指前文所立的核心論證前提或圖示（如「我畫的那個圖」），positions[0] 必須往前包進該核心論證的起點，不可只截最後結論；但不可為了單純詞語呼應而把整單元開頭通讀或無關插話併入本題；到 positions[1] 須有完整收束，勿納入無關的轉場過渡語。"
+    "同一單元的 sentences 可能橫跨多堂錄音（不同 source）；每個入口的 positions 首末句必須全部落在同一個 source 內，嚴禁跨越不同 source 的邊界。"
+    "輸出 section 使用對應實際播放段的 passage（包括續講），一個 section 可有多個獨立問題。"
+    "nodes 列出的每一個節點，其 at 必須至少有一個句號落在該入口自己的 positions[0]..positions[1] 閉區間內（且位於可聽段內，非 left_out）；延伸題也不可引用只出現在父題範圍內的節點。\n"
+    "先定主解起訖節 verses、同講單一 source 內的口述首末句序號 positions 和區間內依據的 nodes，再擬繁體中文短題 title（可獨立理解且實際回答的原問題可摘用，其餘用中性主題）。"
+    "intro 給一句緊扣該段實際口述與經文的聆聽線索，嚴禁超出原話或引入本段未提及的人物、經句與推論；來自他講或編輯整理的圖只作導航，頁面用語不能當作本講原話。"
+    "只作延伸的題列在主題之後，以 extension_of 指向排在前面的既有 id，其餘填空字串。"
+)
+
+
+def extract_entries(spec, graph, audio, verses, client, *, feedback=None):
+    """Generate a blind candidate, or a bounded revision when minor review feedback is supplied."""
+    from backend.pipeline.chapter_slide_claims import digest
+
+    packet = study_packet(spec, graph, audio, verses)
+    if feedback is None:
+        prompt, payload = EXTRACT_PROMPT, packet
+    else:
+        prompt = (
+            EXTRACT_PROMPT + "\n"
+            "以下是初稿候選與獨立複核指出的局部微調意見（minor）。"
+            "只針對列出的意見修正對應入口的起訖邊界、經節或導讀措辭，保留其餘已合格入口，"
+            "並確保輸出仍嚴格滿足單一 source、節點在 positions 內及所有原話規則。"
+        )
+        payload = {**packet, "revision_feedback": feedback}
+    answer = client.generate_json(prompt, json.dumps(payload, ensure_ascii=False), Candidates.model_json_schema())
     rows = Candidates.model_validate(answer).model_dump()["entries"]
-    return {**spec, "entries": rows, "index_version": audio["resume_version"],
-            "candidate_origin": client.model, "request_packet_sha256": digest(packet)}
+    # Preserve the recorded reply. Only identical rows may collapse, never ID conflicts.
+    unique = []
+    for row in rows:
+        if row not in unique:
+            unique.append(row)
+    return {**spec, "entries": unique, "index_version": audio["resume_version"],
+            "candidate_origin": client.model, "request_packet_sha256": digest(payload)}
 
 
 def boundary(sentences, position, transcript, *, edge):
@@ -197,6 +244,10 @@ def compile_passage(selection, graph, audio, verses, *, candidate=False):
 
     result = []
     prior_ids = set()
+    aliases = {}
+    canonical = {}
+    answered = {q["question_id"] for q in graph.get("question_states", [])
+                if q.get("state") == "answered" and q.get("question_id")}
 
     def compile_entry(row):
         first, last = row['positions']
@@ -259,13 +310,29 @@ def compile_passage(selection, graph, audio, verses, *, candidate=False):
     rejected = []
     for row in selection['entries']:
         try:
-            result.append(compile_entry(row))
+            entry = compile_entry(row)
         except ValueError as error:
             if not candidate:
                 raise
             rejected.append({'entry': row, 'reason': str(error)})
             continue
         prior_ids.add(row['id'])
+        parent = entry.get("extension_of", "")
+        if parent in aliases:
+            entry["extension_of"] = aliases[parent]
+        # Only coalesce verified identical source spans. Shared verse numbers alone
+        # cannot distinguish two questions that use the same reading.
+        nodes = frozenset(entry["nodes"])
+        questions = answered & nodes
+        title = re.sub(r"[\s，。！？、：；,.!?:;]+", "", entry["title"])
+        identity = ("question", next(iter(questions))) if len(questions) == 1 else ("title", title or entry["id"])
+        key = (entry["section"], tuple(entry["positions"]), tuple(entry["verses"]),
+               entry.get("extension_of", ""), nodes, identity)
+        if key in canonical:
+            aliases[entry["id"]] = canonical[key]
+            continue
+        canonical[key] = entry["id"]
+        result.append(entry)
     compiled = {**selection, 'index_version': audio['resume_version'], 'entries': result,
                 'text': {str(v): verses[str(v)] for v in range(selection['first_verse'], selection['last_verse']+1)}}
     if candidate:

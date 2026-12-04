@@ -8,8 +8,22 @@ import { redirect } from "next/navigation";
 import { authConfig } from "@/app/utils/auth";
 
 type Unit = { id: string; published: string | null; passage: string;
-  choices: { chapter: string; version: string; title: string; study_ready: boolean; study_input: string | null; study_pending: boolean }[] };
+  choices: { chapter: string; version: string; title: string; study_ready: boolean; study_input: string | null; study_pending: boolean;
+    study_automatic: { status: string; detail?: string } | null }[] };
 type Series = { id: string; title: string; units: Unit[] };
+const studyLabels: Record<string, string> = {
+  queued: "查經資料已排程",
+  preparing: "查經資料準備中",
+  waiting_eval: "等待啟用自動查經",
+  waiting_source: "等待可核對的來源",
+  verifying: "查經資料正在核對公開頁",
+  published: "已在公開查經頁確認",
+  no_entries: "已核對，本單元沒有適合的查經入口",
+  source_changed: "查經來源已改版",
+  call_unresolved: "查經模型請求待核",
+  review_required: "查經入口待核對",
+  retry_pending: "查經準備待續跑",
+};
 const route = "/admin/wang/slide-previews";
 export const canPublish = (role: unknown) => role === "admin" || role === "editor";
 
@@ -39,7 +53,7 @@ async function publish(request: string) {
   }
   const prepared = Object.values(JSON.parse(request).study as Record<string, string | null>);
   const result = prepared.every(Boolean) ? "study-published" :
-    prepared.some(Boolean) ? "study-partial" : "listening-only";
+    prepared.some(Boolean) ? "study-partial" : "study-queued";
   redirect(route + "?result=" + result);
 }
 
@@ -67,7 +81,12 @@ export async function Publication({ version }: { version?: string }) {
       <summary className="cursor-pointer font-semibold">{version ? "" : group.title + " · " + units.length + " 個單元 · "}{current ? "聆聽已發布" : "發布設定"}</summary>
       <ul className="my-3 space-y-1">{units.map((u, i) => <li key={u.id}>
         {u.passage} · {choices[i]?.title ?? "請從單元預覽選擇發布版本"}
-        {choices[i] && (choices[i]?.study_ready
+        {choices[i]?.study_automatic && !choices[i]?.study_pending
+          ? <span className="ml-2 text-amber-900">
+            {studyLabels[choices[i]!.study_automatic!.status] ?? "查經資料準備中"}
+            {choices[i]!.study_automatic!.detail && ` · ${choices[i]!.study_automatic!.detail}`}
+          </span>
+          : choices[i] && (choices[i]?.study_ready
           ? <span className="ml-2 text-green-800">{choices[i]?.study_pending ? "查經資料已備妥" : "查經資料已發布"}</span>
           : <span className="ml-2 text-amber-900">尚無已核對的查經資料</span>)}
         {u.published && choices[i]?.version === u.published && <Link prefetch={false} className="ml-2 underline"
@@ -75,7 +94,7 @@ export async function Publication({ version }: { version?: string }) {
       </li>)}</ul>
       {complete && !current && <form action={publish.bind(null, request)}>
         {missingStudyCount > 0 && <p className="mb-2 text-sm text-amber-900">
-          {missingStudyCount} 個單元尚無已核對的查經資料。備妥後可使用同一聆聽版本補發。
+          {missingStudyCount} 個單元尚無已核對的查經資料。聆聽發布成功後會自動接續準備。
         </p>}
         <button className="rounded bg-amber-900 px-4 py-2 text-white">{publishLabel}</button>
       </form>}

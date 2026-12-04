@@ -45,10 +45,11 @@ def validate_chapter_sections(sections, verses):
         raise ValueError("查經經段目錄須涵蓋全章")
 
 
-def compile_preview(data, series, version, *, reviewed=None, calls=None):
-    """Use the same section IDs and immutable version as the public player."""
+def preview_inputs(data, series, version, *, published=False):
+    """Bind the argument to the same section IDs and snapshot as the player."""
     study_path(data, series, version)
-    obj = snapshot(preview_root(data) / (version + ".json"))
+    root = preview_root(data)
+    obj = snapshot((root / "published" if published else root) / (version + ".json"))
     passage, unit = obj["chapter"], obj["sub_unit"]
     book, number, first, last = passage.split("-")
     verses = chapter(book, int(number))
@@ -64,6 +65,11 @@ def compile_preview(data, series, version, *, reviewed=None, calls=None):
              "audio_passage": passage, "book": book.upper(), "chapter": int(number),
              "first_verse": int(first), "last_verse": int(last), "title": obj["title"],
              "slug": f"{book}-{number}"}
+    return scope, graph, audio, verses
+
+
+def compile_preview(data, series, version, *, reviewed=None, calls=None):
+    scope, graph, audio, verses = preview_inputs(data, series, version)
     if reviewed is not None:
         if reviewed.get("rejected_entries"):
             raise ValueError("Resolve or remove rejected candidates in the reviewed selection")

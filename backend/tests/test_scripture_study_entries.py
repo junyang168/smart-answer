@@ -142,3 +142,81 @@ def test_joined_transcript_line_has_only_two_verified_time_boundaries():
     sentences[3]['source_id'] = '另一講'
     with pytest.raises(ValueError, match='unresolved'):
         boundary(sentences, 3, transcript, edge='start')
+
+
+@pytest.mark.parametrize('variant', ['identical', 'conflict', 'independent'])
+def test_entry_identity_across_sources(variant):
+    spec, graph, audio, verses = material()
+    first = spec['entries'][0]
+    other = deepcopy(first)
+    if variant == 'conflict':
+        other['verses'] = [17, 17]
+    elif variant == 'independent':
+        other.update(id='second', title='另一題', verses=[18, 18])
+
+    class Replay:
+        model = 'fixture'
+
+        def generate_json(self, system, prompt, schema):
+            return {'entries': [first, other]}
+
+    result = extract_entries(spec, graph, audio, verses, Replay())
+    if variant == 'conflict':
+        with pytest.raises(ValueError, match='duplicate'):
+            compile_passage(result, graph, audio, verses)
+    else:
+        rows = compile_passage(result, graph, audio, verses)['entries']
+        assert len(rows) == (1 if variant == 'identical' else 2)
+        assert rows[0]['verses'] == first['verses']
+
+
+def test_reading_matches_are_hints_only_for_unique_whole_verses():
+    from backend.pipeline.scripture_study_entries import reading_matches
+
+    target = {'3': '跟着他到這裏。', '4': '重複', '5': '重複', '6': '事情完了。'}
+    lines = [{'text': text} for text in ['「跟著他到這裡！', '重複', '事情', '事情完了。」']]
+    assert reading_matches(lines, target) == [{'position': 1, 'verse': 3}, {'position': 4, 'verse': 6}]
+
+
+@pytest.mark.parametrize("paraphrase", [False, True])
+def test_same_question_different_ids_redirects_extensions(paraphrase):
+    spec, graph, audio, verses = material()
+    graph["nodes"]["Q"] = {"at": [3]}
+    graph["question_states"] = [{"question_id": "Q", "state": "answered"}] if paraphrase else []
+    main = spec["entries"][0]
+    main["nodes"] = ["C1", "Q"]
+    other = dict(main, id="alias", title="另一種問法" if paraphrase else main["title"] + "？",
+                 intro="換個導讀", nodes=["Q", "C1"])
+    child = dict(main, id="child", title="延伸", extension_of="alias", nodes=["C1"])
+    spec["entries"] += [other, child]
+    compiled = compile_passage(spec, graph, audio, verses)
+    assert [row["id"] for row in compiled["entries"]] == ["e", "child"]
+    assert compiled["entries"][1]["extension_of"] == "e"
+    assert compile_passage(compiled, graph, audio, verses) == compiled
+
+
+def test_distinct_questions_share_playback_and_verses():
+    spec, graph, audio, verses = material()
+    graph["nodes"]["Q2"] = {"at": [3]}
+    spec["entries"].append(dict(spec["entries"][0], id="second", nodes=["Q2"], title="另一題"))
+    assert len(compile_passage(spec, graph, audio, verses)["entries"]) == 2
+
+
+def test_extract_prompt_aligns_exclusion_and_structural_constraints_with_reviewer():
+    from backend.pipeline.scripture_study_entries import EXTRACT_PROMPT
+
+    for phrase in (
+        "絕不可僅憑投影片標註或單元歸屬建立入口",
+        "只收錄實際展開目標經文",
+        "例證、牧養勸勉、僅短暫順帶提到",
+        "嚴禁把旁引他章或他卷的講解掛到目標章經節上",
+        "讀經但明確延後、未實際展開講解的經節不計入 verses",
+        "不得把中間跳過或未展開的經節拉進 verses",
+        "positions[0] 必須往前包進該核心論證的起點",
+        "不可為了單純詞語呼應而把整單元開頭通讀或無關插話併入本題",
+        "嚴禁跨越不同 source 的邊界",
+        "落在該入口自己的 positions[0]..positions[1] 閉區間內",
+        "延伸題也不可引用只出現在父題範圍內的節點",
+        "嚴禁超出原話",
+    ):
+        assert phrase in EXTRACT_PROMPT
