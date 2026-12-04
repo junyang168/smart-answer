@@ -3,7 +3,7 @@
 > **讀者**：Solution architect、Developer
 > **類型**：規範
 > **狀態**：當前
-> **與代碼對齊**：未核對（設計稿，對應 ticket #959）
+> **與代碼對齊**：2026-12-03（分支 `wkp-959-unit-first-slides-and-incremental-eval`，#959 實作與回歸測試已對齊）
 > **權威範圍**：跨堂 Unit 投影片編譯、生成、修訂版視窗增量審核與向下相容預覽投影。
 
 ## 目錄

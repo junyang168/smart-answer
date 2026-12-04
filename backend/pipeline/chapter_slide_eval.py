@@ -765,8 +765,39 @@ writer_points 是作者指給你的要點，核對文字的實質意思；位置
 只在後一張才說出的內容不用搬到前一張；只寫在本張原文沒有支持它的其他張，不能算該結論已呈現。若缺的內容沒有原文支持，不要求作者補入。
 逐張 coverage 查標題、焦點和規劃漏列的重點，不在兩欄重複報同一缺口。忠實仍獨立檢查。""" + "\n" + ILLUSTRATION_COVERAGE
 
+def _reusable_passed_windows(
+    previous_receipt_path: Path | None,
+    *,
+    model: str,
+    criteria: dict[str, str],
+) -> tuple[str | None, dict[str, tuple[Any, list[dict[str, Any]]]]]:
+    """Return (prev_receipt_sha, {window_packet_sha: (raw_window, checks)}) for fully-passed windows."""
+    if previous_receipt_path is None or not previous_receipt_path.is_file():
+        return None, {}
+    try:
+        raw_bytes = previous_receipt_path.read_bytes()
+        prev_sha = hashlib.sha256(raw_bytes).hexdigest()
+        prev = json.loads(raw_bytes)
+        prev_run = prev.get("run") or {}
+        if prev_run.get("model") != model or prev_run.get("criteria") != criteria:
+            return None, {}
+        prev_hashes = prev_run.get("window_packets") or []
+        prev_raw_windows = (prev_run.get("raw_response") or {}).get("windows") or []
+        if not prev_hashes or len(prev_hashes) != len(prev_raw_windows):
+            return None, {}
+        reusable: dict[str, tuple[Any, list[dict[str, Any]]]] = {}
+        for w_sha, w_raw in zip(prev_hashes, prev_raw_windows):
+            w_checks = _model_checks(w_raw)
+            if w_checks and all(row.get("passed") is True for row in w_checks):
+                reusable[w_sha] = (w_raw, w_checks)
+        return prev_sha, reusable
+    except (OSError, ValueError, TypeError, KeyError):
+        return None, {}
+
+
 def run_semantic_eval(slide_path: Path, selection_path: Path, receipt_path: Path, model: str,
-                      *, opus_api_spend_root: Path | None = None) -> dict:
+                      *, opus_api_spend_root: Path | None = None,
+                      previous_receipt_path: Path | None = None) -> dict:
     """Review the frozen display and write its receipt without editing the candidate."""
     from backend.pipeline.chapter_exposition import chapter_client
 
@@ -815,12 +846,26 @@ def run_semantic_eval(slide_path: Path, selection_path: Path, receipt_path: Path
     else:
         client = chapter_client(model)
     windows = review_windows(packet) if subunit else []
+    inherited_windows: dict[str, dict[str, str]] = {}
     if windows:
         # A long unit is reviewed window by window: each call judges only its own slides.
         from backend.pipeline.chapter_slide_claims import RecordedClient, digest
 
+        prev_sha, reusable = _reusable_passed_windows(
+            previous_receipt_path, model=model, criteria=packet["criteria"]
+        )
         answers, raws = [], []
         for number, window in enumerate(windows, 1):
+            w_sha = _raw_sha256(window)
+            if w_sha in reusable:
+                prev_raw, prev_checks = reusable[w_sha]
+                answers.append({"checks": prev_checks})
+                raws.append(prev_raw)
+                inherited_windows[str(number)] = {
+                    "from_receipt_sha256": prev_sha or "",
+                    "window_packet_sha256": w_sha,
+                }
+                continue
             window_row = json.loads(json.dumps(row))
             window_row["properties"]["slide"]["enum"] = [slide["first"] for slide in window["slides"]]
             window_row["properties"]["criterion"]["enum"] = [
@@ -875,6 +920,8 @@ def run_semantic_eval(slide_path: Path, selection_path: Path, receipt_path: Path
         receipt["run"]["criteria"] = packet["criteria"]
         if windows:
             receipt["run"]["window_packets"] = [_raw_sha256(window) for window in windows]
+            if inherited_windows:
+                receipt["run"]["inherited_windows"] = inherited_windows
     if opus_api_spend_root is not None:
         receipt["run"].update(backend=client.backend, usage=raw.get("usage"))
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=receipt_path.parent, delete=False) as tmp:

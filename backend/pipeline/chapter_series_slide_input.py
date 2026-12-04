@@ -219,41 +219,14 @@ def _normalize_passage_numerals(text: str) -> str:
     )
 
 
-def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str | None = None) -> tuple[dict, dict]:
-    """Return existing selection and outline inputs for one unit recording."""
-    from backend.api.scripture import reference_slugs
-    from backend.pipeline.chapter_slide_claims import OUTLINE_SCHEMA, claim_source_ranges
-
-    if not re.fullmatch(r"U\d+", unit_id):
-        raise ValueError(f"Invalid unit ID: {unit_id}")
-    segmentation = json.loads((series_dir / "segmentation.json").read_bytes())
-    unit = next((item for item in segmentation["units"] if item["unit_id"] == unit_id), None)
-    if unit is None:
-        raise ValueError(f"Unknown unit: {unit_id}")
-    normalized_first = _normalize_passage_numerals(unit["passage"].split("；", 1)[0])
-    verses = reference_slugs(normalized_first)
-    if not verses:
-        if passage and re.fullmatch(r"[a-z0-9]+-\d+-\d+-\d+", passage):
-            verses = [passage]
-        else:
-            raise ValueError(f"Unrecognized unit passage: {unit['passage']}")
-    saved = (series_dir / "units" / unit_id / "unit-argument.json").read_bytes()
-    argument = json.loads(saved)
-    sources = {row["source_id"]: row for row in segmentation["sources"]}
-    expected = {row["source_id"]: row for row in argument["sources"]}
-    if source_id is None:
-        if len(expected) != 1:
-            raise ValueError(f"Select a recording for unit: {unit_id}")
-        source_id = next(iter(expected))
-    if source_id not in sources or source_id not in expected:
-        raise ValueError(f"Unknown unit recording: {source_id}")
-    descriptor = sources[source_id]
+def _load_source_projection(descriptor: dict, expected_entry: dict, source_id: str):
+    """Load and verify a bound source recording, with published fallback for deleted temp packages."""
     source_path = Path(descriptor["file"])
     used_published_fallback = False
     if source_path.is_file():
         raw = source_path.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
-        if sha != descriptor["sha256"] or sha != expected[source_id]["file_sha256"]:
+        if sha != descriptor["sha256"] or sha != expected_entry["file_sha256"]:
             raise ValueError(f"Bound source changed: {source_id}")
     else:
         from backend.api.config import DATA_BASE_PATH
@@ -274,18 +247,117 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
     # When falling back from a deleted argument-source-package.v1 (which hashed spoken+slide rows)
     # to script_published (spoken-only), _compile_recording still strictly verifies every spoken
     # paragraph index and exact character slice against argument["sentences"].
-    if not (used_published_fallback and expected[source_id].get("source_schema") == "argument-source-package.v1"):
-        if projection.body_sha256 != expected[source_id]["body_sha256"]:
+    if not (used_published_fallback and expected_entry.get("source_schema") == "argument-source-package.v1"):
+        if projection.body_sha256 != expected_entry["body_sha256"]:
             raise ValueError(f"Bound source body changed: {source_id}")
+    return projection, sha
+
+
+def compile_unit(series_dir: Path, unit_id: str, passage: str, *,
+                 source_id: str | None = None, unit_mode: bool = False) -> tuple[dict, dict]:
+    """Return existing selection and outline inputs for one unit recording, or the full multi-recording unit when unit_mode=True."""
+    from backend.api.scripture import reference_slugs
+    from backend.pipeline.chapter_slide_claims import OUTLINE_SCHEMA, claim_source_ranges
+
+    if not re.fullmatch(r"U\d+", unit_id):
+        raise ValueError(f"Invalid unit ID: {unit_id}")
+    segmentation = json.loads((series_dir / "segmentation.json").read_bytes())
+    unit = next((item for item in segmentation["units"] if item["unit_id"] == unit_id), None)
+    if unit is None:
+        raise ValueError(f"Unknown unit: {unit_id}")
+    normalized_first = _normalize_passage_numerals(unit["passage"].split("；", 1)[0])
+    verses = reference_slugs(normalized_first)
+    if not verses:
+        if passage and re.fullmatch(r"[a-z0-9]+-\d+-\d+-\d+", passage):
+            verses = [passage]
+        else:
+            raise ValueError(f"Unrecognized unit passage: {unit['passage']}")
+    saved = (series_dir / "units" / unit_id / "unit-argument.json").read_bytes()
+    argument = json.loads(saved)
+    sources = {row["source_id"]: row for row in segmentation["sources"]}
+    expected = {row["source_id"]: row for row in argument["sources"]}
+    multi_unit = unit_mode and source_id is None and len(expected) > 1
+    if not multi_unit:
+        if source_id is None:
+            if len(expected) != 1:
+                raise ValueError(f"Select a recording for unit: {unit_id}")
+            source_id = next(iter(expected))
+        if source_id not in sources or source_id not in expected:
+            raise ValueError(f"Unknown unit recording: {source_id}")
+
     sentences = argument["sentences"]
-    spoken = [(i, row) for i, row in enumerate(sentences, 1)
-              if row["source_id"] == source_id and row["modality"] == "spoken"]
-    if not spoken:
-        raise ValueError(f"No spoken material: {source_id}")
-    selection, positions = _compile_recording(
-        spoken, projection, source_id, passage, unit_id, unit["title"], sha, verses,
-        corrections=time_corrections(series_dir, source_id),
-    )
+    recording_boundaries: list[str] = []
+    if multi_unit:
+        ordered_sids = [row["source_id"] for row in segmentation["sources"] if row["source_id"] in expected]
+        if len(ordered_sids) != len(expected):
+            raise ValueError(f"Missing source descriptors for unit: {unit_id}")
+        all_pieces: list[dict] = []
+        all_decisions: list[dict] = []
+        positions: dict[int, str] = {}
+        source_meta: list[dict] = []
+        sha_parts: list[str] = []
+        for idx_rec, sid in enumerate(ordered_sids):
+            projection, rec_sha = _load_source_projection(sources[sid], expected[sid], sid)
+            sha_parts.append(f"{sid}:{rec_sha}")
+            spoken = [(i, row) for i, row in enumerate(sentences, 1)
+                      if row["source_id"] == sid and row["modality"] == "spoken"]
+            if not spoken:
+                raise ValueError(f"No spoken material: {sid}")
+            rec_sel, rec_pos = _compile_recording(
+                spoken, projection, sid, passage, unit_id, unit["title"], rec_sha, verses,
+                corrections=time_corrections(series_dir, sid),
+            )
+            sent_offset = len(positions)
+            first_global = f"S{sent_offset + 1:04d}"
+            if idx_rec > 0:
+                recording_boundaries.append(first_global)
+            for orig_pos, local_sid in rec_pos.items():
+                local_num = int(local_sid[1:])
+                positions[orig_pos] = f"S{sent_offset + local_num:04d}"
+            last_global = f"S{len(positions):04d}"
+            source_meta.append({
+                "source_id": sid,
+                "transcript_file": f"{sid}.json",
+                "transcript_sha256": rec_sha,
+                "first_sentence": first_global,
+                "last_sentence": last_global,
+            })
+            for piece in rec_sel["pieces"]:
+                new_id = f"U{len(all_pieces) + 1:03d}"
+                all_pieces.append({
+                    **piece,
+                    "id": new_id,
+                    "source_id": sid,
+                    "transcript_file": f"{sid}.json",
+                    "transcript_sha256": rec_sha,
+                })
+                all_decisions.append({"id": new_id, "keep": True, "verses": verses, "kind": "釋經"})
+        sha = hashlib.sha256("\n".join(sha_parts).encode()).hexdigest()
+        lecture_label = unit_id
+        selection = {
+            "schema_version": "chapter_exposition_decisions_v1",
+            "unit_mode": True,
+            "passage": passage, "lecture": lecture_label, "source_id": lecture_label,
+            "transcript_file": f"{unit_id}.unit.json", "transcript_sha256": sha,
+            "sources": source_meta,
+            "subunit": {"id": unit_id, "title": unit["title"], "unit": verses[0]},
+            "pieces": all_pieces, "claims_by_piece": {},
+            "decisions": all_decisions,
+        }
+        full_unit_scope = True
+    else:
+        assert source_id is not None
+        projection, sha = _load_source_projection(sources[source_id], expected[source_id], source_id)
+        spoken = [(i, row) for i, row in enumerate(sentences, 1)
+                  if row["source_id"] == source_id and row["modality"] == "spoken"]
+        if not spoken:
+            raise ValueError(f"No spoken material: {source_id}")
+        selection, positions = _compile_recording(
+            spoken, projection, source_id, passage, unit_id, unit["title"], sha, verses,
+            corrections=time_corrections(series_dir, source_id),
+        )
+        lecture_label = source_id
+        full_unit_scope = len(expected) == 1
 
     def anchors(at):
         if any(not 1 <= i <= len(sentences) for i in at):
@@ -294,7 +366,6 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
                  "sentences": [positions[i]]} for i in at if i in positions]
 
     claims = {}
-    single_recording = len(expected) == 1
     for node_id, node in argument["nodes"].items():
         own = anchors(node["at"])
         claims[node_id] = {"claim_id": node_id, "group_id": unit_id, "kind": node["kind"],
@@ -304,7 +375,7 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
     for i, edge in enumerate(argument["edges"], 1):
         origin, target = claims[edge["from_id"]], claims[edge["to_id"]]
         located = anchors(edge["at"])
-        if single_recording or located:
+        if full_unit_scope or located:
             target["evidence_steps"].append({
                 "evidence_step_id": f"edge-{i}", "step_type": edge["relation"],
                 "source_node_id": origin["claim_id"], "statement": origin["statement"],
@@ -325,7 +396,7 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
             raise ValueError(f"professor-slides unit_id mismatch: {prof_slides_path}")
         fallback_claim = next(iter(claims.values()), None)
         for diag in prof_doc.get("diagrams") or []:
-            if diag.get("source_id") and diag["source_id"] != source_id:
+            if not multi_unit and diag.get("source_id") and diag["source_id"] != source_id:
                 continue
             if diag.get("media_type") != "image/png" or not diag.get("image_url") or not diag.get("sha256"):
                 raise ValueError(f"Invalid PNG diagram in {prof_slides_path}: {diag.get('title')}")
@@ -346,7 +417,7 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
                     "last": diag["last"],
                 })
         for note in prof_doc.get("professor_slide_notes") or []:
-            if note.get("source_id") and note["source_id"] != source_id:
+            if not multi_unit and note.get("source_id") and note["source_id"] != source_id:
                 continue
             prof_notes.append(note)
 
@@ -357,17 +428,18 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *, source_id: str
         # sits in another lecture is not in this lecture's claims. Keep the whole unit's links
         # (node IDs only) so a question can still reach the points that answer it (U15).
         # Lists, not tuples: the saved context is compared with a fresh compile after a JSON round trip.
-        **({} if single_recording else {"argument_links": [list(pair) for pair in sorted(
+        **({} if full_unit_scope else {"argument_links": [list(pair) for pair in sorted(
             {tuple(sorted((e["from_id"], e["to_id"]))) for e in argument["edges"]})]}),
+        **({"unit_mode": True, "recording_boundaries": recording_boundaries} if multi_unit else {}),
         **({"diagram_spans": prof_diagram_spans} if prof_diagram_spans else {}),
         **({"professor_slide_notes": prof_notes} if prof_notes else {}),
         **({"professor_slides_sha256": prof_slides_sha} if prof_slides_sha else {}),
-        "schema_version": OUTLINE_SCHEMA, "scope": "subunit", "passage": passage, "lecture": source_id,
+        "schema_version": OUTLINE_SCHEMA, "scope": "subunit", "passage": passage, "lecture": lecture_label,
         "decisions_sha256": hashlib.sha256(json.dumps(selection, ensure_ascii=False, indent=1).encode()).hexdigest(),
         "transcript_sha256": sha, "unit_argument_sha256": hashlib.sha256(saved).hexdigest(),
         "groups": [{"group_id": unit_id, "title": unit["title"]}],
         "claims": [claim for claim in claims.values()
-                   if single_recording or claim["own_passages"] or claim["evidence_steps"]],
+                   if full_unit_scope or claim["own_passages"] or claim["evidence_steps"]],
         "excluded": [],
     }
     context["claim_source_ranges"] = claim_source_ranges(context, selection)

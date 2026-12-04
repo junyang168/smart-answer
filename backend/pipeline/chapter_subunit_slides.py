@@ -177,8 +177,10 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
         if diagram_problems:
             return {"sub_unit": sub_id, "status": "unresolved", "rounds": 0, "problems": diagram_problems}
         chapter_slide_point_timing.prepare_record(slides_path, selection_path, out / "point-timing")
+        prev_receipt = (revise_from / f"round1{transport}.semantic-eval.json") if revise_from is not None else None
         chapter_slide_eval.run_semantic_eval(slides_path, selection_path, receipt, review_model,
-                                             opus_api_spend_root=opus_api_spend_root)
+                                             opus_api_spend_root=opus_api_spend_root,
+                                             previous_receipt_path=prev_receipt)
     problems = chapter_slide_eval.semantic_eval_problems(slides_path, selection_path, receipt)
     if problems:
         return {"sub_unit": sub_id, "status": "unresolved", "rounds": 0, "problems": problems}
@@ -230,6 +232,8 @@ def main() -> int:
     parser.add_argument("--data-dir", type=Path, help="where the listening plan lives (read only)")
     parser.add_argument("--series-dir", type=Path, help="series argument directory for the supplied unit ID")
     parser.add_argument("--recording", help="source ID when the series unit spans multiple recordings")
+    parser.add_argument("--unit-mode", action="store_true",
+                        help="compile and generate a multi-recording series unit as one unified unit")
     parser.add_argument("--opus-api-spend-root", type=Path, help="Use the billed Opus API for Eval")
     parser.add_argument("--review-model", default=REVIEW_MODEL,
                         help="Reviewer model for semantic Eval (e.g. gemini-4-neon-high or claude-opus-5-5)")
@@ -242,7 +246,8 @@ def main() -> int:
     if args.series_dir:
         from backend.pipeline.chapter_series_slide_input import compile_unit
 
-        prepared = compile_unit(args.series_dir, args.sub_unit, args.passage, source_id=args.recording)
+        prepared = compile_unit(args.series_dir, args.sub_unit, args.passage,
+                                source_id=args.recording, unit_mode=args.unit_mode)
         result = run(data_root, args.passage, args.sub_unit, args.out, prepared=prepared,
                      opus_api_spend_root=args.opus_api_spend_root, revise_from=args.revise_from,
                      review_model=args.review_model)

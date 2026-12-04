@@ -487,6 +487,13 @@ def user_prompt(lecture: str, decisions_record: dict[str, Any], claim_context: d
                 "才採用其中的正確原文拼寫或對照用語；不可憑投影片補入逐字稿沒講的新主張。",
                 json.dumps(notes, ensure_ascii=False),
             ]
+        if boundaries := claim_context.get("recording_boundaries"):
+            lines += [
+                "",
+                "# 跨堂錄音邊界（硬性分張線）",
+                f"本單元橫跨多堂錄音，以下句子是下一堂錄音的起點：{', '.join(boundaries)}。"
+                "每一張投影片都必須完全落在同一堂錄音內，遇到上述邊界句必須另起一張新投影片，不可橫跨邊界。",
+            ]
         if claim_context.get("verified_scriptures"):
             lines += ["verified_scriptures 是論證層已驗證的引文，程式依句子顯示。保留含這些句子的原文，"
                       "不必重新辨認出處，也不必另外為同一處填 scriptures。"]
@@ -871,6 +878,13 @@ def checked(
         if (claim_context or {}).get("diagram_spans"):
             options["diagram_spans"] = claim_context["diagram_spans"]
     problems, unshown, slides = check(raw, kept, chapter, **options)
+    if slides and (boundaries := (claim_context or {}).get("recording_boundaries")):
+        for slide in slides:
+            crossed = [b for b in boundaries if slide["first"] < b <= slide["last"]]
+            if crossed:
+                problems.append(
+                    f"{slide['title']}: 投影片不可橫跨不同堂錄音邊界（{', '.join(crossed)} 為下一堂錄音起點，請從邊界句另起一張）"
+                )
     if not problems and claim_context is not None:
         from backend.pipeline.chapter_slide_claims import argument_alignment, evidence_scripture_gaps
         problems = evidence_scripture_gaps(claim_context, slides,
