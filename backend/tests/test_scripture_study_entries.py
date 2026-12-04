@@ -217,6 +217,7 @@ def test_extract_prompt_aligns_exclusion_and_structural_constraints_with_reviewe
         "不可為了單純詞語呼應而把整單元開頭通讀或無關插話併入本題",
         "嚴禁跨越不同 source 的邊界",
         "不可因「不重列同題」而遺漏續講錄音",
+        "若新堂只是簡短前情回顧",
         "落在該入口自己的 positions[0]..positions[1] 閉區間內",
         "延伸題也不可引用只出現在父題範圍內的節點",
         "嚴禁超出原話",
