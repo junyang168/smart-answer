@@ -195,3 +195,19 @@ def test_evaluate_multi_verse_reading_covered_by_same_chapter_shown_range():
     ]
     res = chapter_slide_eval.evaluate(slides, kept, candidates=["mat-24-1-51", "mrk-13-1-37"])
     assert res["problems"] == []
+
+
+def test_argument_one_slide_case_dropped_when_crossing_diagram_or_recording_boundary():
+    from backend.pipeline import chapter_slide_cases
+
+    ctx = {
+        "recording_boundaries": ["S0100"],
+        "diagram_spans": [{"sha256": "a" * 64, "first": "S0033", "last": "S0056"}],
+        "argument_cases": [
+            {"owner": "argument", "kind": "one_slide", "from": "S0039", "to": "S0079", "why": "crosses diagram"},
+            {"owner": "argument", "kind": "one_slide", "from": "S0090", "to": "S0110", "why": "crosses recording"},
+            {"owner": "argument", "kind": "one_slide", "from": "S0035", "to": "S0050", "why": "stays inside diagram"},
+        ],
+    }
+    cases = chapter_slide_cases.cases_for("nonexistent-lecture", context=ctx)
+    assert [c["why"] for c in cases] == ["stays inside diagram"]
