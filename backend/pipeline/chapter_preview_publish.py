@@ -107,9 +107,16 @@ def promote(data, series, selected, *, whole, previous, expected_study=None, app
             obj = snapshot(root / (version + ".json"))
             sections = obj["playback"]["sections"]
             recording_count = sum(len(section["sermons"]) for section in sections)
+            files = obj.get("files") or {}
             suffixes = [""] if recording_count == 1 else [f"-{n}" for n in range(1, recording_count + 1)]
-            if not recording_count or any(not obj.get("files", {}).get("semantic-eval" + suffix)
-                                          for suffix in suffixes):
+            # Unit-first previews evaluate a multi-recording unit once and split per recording at projection time.
+            unified_unit_eval = (
+                recording_count > 1
+                and all(files.get(k) for k in ("slides", "selection", "semantic-eval"))
+                and not any(k.startswith("semantic-eval-") for k in files)
+            )
+            if not recording_count or (not unified_unit_eval and any(not files.get("semantic-eval" + suffix)
+                                                                     for suffix in suffixes)):
                 raise ValueError("預覽缺少已完成的 Eval 紀錄")
             for section in sections:
                 for row in section["sermons"]:
