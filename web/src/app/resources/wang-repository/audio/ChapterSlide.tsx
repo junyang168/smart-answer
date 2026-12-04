@@ -395,7 +395,7 @@ export default function ChapterSlide({
   className?: string;
 }) {
   const diagram = slide.diagram;
-  const currentDiagram = diagram && clipStart <= diagram.at && diagram.at < clipEnd && diagram.at <= seconds
+  const currentDiagram = diagram && diagram.at < clipEnd && diagram.at <= seconds
     ? diagram : undefined;
   // The speech anchor stays exact while points get a short reading lead.
   const points = slide.points.filter((item) => shouldShowSlideItem(item.at, seconds, clipEnd));

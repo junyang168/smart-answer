@@ -155,7 +155,7 @@ def diagram_index_problems(index, *, data_root: Path | None = None):
                 if not diagram:
                     continue
                 at = diagram['at']
-                if (not slide['at'] <= at < slide['at'] + slide['seconds']
+                if (not at < slide['at'] + slide['seconds']
                         or not any(s['start'] <= at < s['end'] for s in recording['stretches'])
                         or not any(abs(line['at'] - at) < .03 for line in recording['transcript'])):
                     problems.append(f"Diagram is outside its spoken anchor: {slide['title']}")
