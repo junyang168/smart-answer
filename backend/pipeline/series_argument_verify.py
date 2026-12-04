@@ -118,12 +118,13 @@ def relabel_attribution(series, result):
 def main():
     from dotenv import load_dotenv
     from backend.pipeline.claim_refresh import Models
-    from backend.pipeline.claude_subscription_client import ClaudeSubscriptionClient
     from backend.pipeline.codex_subscription_client import CodexSubscriptionClient
-    from backend.pipeline.argument_fidelity import JUDGE_MODEL
+    from backend.pipeline.argument_fidelity import JUDGE_MODEL, build_review_client
     p = argparse.ArgumentParser(description="Check series edges against his words")
     p.add_argument("--series-argument", required=True)
     p.add_argument("--out", required=True)
+    p.add_argument("--review-model", default=JUDGE_MODEL,
+                   help="Subscription reviewer for flagged edges (gemini-4-neon-high, claude-opus-5-5, or failover)")
     a = p.parse_args()
     load_dotenv(".env")
     series = json.loads(Path(a.series_argument).read_text())
@@ -139,7 +140,7 @@ def main():
     g = gpt_check(items_new, out, Models(gpt, out / "gpt-check")) if items_new else []
     flagged = [x for x in items_new if any(r["edge_id"] == x["edge_id"] and (r["verdict"] != "holds" or not r["attribution_ok"])
                                            for r in g)]
-    o = opus_check(flagged, out, ClaudeSubscriptionClient(model=JUDGE_MODEL, reasoning_effort="high")) if flagged else []
+    o = opus_check(flagged, out, build_review_client(a.review_model, claude_reasoning_effort="high")) if flagged else []
     # Unchanged edges replay their earlier GPT and final verdicts under their new edge ids.
     for x in reused:
         p = previous[x["key"]]

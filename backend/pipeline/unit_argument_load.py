@@ -604,11 +604,11 @@ def unit_argument_to_package(
     return package
 
 
-def unit_holder(conn: Any, series_id: str, unit_id: str) -> Optional[str]:
-    """Return the active ChangeSet ID holding ``series_id/unit_id``, if any."""
-    row = conn.execute(
+def _active_unit_holders(conn: Any, series_id: str, unit_id: str) -> list[tuple[str, Optional[str]]]:
+    """Return all active (unreplaced) applied ChangeSets holding ``series_id/unit_id``."""
+    rows = conn.execute(
         """
-        SELECT change_set_id FROM wang_knowledge.change_sets
+        SELECT change_set_id, source_sha256 FROM wang_knowledge.change_sets
          WHERE status = 'applied'
            AND metadata->>'unit_key' = %s
            AND NOT EXISTS (
@@ -617,11 +617,101 @@ def unit_holder(conn: Any, series_id: str, unit_id: str) -> Optional[str]:
                   AND r.metadata->>'replaces' = wang_knowledge.change_sets.change_set_id
            )
          ORDER BY applied_at DESC
-         LIMIT 1
         """,
         (_unit_key(series_id, unit_id),),
-    ).fetchone()
-    return str(row[0]) if row else None
+    ).fetchall()
+    return [(str(r[0]), str(r[1]) if r[1] is not None else None) for r in rows]
+
+
+def unit_holder(conn: Any, series_id: str, unit_id: str) -> Optional[str]:
+    """Return the active ChangeSet ID holding ``series_id/unit_id``, if any."""
+    holders = _active_unit_holders(conn, series_id, unit_id)
+    return holders[0][0] if holders else None
+
+
+def sync_unit(
+    conn: Any,
+    unit_dir: Path,
+    *,
+    series_id: str,
+    unit_id: str,
+    data_base_dir: Path = DEFAULT_DATA_BASE_DIR,
+    rulings_path: Optional[Path] = None,
+    allow_unapproved: bool = True,
+) -> dict[str, Any]:
+    """Idempotently load or replace one unit in ``wang_knowledge`` without duplicates.
+
+    - If the unit is not yet in the DB, inserts it.
+    - If the active ChangeSet already holds the exact same ``unit-argument.json`` SHA,
+      skips writing and returns ``status='unchanged'``.
+    - If the active ChangeSet holds an older SHA, replaces it transactionally via
+      ``load_unit(..., replaces=prior_cs)`` so superseded objects/edges are retired.
+    - Refuses to write if multiple active holders already exist for the same unit.
+    """
+    unit_dir = Path(unit_dir)
+    unit_arg_path = unit_dir / "unit-argument.json"
+    if not unit_arg_path.exists():
+        raise ValueError(f"missing unit-argument.json in {unit_dir}")
+    source_sha = file_sha256(unit_arg_path)
+    holders = _active_unit_holders(conn, series_id, unit_id)
+    if len(holders) > 1:
+        raise ValueError(
+            f"duplicate active holders for {_unit_key(series_id, unit_id)}: {[h[0] for h in holders]}"
+        )
+    prior_cs = holders[0][0] if holders else None
+    prior_sha = holders[0][1] if holders else None
+    if prior_cs and prior_sha == source_sha:
+        return {
+            "status": "unchanged",
+            "change_set_id": prior_cs,
+            "unit_key": _unit_key(series_id, unit_id),
+            "source_sha256": source_sha,
+        }
+    result = load_unit(
+        conn,
+        unit_dir,
+        series_id=series_id,
+        unit_id=unit_id,
+        data_base_dir=data_base_dir,
+        rulings_path=rulings_path,
+        replaces=prior_cs,
+        allow_unapproved=allow_unapproved,
+    )
+    return {"status": "replaced" if prior_cs else "loaded", **({"replaced": prior_cs} if prior_cs else {}), **result}
+
+
+def load_series(
+    conn: Any,
+    series_id: str,
+    *,
+    data_base_dir: Path = DEFAULT_DATA_BASE_DIR,
+    rulings_path: Optional[Path] = None,
+    allow_unapproved: bool = True,
+    unit_ids: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    """Idempotently sync all (or selected) units of a series into ``wang_knowledge``."""
+    units_root = Path(data_base_dir) / "unit_argument_series" / series_id / "units"
+    if not units_root.exists():
+        raise FileNotFoundError(f"no units directory under {units_root}")
+    selected = set(unit_ids) if unit_ids else None
+    results = []
+    for unit_dir in sorted(p for p in units_root.iterdir() if p.is_dir()):
+        if selected is not None and unit_dir.name not in selected:
+            continue
+        if not (unit_dir / "unit-argument.json").exists():
+            continue
+        results.append(
+            sync_unit(
+                conn,
+                unit_dir,
+                series_id=series_id,
+                unit_id=unit_dir.name,
+                data_base_dir=data_base_dir,
+                rulings_path=rulings_path,
+                allow_unapproved=allow_unapproved,
+            )
+        )
+    return {"series_id": series_id, "unit_count": len(results), "units": results}
 
 
 def _retire_unit(conn: Any, prior_cs: str, incoming: dict[str, dict[str, dict[str, Any]]], new_cs: str) -> dict[str, int]:

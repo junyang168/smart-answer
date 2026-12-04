@@ -67,3 +67,14 @@ def test_agy_client_raises_on_non_transient_failure(monkeypatch):
     )
     with pytest.raises(AgySubscriptionError, match="fatal model error"):
         client.generate_json("sys", "usr", {"type": "object"})
+
+
+def test_agy_client_rejects_image_paths_fail_closed(monkeypatch, tmp_path):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("must not spawn subprocess"))
+    client = AgySubscriptionClient(
+        model="gemini-4-neon-high",
+        executable="/usr/local/bin/agy",
+    )
+    assert client.supports_images is False
+    with pytest.raises(AgySubscriptionError, match="image_paths"):
+        client.generate_json("sys", "usr", {"type": "object"}, image_paths=[tmp_path / "slide.png"])

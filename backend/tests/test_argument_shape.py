@@ -37,7 +37,11 @@ def test_claude_clears_his_own_and_sends_a_story_claim_to_the_owner(tmp_path):
     items = sh.rows(candidate())
     pre = sh.prefilter_report(items, {'DK-x-CL0001': 0.8})
     mine = sh.judged_report(pre, items, sh.judge(items, tmp_path, FakeClaude('his_own')), day='2026-11-21')
-    assert mine['findings'] == [] and mine['needs_look'][0]['ruling'].startswith('Claude 2026-11-21')
+    assert mine['findings'] == [] and mine['needs_look'][0]['ruling'].startswith('Gemini 2026-11-21')
+    assert 'agy CLI (subscription)' in mine['judged_by']
+    claude_mine = sh.judged_report(pre, items, sh.judge(items, tmp_path, FakeClaude('his_own')),
+                                   model='claude-opus-5-5', day='2026-11-21')
+    assert claude_mine['needs_look'][0]['ruling'].startswith('Claude 2026-11-21')
     story = sh.judged_report(pre, items, sh.judge(items, tmp_path, FakeClaude('others_or_story')), day='2026-11-21')
     assert [f['id'] for f in story['findings']] == ['DK-x-CL0001'] and 'ruling' not in story['findings'][0]
 

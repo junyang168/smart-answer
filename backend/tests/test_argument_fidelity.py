@@ -48,7 +48,11 @@ def test_claude_rules_faithful_looks_and_leaves_changed_ones_for_the_owner(tmp_p
     pre = af.prefilter_report(rows, {'DK-x-CL0001': 0.5, 'DK-x-P01-ST01': 0.9})
     client = FakeClaude({'DK-x-CL0001': 'faithful', 'DK-x-P01-ST01': 'changed'})
     out = af.judged_report(pre, rows, af.judge(rows, tmp_path, client), day='2026-11-20')
-    assert [x['id'] for x in out['needs_look']] == ['DK-x-CL0001'] and out['needs_look'][0]['ruling'].startswith('Claude 2026-11-20')
+    assert [x['id'] for x in out['needs_look']] == ['DK-x-CL0001'] and out['needs_look'][0]['ruling'].startswith('Gemini 2026-11-20')
+    assert 'agy CLI (subscription)' in out['judged_by']
+    claude_out = af.judged_report(pre, rows, af.judge(rows, tmp_path, client), model='claude-opus-5-5', day='2026-11-20')
+    assert claude_out['needs_look'][0]['ruling'].startswith('Claude 2026-11-20')
+    assert 'claude CLI (subscription)' in claude_out['judged_by']
     assert [(f['id'], f['verdict']) for f in out['findings']] == [('DK-x-P01-ST01', 'changed')]
     assert 'ruling' not in out['findings'][0]   # the loader refuses until the owner rules
     assert (tmp_path / 'claude').is_dir()
@@ -196,3 +200,30 @@ def test_unit_argument_records_tags_refuted_position_and_support_roles():
 def test_speaker_check_mirrors_jesus_to_one_person_rule():
     assert '把耶穌對某人說的話' in af.SPEAKER_CHECK
     assert af.SPEAKER_CHECK in af.INSTRUCTION
+
+
+def test_build_review_client_routes_gemini_claude_and_failover(monkeypatch):
+    import pytest
+    from backend.pipeline import agy_subscription_client as agy_mod
+    from backend.pipeline import claude_subscription_client as claude_mod
+    from backend.pipeline import failover_judge_client as failover_mod
+
+    monkeypatch.setattr(agy_mod, '_resolve_executable', lambda exe=None: '/usr/local/bin/agy')
+    monkeypatch.setattr(claude_mod, '_resolve_executable', lambda exe=None: '/usr/local/bin/claude')
+
+    default_client = af.build_review_client()
+    assert isinstance(default_client, agy_mod.AgySubscriptionClient)
+    assert default_client.model == 'gemini-4-neon-high'
+
+    claude_client = af.build_review_client('claude-opus-5-5', claude_reasoning_effort='medium')
+    assert isinstance(claude_client, claude_mod.ClaudeSubscriptionClient)
+    assert (claude_client.model, claude_client.reasoning_effort) == ('claude-opus-5-5', 'medium')
+
+    fo_client = af.build_review_client('failover', claude_reasoning_effort='high')
+    assert isinstance(fo_client, failover_mod.FailoverJudgeClient)
+    assert [name for name, _ in fo_client.members] == ['gemini', 'opus']
+    assert isinstance(fo_client.members[0][1], agy_mod.AgySubscriptionClient)
+    assert isinstance(fo_client.members[1][1], claude_mod.ClaudeSubscriptionClient)
+
+    with pytest.raises(ValueError, match='Unsupported subscription review model'):
+        af.build_review_client('gpt-6.1-sol')

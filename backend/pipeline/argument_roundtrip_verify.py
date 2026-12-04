@@ -644,6 +644,7 @@ def run_verification(
     reconstructor_client: Any = None,
     judge_client: Any = None,
     attributor_client: Any = None,
+    review_model: str | None = None,
     transcript_text_override: str | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -668,20 +669,18 @@ def run_verification(
 
     if reconstructor_client is None or (not stage1_only and judge_client is None):
         from dotenv import load_dotenv
+        from backend.pipeline.argument_fidelity import JUDGE_MODEL, build_review_client
         from backend.pipeline.codex_subscription_client import CodexSubscriptionClient
 
         load_dotenv(".env")
+        selected_review_model = review_model or JUDGE_MODEL
         if reconstructor_client is None:
             reconstructor_client = CodexSubscriptionClient(model="gpt-6.1-sol", reasoning_effort="medium")
             reconstructor_client.capture_usage_events = True
         if not stage1_only and judge_client is None:
-            from backend.pipeline.claude_subscription_client import ClaudeSubscriptionClient
-
-            judge_client = ClaudeSubscriptionClient(model="claude-opus-5-5", reasoning_effort="high")
+            judge_client = build_review_client(selected_review_model, claude_reasoning_effort="high")
         if not stage1_only and attributor_client is None:
-            from backend.pipeline.claude_subscription_client import ClaudeSubscriptionClient
-
-            attributor_client = ClaudeSubscriptionClient(model="claude-opus-5-5", reasoning_effort="medium")
+            attributor_client = build_review_client(selected_review_model, claude_reasoning_effort="medium")
     elif not stage1_only and attributor_client is None:
         attributor_client = judge_client
 
@@ -807,13 +806,23 @@ def run_verification(
 
 
 def main() -> None:
+    from backend.pipeline.argument_fidelity import JUDGE_MODEL
+
     p = argparse.ArgumentParser(description="Layer 2 calibrated round-trip verification")
     p.add_argument("--sample", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--no-attribute", action="store_true")
+    p.add_argument("--review-model", default=JUDGE_MODEL,
+                   help="Subscription reviewer for Stage 2/3 (gemini-4-neon-high, claude-opus-5-5, or failover)")
     args = p.parse_args()
-    res = run_verification(args.sample, args.out, dry_run=args.dry_run, attribute=not args.no_attribute)
+    res = run_verification(
+        args.sample,
+        args.out,
+        dry_run=args.dry_run,
+        attribute=not args.no_attribute,
+        review_model=args.review_model,
+    )
     print(json.dumps(res, ensure_ascii=False, indent=2))
 
 
