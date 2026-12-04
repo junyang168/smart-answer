@@ -180,3 +180,23 @@ def test_replaced_release_cannot_publish_old_review(release_case, monkeypatch):
     monkeypatch.setattr(review, "generate_json", replace_listening)
     study.run(data, clients=(generation, review), verify=lambda *_: pytest.fail("stale result"))
     assert "study" not in listening.catalog(data)["series"]["U18"]
+
+
+def test_worker_uses_neon_subscription_only(monkeypatch, tmp_path):
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    monkeypatch.setattr(study, "load_env", lambda: None)
+    monkeypatch.setattr("sys.argv", ["worker", "--data", str(tmp_path)])
+    calls = []
+    monkeypatch.setattr(study, "run", lambda data, clients: calls.append(clients))
+    monkeypatch.delenv("WANG_STUDY_EVAL_APPROVED_REVIEWER", raising=False)
+    study.main()
+    assert calls == [None]
+    monkeypatch.setenv("WANG_STUDY_EVAL_APPROVED_REVIEWER", "claude-opus-5-5")
+    with pytest.raises(ValueError, match="Antigravity"):
+        study.main()
+    monkeypatch.setenv("WANG_STUDY_EVAL_APPROVED_REVIEWER", "gemini-4-neon-high")
+    study.main()
+    writer, reader = calls[1]
+    assert writer.model == "gpt-6.1-sol"
+    assert (reader.model, reader.backend) == ("gemini-4-neon-high", "agy_subscription")
+    assert "GEMINI_API_KEY" not in reader.environment

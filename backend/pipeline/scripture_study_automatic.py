@@ -262,6 +262,18 @@ def backfill(data, series, chapters):
         write_json(dest / "catalog.json", records)
 
 
+REVIEW_MODEL = "gemini-4-neon-high"
+
+
+def study_clients(reviewer):
+    from backend.pipeline.agy_subscription_client import AgySubscriptionClient
+    from backend.pipeline.chapter_exposition import chapter_client
+
+    if reviewer != REVIEW_MODEL:
+        raise ValueError(f"查經獨立核對需使用 Antigravity 訂閱 {REVIEW_MODEL}")
+    return chapter_client("gpt-6.1-sol"), AgySubscriptionClient(model=reviewer)
+
+
 def main():
     load_env()
     parser = argparse.ArgumentParser(description=__doc__)
@@ -277,11 +289,7 @@ def main():
     clients = None
     reviewer = os.getenv("WANG_STUDY_EVAL_APPROVED_REVIEWER")
     if reviewer:
-        from backend.pipeline.chapter_exposition import chapter_client
-
-        if not reviewer.startswith("claude-"):
-            raise ValueError("查經獨立核對需使用已驗收的 Claude 模型")
-        clients = (chapter_client("gpt-6.1-sol"), chapter_client(reviewer))
+        clients = study_clients(reviewer)
     run(data, clients=clients)
 
 
