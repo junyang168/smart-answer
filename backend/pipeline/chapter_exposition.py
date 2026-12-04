@@ -54,6 +54,9 @@ def chapter_client(model: str):
         from backend.pipeline.codex_subscription_client import CodexSubscriptionClient
         return CodexSubscriptionClient(model=model, reasoning_effort="high",
                                        timeout_seconds=CHAPTER_GPT_TIMEOUT_SECONDS)
+    if model.startswith("gemini-"):
+        from backend.pipeline.agy_subscription_client import AgySubscriptionClient
+        return AgySubscriptionClient(model=model)
     from backend.pipeline.claude_subscription_client import ClaudeSubscriptionClient
     return ClaudeSubscriptionClient(model=model)
 
