@@ -4,7 +4,6 @@ import fcntl
 import json
 import os
 import re
-import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -27,6 +26,7 @@ def snapshot(path):
 
 def inventory(data):
     from backend.pipeline.scripture_study_publish import study_path
+    from backend.pipeline.scripture_study_automatic import StudyRelease, state
 
     root = preview_root(data)
     saved = catalog(data)
@@ -50,7 +50,10 @@ def inventory(data):
                     staged = study_path(data, sid, version)
                     study_input = digest(json.loads(staged.read_text())) if staged.is_file() else None
                     existing = saved.get(sid, {}).get(uid, {})
+                    automatic = state(data, StudyRelease(sid, uid, version)) if (
+                        existing.get("version") == version and existing.get("study_prepare")) else None
                     choices.append({"version": version, "chapter": obj["chapter"], "title": obj["title"],
+                                    "study_automatic": automatic,
                                     "study_input": study_input,
                                     "study_ready": study_input is not None,
                                     "study_pending": study_input is not None and study_input != existing.get("study_input")})
@@ -78,7 +81,7 @@ def reviewed_media(data, title):
     return None
 
 
-def promote(data, series, selected, *, whole, previous, expected_study=None, apply=False):
+def promote(data, series, selected, *, whole, previous, expected_study=None, apply=False, prepare_study=False):
     root = preview_root(data)
     dest = root / "published"
     if apply:
@@ -134,8 +137,10 @@ def promote(data, series, selected, *, whole, previous, expected_study=None, app
                 key = digest(study)
                 pending_studies[key] = study
                 entries[uid]["study"] = key
-            elif prior.get("version") == version and "study" in prior:
-                entries[uid].update(study=prior["study"], study_input=prior["study_input"])
+            elif prior.get("version") == version:
+                entries[uid].update({k: prior[k] for k in ("study", "study_input", "study_prepare", "study_receipt") if k in prior})
+            if prepare_study and "study" not in entries[uid] and obj["chapter"].startswith("mat-"):
+                entries[uid]["study_prepare"] = True
             if apply:
                 target = dest / (version + ".json")
                 if not target.exists():
@@ -144,10 +149,7 @@ def promote(data, series, selected, *, whole, previous, expected_study=None, app
         if apply:
             for key, study in pending_studies.items():
                 write_json(dest / "study" / (key + ".json"), study)
-            with tempfile.TemporaryDirectory(dir=dest) as tmp:
-                staged = Path(tmp) / "catalog.json"
-                staged.write_text(json.dumps(records, ensure_ascii=False))
-                os.replace(staged, dest / staged.name)
+            write_json(dest / "catalog.json", records)
         return len(selected)
 
 
@@ -176,8 +178,22 @@ def chapter_playback(data, passage, entries, previous=None):
         titles.append(previous["title"])
     return {**base, "unit_navigation": True, "selection_preview": False, "title": "、".join(titles),
             "sections": sections + (previous["sections"] if previous else []),
-            "resume_version": digest([base.get("resume_version"), [(sid, uid, {k: v for k, v in entry.items() if k not in {"study", "study_input"}})
+            "resume_version": digest([base.get("resume_version"), [(sid, uid, {k: v for k, v in entry.items() if k not in {"study", "study_input", "study_prepare", "study_receipt"}})
                                                                 for sid, uid, entry in entries]])}
+
+
+def publish_request(data, request, *, apply):
+    """The admin button commits listening first and then wakes study preparation."""
+    from backend.pipeline.scripture_study_automatic import wake
+
+    series, selected = request["series"], request["selected"]
+    count = promote(data, series, selected, whole=request["whole"], previous=request["previous"],
+                    expected_study=request.get("study"), apply=apply, prepare_study=True)
+    if apply:
+        records = catalog(data)[series]
+        if any(records.get(uid, {}).get("study_prepare") for uid in selected):
+            wake(data)
+    return count
 
 
 if __name__ == "__main__":
@@ -192,7 +208,6 @@ if __name__ == "__main__":
     args.data = args.data.resolve()
     if args.request:
         request = json.loads(args.request)
-        print(promote(args.data, request["series"], request["selected"], whole=request["whole"],
-                      previous=request["previous"], expected_study=request.get("study"), apply=args.apply))
+        print(publish_request(args.data, request, apply=args.apply))
     else:
         print(json.dumps(inventory(args.data), ensure_ascii=False))

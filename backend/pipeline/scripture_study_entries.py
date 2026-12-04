@@ -106,13 +106,10 @@ def listening_outline(graph, audio, target):
     return outline
 
 
-def extract_entries(spec, graph, audio, verses, client):
-    """Generate a blind candidate, with no reference labels or previously selected ranges."""
-    from backend.pipeline.chapter_slide_claims import digest
-
+def study_packet(spec, graph, audio, verses):
     passage = f"{spec['book'].lower()}-{spec['chapter']}-{spec['first_verse']}-{spec['last_verse']}"
     sections = listening_outline(graph, audio, passage)
-    packet = {
+    return {
         "target": {str(v): verses[str(v)] for v in range(spec["first_verse"], spec["last_verse"] + 1)},
         "unit_revision": graph["change_set_id"], "listening_version": audio["resume_version"],
         "sections": sections, "nodes": graph["nodes"], "edges": graph["edges"],
@@ -120,6 +117,13 @@ def extract_entries(spec, graph, audio, verses, client):
         "sentences": [{"position": i, "source": s["source_id"], "time": s.get("time"), "text": s["text"]}
                       for i, s in enumerate(graph["sentences"], 1)],
     }
+
+
+def extract_entries(spec, graph, audio, verses, client):
+    """Generate a blind candidate, with no reference labels or previously selected ranges."""
+    from backend.pipeline.chapter_slide_claims import digest
+
+    packet = study_packet(spec, graph, audio, verses)
     prompt = (
         "先讀聆聽大單元、子單元、播放段 passage 及 continued 的關係，再依序讀段內同步投影片的標題、"
         "要點、經節、引文、註解和圖解來源。matched_positions 是與單元口述逐字相符的定位線索。"

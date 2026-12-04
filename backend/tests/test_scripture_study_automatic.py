@@ -1,0 +1,182 @@
+import json
+
+import pytest
+
+from backend.pipeline import chapter_preview_publish as listening
+from backend.pipeline import scripture_study_automatic as study
+from backend.pipeline import scripture_study_publish as inputs
+
+
+class SavedModel:
+    def __init__(self, name, answer):
+        self.model = name
+        self.answer = answer
+        self.calls = []
+
+    def generate_json(self, system, payload, schema):
+        self.calls.append(json.loads(payload))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+@pytest.fixture
+def release_case(tmp_path, monkeypatch):
+    data = tmp_path / "web/data"
+    spec = data / "unit_argument_series/series/segmentation.json"
+    spec.parent.mkdir(parents=True)
+    spec.write_text(json.dumps({"series": "六", "sources": [
+        {"lecture": "L1", "source_id": "lecture-19"}, {"lecture": "L2", "source_id": "lecture-20"}],
+        "units": [{"unit_id": "U18", "passage": "太19", "ranges": ["L1-S1"]},
+                  {"unit_id": "U19", "passage": "太20", "ranges": ["L2-S1"]}]}))
+    root = listening.preview_root(data)
+    root.mkdir()
+    versions = {}
+    graphs = {}
+    for number, unit, last, verse in [(19, "U18", 30, 13), (20, "U19", 34, 25)]:
+        recording = f"lecture-{number}"
+        text = f"釋經段落 {number}:{verse}"
+        obj = {"sub_unit": unit, "title": text, "source": "紐約靈命進深會",
+               "chapter": f"mat-{number}-1-{last}", "files": {"semantic-eval": "sha"},
+               "playback": {"selection_preview": True, "sections": [{"sermons": [
+                   {"source_id": recording, "transcript_id": recording, "media_url": "/audio",
+                    "slides": [{"at": 2, "title": text}], "stretches": [{"start": 2, "end": 4}],
+                    "transcript": [{"at": 2, "end": 4, "text": text}]}]}]}}
+        version = listening.digest(obj)
+        (root / (version + ".json")).write_text(json.dumps({**obj, "version": version}))
+        versions[unit] = version
+        graphs[unit] = {"change_set_id": "rev", "sentences": [
+            {"source_id": recording, "text": text, "sentence_id": "1"}],
+            "nodes": {"C1": {"at": [1]}}, "edges": []}
+    monkeypatch.setattr(listening, "reviewed_media", lambda *_: None)
+    monkeypatch.setattr(inputs, "chapter", lambda _, n: {str(i): "經文" for i in range(1, {19: 31, 20: 35}[n])})
+    monkeypatch.setattr(inputs, "_read_unit_from_db", lambda _, unit: graphs[unit])
+    return data, versions, graphs
+
+
+def request(versions, *units):
+    return {"series": "series", "whole": len(units) == len(versions), "previous": {},
+            "selected": {unit: versions[unit] for unit in units},
+            "study": {unit: None for unit in units}}
+
+
+def pair(chapter, unit, last, verse, *, approved=True):
+    rows = [] if verse is None else [
+        {"id": "topic", "title": "一題", "intro": "", "verses": [verse, verse],
+         "nodes": ["C1"], "positions": [1, 1], "section": f"mat-{chapter}-1-{last}-series-{unit}",
+         "extension_of": ""}]
+    return (SavedModel("gpt", {"entries": rows}),
+            SavedModel("claude", {"approved": approved, "issues": [] if approved else ["缺少語境"]}))
+
+
+def test_button_dry_run_and_failure_do_not_wake(release_case, monkeypatch):
+    data, versions, _ = release_case
+    wakes = []
+    monkeypatch.setattr(study, "wake", lambda *_: wakes.append(1))
+    assert listening.publish_request(data, request(versions, "U18"), apply=False) == 1
+    with pytest.raises(ValueError):
+        listening.publish_request(data, request({"U18": "stale"}, "U18"), apply=True)
+    assert not wakes and not listening.catalog(data)
+
+
+@pytest.mark.parametrize("unit,chapter,last,verse", [("U18", 19, 30, 13), ("U19", 20, 34, 25)])
+def test_admin_publish_commits_then_wakes_and_verifies(release_case, monkeypatch, unit, chapter, last, verse):
+    data, versions, _ = release_case
+    models = pair(chapter, unit, last, verse)
+    result = []
+
+    def verify(release, compiled):
+        assert release.version == versions[unit]
+        assert len(compiled["text"]) == last
+        assert compiled["entries"][0]["verses"] == [verse, verse]
+        assert compiled["entries"][0]["at"] == 2
+        result.append(listening.catalog(data)["series"][unit]["study"])
+
+    def wake(path):
+        row = listening.catalog(path)["series"][unit]
+        assert row["version"] == versions[unit] and row["study_prepare"]
+        study.run(path, clients=models, verify=verify)
+
+    monkeypatch.setattr(study, "wake", wake)
+    release = study.StudyRelease("series", unit, versions[unit])
+    for _ in range(2):
+        assert listening.publish_request(data, request(versions, unit), apply=True) == 1
+        assert study.state(data, release)["status"] == "published"
+    assert len(result) == 1
+    assert [len(m.calls) for m in models] == [1, 1]
+
+
+def test_restart_after_commit_then_retry_only_public_readback(release_case, monkeypatch):
+    data, versions, _ = release_case
+    models = pair(19, "U18", 30, 13)
+    release = study.StudyRelease("series", "U18", versions["U18"])
+    monkeypatch.setattr(study, "wake", lambda *_: None)
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    (listening.preview_root(data) / (release.version + ".json")).unlink()
+
+    def failed_readback(*_):
+        raise ValueError("公開站驗證暫時失敗")
+
+    row = listening.catalog(data)["series"]["U18"]
+    original_version = listening.chapter_playback(data, row["chapter"], [("series", "U18", row)])["resume_version"]
+    study.run(data, clients=models, verify=failed_readback)
+    assert study.state(data, release)["status"] == "verifying"
+    row = listening.catalog(data)["series"]["U18"]
+    assert listening.chapter_playback(data, row["chapter"], [("series", "U18", row)])["resume_version"] == original_version
+    study.run(data, verify=lambda *_: None)
+    assert study.state(data, release)["status"] == "published"
+    assert [len(m.calls) for m in models] == [1, 1]
+
+
+@pytest.mark.parametrize("approved,expected", [(True, "no_entries"), (False, "review_required")])
+def test_backfill_and_empty_result_never_expose_a_fake_entry(release_case, approved, expected):
+    data, versions, _ = release_case
+    listening.promote(data, "series", {"U19": versions["U19"]}, whole=False, previous={}, apply=True)
+    release = study.StudyRelease("series", "U19", versions["U19"])
+    assert "study_prepare" not in listening.catalog(data)["series"]["U19"]
+    study.backfill(data, "series", {20})
+    models = pair(20, "U19", 34, None, approved=approved)
+    study.run(data, clients=models, verify=lambda *_: pytest.fail("empty result is not a reader entry"))
+    assert study.state(data, release)["status"] == expected
+    assert [len(m.calls) for m in models] == [1, 1]
+    row = listening.catalog(data)["series"]["U19"]
+    assert "study" not in row
+    assert ("study_receipt" in row) is approved
+
+
+def test_unknown_generation_is_not_resent(release_case, monkeypatch):
+    data, versions, _ = release_case
+    monkeypatch.setattr(study, "wake", lambda *_: None)
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    release = study.StudyRelease("series", "U18", versions["U18"])
+    candidate, reviewer = pair(19, "U18", 30, 13)
+    lost = SavedModel("gpt", RuntimeError("lost response"))
+    models = (lost, reviewer)
+    study.run(data, clients=models)
+    assert study.state(data, release)["status"] == "retry_pending"
+    study.run(data, clients=models)
+    assert study.state(data, release)["status"] == "call_unresolved"
+    assert [len(m.calls) for m in models] == [1, 0]
+    assert "study" not in listening.catalog(data)["series"]["U18"]
+    saved_request, = release.directory(data).glob("selection/*/request.json")
+    study.write_json(saved_request.with_name("answer.json"), candidate.answer)
+    study.run(data, clients=models, verify=lambda *_: None)
+    assert study.state(data, release)["status"] == "published"
+    assert [len(m.calls) for m in models] == [1, 1]
+
+
+def test_replaced_release_cannot_publish_old_review(release_case, monkeypatch):
+    data, versions, _ = release_case
+    monkeypatch.setattr(study, "wake", lambda *_: None)
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    generation, review = pair(19, "U18", 30, 13)
+
+    def replace_listening(*_):
+        record = listening.catalog(data)
+        record["series"]["U18"]["version"] = "f" * 64
+        study.write_json(listening.preview_root(data) / "published/catalog.json", record)
+        return review.answer
+
+    monkeypatch.setattr(review, "generate_json", replace_listening)
+    study.run(data, clients=(generation, review), verify=lambda *_: pytest.fail("stale result"))
+    assert "study" not in listening.catalog(data)["series"]["U18"]
