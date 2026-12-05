@@ -281,3 +281,63 @@ def test_phase_b_auto_loads_clean_units_and_skips_dirty_units(tmp_path, monkeypa
     by_uid = {u["unit_id"]: u for u in res["units"]}
     assert by_uid["U01"]["clean"] is True and by_uid["U01"]["db_sync"]["status"] == "loaded"
     assert by_uid["U02"]["clean"] is False and by_uid["U02"]["db_sync"]["status"] == "skipped"
+
+
+def test_phase_b_parallel_workers_isolate_clients_and_serialize_db_sync(tmp_path, monkeypatch):
+    import threading
+    from backend.pipeline import unit_argument_load as loader
+
+    series_dir = tmp_path / "unit_argument_series" / "2007-matthew-24-28" / "units"
+    for uid in ("U01", "U02", "U03"):
+        u = series_dir / uid
+        (u / "fidelity").mkdir(parents=True)
+        (u / "unit-argument.json").write_text(json.dumps({"nodes": {"C1": {}}}), encoding="utf-8")
+        (u / "fidelity" / "prefilter.json").write_text(json.dumps({"records": 1, "needs_look": []}), encoding="utf-8")
+
+    built_clients = []
+
+    def fake_build(model="gemini-4-neon-high"):
+        c = type("FakeClient", (), {"model": model})()
+        built_clients.append(c)
+        return c, c
+
+    monkeypatch.setattr(P, "_build_review_clients", fake_build)
+    monkeypatch.setattr(P, "_build_gpt_client", lambda: object())
+    monkeypatch.setattr(P.fidelity, "run_judge", lambda cand, fid_dir, client: {"records": 1, "findings": [], "needs_look": []})
+
+    def fake_rt(sample_path, out_dir, **kw):
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
+        (Path(out_dir) / "04_structured_diff_report.json").write_text(
+            json.dumps({"summary_metrics": {"core_units_missing": 0, "core_units_partial": 0, "omission_count": 0,
+                                            "distortion_count": 0, "noise_count": 0, "silent_omission_count": 0,
+                                            "true_extraction_gap_count": 0}}),
+            encoding="utf-8",
+        )
+        return {}
+
+    monkeypatch.setattr(P.roundtrip, "run_verification", fake_rt)
+
+    in_sync = threading.Event()
+    overlap = []
+
+    def fake_sync(conn, unit_dir, *, series_id, unit_id, **kw):
+        if in_sync.is_set():
+            overlap.append(unit_id)
+        in_sync.set()
+        try:
+            return {"status": "loaded", "unit_id": unit_id}
+        finally:
+            in_sync.clear()
+
+    monkeypatch.setattr(loader, "sync_unit", fake_sync)
+
+    res = P.run_phase_b(
+        "2007-matthew-24-28",
+        data_base_dir=tmp_path,
+        workers=3,
+        auto_load=True,
+        db_conn=object(),
+    )
+    assert [u["unit_id"] for u in res["units"]] == ["U01", "U02", "U03"]
+    assert len(built_clients) == 3 and len({id(c) for c in built_clients}) == 3
+    assert overlap == []
