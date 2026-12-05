@@ -158,7 +158,16 @@ def transcribe(media, folder):
             raw = saved_call(folder, request, .50, dispatch, max_calls=1000, budget_usd=100)
             atomic(intent, binding)
             atomic(output, raw)
-        selected = words(read_json(output), name, start, end, origin, clip_end)
+        raw_out = read_json(output)
+        if raw_out.get("status") == "incomplete" and end - start > 30:
+            middle = (start + end) / 2
+            atomic(folder / f"node-{name}.json", {"id": name, "start": start, "end": end,
+                "audio_sha256": binding["audio_sha256"], "response_sha256": file_sha(output),
+                "children": [f"{name}a", f"{name}b"]})
+            visit(f"{name}a", start, middle)
+            visit(f"{name}b", middle, end)
+            return
+        selected = words(raw_out, name, start, end, origin, clip_end)
         gaps = [selected[0]["start"] - start, end - selected[-1]["end"]] if selected else [end - start]
         gaps += [b["start"] - a["end"] for a, b in zip(selected, selected[1:])]
         if end - start > 60 and (len(selected) < .45 * (end - start) or max(gaps) > 40):

@@ -142,3 +142,32 @@ def test_import_candidate_to_editor_updates_unedited_and_protects_published_and_
     assert read_json(data_root / "script_review" / "s-edited.json")[0]["text"] == "人工已改"
     assert batch.import_candidate_to_editor(data_root, "s-pub", out_dir) == {"imported": False, "reason": "published_protected"}
 
+
+def test_transcribe_bisects_incomplete_chunk(tmp_path, monkeypatch):
+    media = tmp_path / "m.mp3"
+    media.write_bytes(b"audio")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    monkeypatch.setattr(subprocess, "check_output", lambda *_, **__: b"90.0\n")
+    monkeypatch.setattr(audio, "extract", lambda src, dst, *_: dst.write_bytes(b"mp3"))
+    calls = []
+
+    def fake_saved_call(folder, request, *_args, **_kwargs):
+        calls.append((request["start"], request["end"]))
+        if request["end"] - request["start"] > 60:
+            return {"model": "gemini-3.5-transcribe", "status": "incomplete"}
+        return {
+            "model": "gemini-3.5-transcribe",
+            "status": "completed",
+            "steps": [{"content": [{"annotations": [
+                {"type": "word_info", "text": "主", "start_offset": "5.0s", "end_offset": "6.0s", "speaker": "0"}
+            ]}]}],
+        }
+
+    monkeypatch.setattr("backend.pipeline.media_model_calls.saved_call", fake_saved_call)
+    res = audio.transcribe(media, out)
+    assert calls == [(0, 90.0), (0, 45.0), (45.0, 90.0)]
+    assert len(res["words"]) == 2
+
+
