@@ -414,8 +414,41 @@ def recheck_fidelity(
     return {"phase": "recheck", "series_id": series_id, "units": out}
 
 
+_BLOCKING_SEVERITIES = {"high", "medium"}
+_SCHEDULING_CUES = (
+    "场务", "場務", "进度", "進度", "明天再", "延后", "延後",
+    "先不讲", "先不講", "等一下", "下次再", "留到后面", "留到後面", "课程安排", "課程安排",
+)
+_RECONSTRUCTOR_META_CUES = (
+    "图结构", "圖結構", "节点", "節點", "边方向", "邊方向", "连边", "連邊",
+    "输入图", "輸入圖", "模块", "模組", "component", "[GAP", "GAP:", "重构", "重構",
+)
+
+
+def _blocking_items(items: Any) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        sev = str(item.get("severity") or "high").strip().lower()
+        if sev in _BLOCKING_SEVERITIES:
+            out.append(item)
+    return out
+
+
 def unit_is_clean(fid_summary: dict[str, Any], rt_diff: dict[str, Any]) -> tuple[bool, list[str]]:
-    """Return ``(True, [])`` iff fidelity and round-trip both passed with zero issues."""
+    """Return ``(True, [])`` iff a unit meets the tiered auto-DB-load gate.
+
+    Tiered gate (#977):
+      - Fidelity: zero findings (``faithful == total_nodes``, ``changed == 0``, ``added == 0``).
+      - Round-trip: ``summary_metrics`` present, ``core_units_missing == 0``, and zero
+        ``high``/``medium`` items in ``core_argument_omissions`` or ``stance_and_logic_distortions``.
+      - Benign ``low``-severity omissions/distortions and ``non_argument_noise`` (e.g. ``noise_count=1``
+        from reconstructor meta-commentary) do not block auto-load; they are still surfaced in
+        ``review_triage.json`` for post-run review.
+    """
     reasons: list[str] = []
     total_nodes = int(fid_summary.get("total_nodes") or 0)
     faithful = int(fid_summary.get("faithful") or 0)
@@ -430,19 +463,246 @@ def unit_is_clean(fid_summary: dict[str, Any], rt_diff: dict[str, Any]) -> tuple
     if not isinstance(metrics, dict) or not metrics:
         reasons.append("roundtrip summary_metrics missing")
     else:
-        for key in (
-            "core_units_missing",
-            "core_units_partial",
-            "omission_count",
-            "distortion_count",
-            "noise_count",
-            "silent_omission_count",
-            "true_extraction_gap_count",
-        ):
-            val = int(metrics.get(key) or 0)
-            if val != 0:
-                reasons.append(f"roundtrip {key}={val}")
+        missing = int(metrics.get("core_units_missing") or 0)
+        if missing != 0:
+            reasons.append(f"roundtrip core_units_missing={missing}")
+
+        has_omission_list = isinstance(rt_diff.get("core_argument_omissions"), list)
+        if has_omission_list:
+            blocking_omissions = _blocking_items(rt_diff.get("core_argument_omissions"))
+            if blocking_omissions:
+                reasons.append(f"roundtrip high/medium omissions={len(blocking_omissions)}")
+        else:
+            omission_count = int(metrics.get("omission_count") or 0)
+            if omission_count != 0:
+                reasons.append(f"roundtrip omission_count={omission_count}")
+
+        has_distortion_list = isinstance(rt_diff.get("stance_and_logic_distortions"), list)
+        if has_distortion_list:
+            blocking_distortions = _blocking_items(rt_diff.get("stance_and_logic_distortions"))
+            if blocking_distortions:
+                reasons.append(f"roundtrip high/medium distortions={len(blocking_distortions)}")
+        else:
+            distortion_count = int(metrics.get("distortion_count") or 0)
+            if distortion_count != 0:
+                reasons.append(f"roundtrip distortion_count={distortion_count}")
     return (not reasons, reasons)
+
+
+def _contains_any(text: str, cues: tuple[str, ...]) -> bool:
+    return any(cue in text for cue in cues)
+
+
+def series_review_triage(
+    series_id: str,
+    *,
+    data_base_dir: Path = DEFAULT_DATA_BASE_DIR,
+    unit_ids: Optional[list[str]] = None,
+    write_report: bool = True,
+) -> dict[str, Any]:
+    """Aggregate Phase B review outputs into a post-run triage report.
+
+    Separates suspected systemic patterns (both generation-side and reviewer/false-alarm
+    patterns recurring across >= 2 units) from one-off model slips, and lists units ready
+    for PostgreSQL load vs blocked.
+    """
+    series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
+    units = _unit_dirs(series_dir)
+    if not units:
+        raise FileNotFoundError(f"No units found under {series_dir / 'units'}; run --phase a first")
+    if unit_ids:
+        unknown = sorted(set(unit_ids) - {d.name for d in units})
+        if unknown:
+            raise ValueError(f"unknown units: {unknown}")
+        units = [d for d in units if d.name in set(unit_ids)]
+
+    ready_for_db: list[str] = []
+    blocked_units: list[dict[str, Any]] = []
+    unreviewed_units: list[str] = []
+    per_unit: list[dict[str, Any]] = []
+
+    scheduling_units: set[str] = set()
+    meta_noise_units: set[str] = set()
+    noise_units: set[str] = set()
+    fid_verdict_clusters: dict[str, set[str]] = {}
+    rt_omission_clusters: dict[str, set[str]] = {}
+    rt_distortion_clusters: dict[str, set[str]] = {}
+    attribution_cause_clusters: dict[str, set[str]] = {}
+
+    for unit_dir in units:
+        uid = unit_dir.name
+        fid_path = unit_dir / "fidelity_summary.json"
+        rt_path = unit_dir / "roundtrip_diff.json"
+        attr_path = unit_dir / "roundtrip_attribution.json"
+        if not fid_path.exists() or not rt_path.exists():
+            unreviewed_units.append(uid)
+            continue
+
+        fid_summary = json.loads(fid_path.read_text(encoding="utf-8"))
+        rt_diff = json.loads(rt_path.read_text(encoding="utf-8"))
+        rt_attr = json.loads(attr_path.read_text(encoding="utf-8")) if attr_path.exists() else None
+
+        clean, gate_reasons = unit_is_clean(fid_summary, rt_diff)
+        fid_findings = list(fid_summary.get("findings") or [])
+        omissions = list(rt_diff.get("core_argument_omissions") or [])
+        distortions = list(rt_diff.get("stance_and_logic_distortions") or [])
+        noises = list(rt_diff.get("non_argument_noise") or [])
+        blocking_omissions = _blocking_items(omissions)
+        blocking_distortions = _blocking_items(distortions)
+
+        for f in fid_findings:
+            verdict = str(f.get("verdict") or "unknown")
+            kind = str(f.get("kind") or "node")
+            fid_verdict_clusters.setdefault(f"{verdict}:{kind}", set()).add(uid)
+            blob = json.dumps(f, ensure_ascii=False)
+            if _contains_any(blob, _SCHEDULING_CUES):
+                scheduling_units.add(uid)
+
+        for om in blocking_omissions:
+            cat = str(om.get("category") or "uncategorized")
+            rt_omission_clusters.setdefault(cat, set()).add(uid)
+
+        for dist in blocking_distortions:
+            cat = str(dist.get("subtype") or dist.get("category") or "uncategorized")
+            rt_distortion_clusters.setdefault(cat, set()).add(uid)
+
+        if noises or int((rt_diff.get("summary_metrics") or {}).get("noise_count") or 0) > 0:
+            noise_units.add(uid)
+        for n in noises:
+            blob = json.dumps(n, ensure_ascii=False)
+            if _contains_any(blob, _SCHEDULING_CUES):
+                scheduling_units.add(uid)
+            if _contains_any(blob, _RECONSTRUCTOR_META_CUES):
+                meta_noise_units.add(uid)
+
+        attr_causes: list[str] = []
+        if isinstance(rt_attr, dict):
+            for entry in rt_attr.get("attributions") or rt_attr.get("items") or []:
+                if isinstance(entry, dict):
+                    cause = str(entry.get("root_cause") or entry.get("primary_blame") or entry.get("blame") or "").strip()
+                    if cause:
+                        attr_causes.append(cause)
+                        attribution_cause_clusters.setdefault(cause, set()).add(uid)
+
+        unit_row = {
+            "unit_id": uid,
+            "clean": clean,
+            "gate_reasons": gate_reasons,
+            "fidelity_findings_count": len(fid_findings),
+            "rt_high_med_omissions_count": len(blocking_omissions),
+            "rt_high_med_distortions_count": len(blocking_distortions),
+            "rt_low_omissions_count": len(omissions) - len(blocking_omissions),
+            "rt_low_distortions_count": len(distortions) - len(blocking_distortions),
+            "rt_noise_count": len(noises) if noises else int((rt_diff.get("summary_metrics") or {}).get("noise_count") or 0),
+            "attribution_causes": sorted(set(attr_causes)),
+        }
+        per_unit.append(unit_row)
+        if clean:
+            ready_for_db.append(uid)
+        else:
+            blocked_units.append({
+                "unit_id": uid,
+                "gate_reasons": gate_reasons,
+                "fidelity_findings": fid_findings,
+                "rt_high_med_omissions": blocking_omissions,
+                "rt_high_med_distortions": blocking_distortions,
+            })
+
+    suspected_systemic_patterns: list[dict[str, Any]] = []
+    systemic_unit_ids: set[str] = set()
+
+    if len(scheduling_units) >= 2:
+        suspected_systemic_patterns.append({
+            "pattern": "generation_scheduling_as_node",
+            "side": "generation",
+            "units": sorted(scheduling_units),
+            "count": len(scheduling_units),
+            "summary": "Classroom scheduling/deferral announcements repeatedly turned into argument/question nodes.",
+        })
+        systemic_unit_ids.update(scheduling_units)
+
+    if len(meta_noise_units) >= 2:
+        suspected_systemic_patterns.append({
+            "pattern": "reviewer_reconstructor_meta_noise",
+            "side": "reviewer",
+            "units": sorted(meta_noise_units),
+            "count": len(meta_noise_units),
+            "summary": "Stage 1 blind reconstructor leaked graph/edge metadata into narrative prose, causing noise false alarms.",
+        })
+
+    if len(noise_units) >= 2 and not meta_noise_units:
+        suspected_systemic_patterns.append({
+            "pattern": "roundtrip_noise_cluster",
+            "side": "reviewer_or_generation",
+            "units": sorted(noise_units),
+            "count": len(noise_units),
+            "summary": "Multiple units flagged non_argument_noise; inspect whether reconstructor or generator introduced noise.",
+        })
+
+    for key, matched in sorted(fid_verdict_clusters.items()):
+        if len(matched) >= 2:
+            suspected_systemic_patterns.append({
+                "pattern": f"fidelity_cluster:{key}",
+                "side": "generation_or_reviewer",
+                "units": sorted(matched),
+                "count": len(matched),
+                "summary": f"Recurring fidelity finding cluster ({key}) across {len(matched)} units.",
+            })
+            systemic_unit_ids.update(matched)
+
+    for cat, matched in sorted(rt_omission_clusters.items()):
+        if len(matched) >= 2:
+            suspected_systemic_patterns.append({
+                "pattern": f"rt_omission_cluster:{cat}",
+                "side": "generation",
+                "units": sorted(matched),
+                "count": len(matched),
+                "summary": f"Recurring high/medium roundtrip omission ({cat}) across {len(matched)} units.",
+            })
+            systemic_unit_ids.update(matched)
+
+    for cat, matched in sorted(rt_distortion_clusters.items()):
+        if len(matched) >= 2:
+            suspected_systemic_patterns.append({
+                "pattern": f"rt_distortion_cluster:{cat}",
+                "side": "generation_or_reviewer",
+                "units": sorted(matched),
+                "count": len(matched),
+                "summary": f"Recurring high/medium roundtrip distortion ({cat}) across {len(matched)} units.",
+            })
+            systemic_unit_ids.update(matched)
+
+    for cause, matched in sorted(attribution_cause_clusters.items()):
+        if len(matched) >= 2:
+            suspected_systemic_patterns.append({
+                "pattern": f"attribution_cluster:{cause}",
+                "side": "attribution",
+                "units": sorted(matched),
+                "count": len(matched),
+                "summary": f"Recurring roundtrip attribution root cause ({cause}) across {len(matched)} units.",
+            })
+
+    one_off_units = [b["unit_id"] for b in blocked_units if b["unit_id"] not in systemic_unit_ids]
+
+    report = {
+        "version": "series_review_triage_v1",
+        "series_id": series_id,
+        "reviewed_count": len(per_unit),
+        "unreviewed_units": unreviewed_units,
+        "ready_for_db_count": len(ready_for_db),
+        "blocked_count": len(blocked_units),
+        "ready_for_db": ready_for_db,
+        "blocked_units": blocked_units,
+        "suspected_systemic_patterns": suspected_systemic_patterns,
+        "systemic_action_recommended": bool(suspected_systemic_patterns),
+        "one_off_units": one_off_units,
+        "units": per_unit,
+    }
+    if write_report:
+        report_path = series_dir / "review_triage.json"
+        _atomic_artifact_write(report_path, json.dumps(report, ensure_ascii=False, indent=2).encode("utf-8"))
+        report["report_path"] = str(report_path)
+    return report
 
 
 def run_phase_b(
@@ -580,12 +840,26 @@ def run_phase_b(
         if owned_conn is not None:
             owned_conn.close()
 
+    triage = series_review_triage(
+        series_id,
+        data_base_dir=data_base_dir,
+        unit_ids=unit_ids,
+        write_report=unit_ids is None,
+    )
     return {
         "phase": "b",
         "series_id": series_id,
         "series_dir": str(series_dir),
         "unit_count": len(unit_summaries),
         "units": unit_summaries,
+        "triage": {
+            "ready_for_db_count": triage["ready_for_db_count"],
+            "blocked_count": triage["blocked_count"],
+            "systemic_action_recommended": triage["systemic_action_recommended"],
+            "suspected_systemic_patterns": triage["suspected_systemic_patterns"],
+            "one_off_units": triage["one_off_units"],
+            **({"report_path": triage["report_path"]} if "report_path" in triage else {}),
+        },
     }
 
 
@@ -594,7 +868,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--series", required=True, help="Series ID, e.g. 2016-nysc-matthew-5")
     parser.add_argument("--title", default=None, help="Optional display title for the series")
     parser.add_argument("--lectures", nargs="*", type=Path, default=None, help="Optional lecture filenames identifying API items (contents are not read)")
-    parser.add_argument("--phase", choices=["segment", "a", "b", "all", "recheck"], default="a", help="Pipeline phase to run")
+    parser.add_argument("--phase", choices=["segment", "a", "b", "all", "recheck", "triage"], default="a", help="Pipeline phase to run")
     parser.add_argument("--data-base-dir", type=Path, default=DEFAULT_DATA_BASE_DIR)
     parser.add_argument("--skip-roundtrip-stage1", action="store_true", help="Skip Stage 1 blind reconstruction in Phase A")
     parser.add_argument("--offline-dir", type=Path, help="Store segmentation and API packages for an offline unit trial")
@@ -609,6 +883,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     out: dict[str, Any] = {"series_id": args.series, "phase": args.phase}
+    if args.phase == "triage":
+        out["triage"] = series_review_triage(
+            args.series,
+            data_base_dir=args.data_base_dir,
+            unit_ids=args.units,
+            write_report=args.units is None,
+        )
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
     if args.phase == "recheck":
         if not args.units:
             parser.error("--phase recheck needs --units")

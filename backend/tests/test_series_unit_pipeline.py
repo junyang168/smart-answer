@@ -341,3 +341,120 @@ def test_phase_b_parallel_workers_isolate_clients_and_serialize_db_sync(tmp_path
     assert [u["unit_id"] for u in res["units"]] == ["U01", "U02", "U03"]
     assert len(built_clients) == 3 and len({id(c) for c in built_clients}) == 3
     assert overlap == []
+    assert (tmp_path / "unit_argument_series" / "2007-matthew-24-28" / "review_triage.json").exists()
+
+
+def test_tiered_unit_is_clean_allows_low_severity_and_noise_but_blocks_high_medium():
+    clean_fid = {"total_nodes": 5, "faithful": 5, "changed": 0, "added": 0, "findings": []}
+    # Low-severity omission + noise_count=1 passes tiered gate
+    low_rt = {
+        "summary_metrics": {
+            "core_units_missing": 0,
+            "core_units_partial": 1,
+            "omission_count": 1,
+            "distortion_count": 0,
+            "noise_count": 1,
+        },
+        "core_argument_omissions": [{"omission_id": "O1", "severity": "low", "category": "minor_detail"}],
+        "stance_and_logic_distortions": [],
+        "non_argument_noise": [{"noise_id": "N1", "reason": "边方向技术说明"}],
+    }
+    ok, reasons = P.unit_is_clean(clean_fid, low_rt)
+    assert ok is True and reasons == []
+
+    # Medium omission blocks
+    med_rt = {
+        **low_rt,
+        "core_argument_omissions": [{"omission_id": "O1", "severity": "medium", "category": "missing_warrant"}],
+    }
+    ok2, reasons2 = P.unit_is_clean(clean_fid, med_rt)
+    assert ok2 is False and any("high/medium omissions=1" in r for r in reasons2)
+
+    # High distortion blocks
+    high_dist = {
+        **low_rt,
+        "core_argument_omissions": [],
+        "stance_and_logic_distortions": [{"distortion_id": "D1", "severity": "high", "category": "stance_flip"}],
+    }
+    ok3, reasons3 = P.unit_is_clean(clean_fid, high_dist)
+    assert ok3 is False and any("high/medium distortions=1" in r for r in reasons3)
+
+    # Core unit missing blocks even without detailed omission list
+    missing_rt = {
+        "summary_metrics": {"core_units_missing": 1, "omission_count": 0, "distortion_count": 0},
+        "core_argument_omissions": [],
+        "stance_and_logic_distortions": [],
+    }
+    ok4, reasons4 = P.unit_is_clean(clean_fid, missing_rt)
+    assert ok4 is False and any("core_units_missing=1" in r for r in reasons4)
+
+
+def test_series_review_triage_separates_systemic_patterns_from_one_offs_and_cli(tmp_path):
+    units_root = tmp_path / "unit_argument_series" / "demo-series" / "units"
+    # U01: clean except reconstructor meta-noise
+    # U02: clean except reconstructor meta-noise (2 units -> reviewer_reconstructor_meta_noise)
+    # U03: blocked by Fidelity scheduling question + scheduling cue
+    # U04: blocked by Fidelity scheduling question (2 units -> generation_scheduling_as_node + fidelity_cluster)
+    # U05: blocked by one-off high distortion
+    fixtures = {
+        "U01": (
+            {"total_nodes": 3, "faithful": 3, "changed": 0, "added": 0, "findings": []},
+            {
+                "summary_metrics": {"core_units_missing": 0, "noise_count": 1},
+                "core_argument_omissions": [],
+                "stance_and_logic_distortions": [],
+                "non_argument_noise": [{"reason": "输入图边方向相反"}],
+            },
+        ),
+        "U02": (
+            {"total_nodes": 3, "faithful": 3, "changed": 0, "added": 0, "findings": []},
+            {
+                "summary_metrics": {"core_units_missing": 0, "noise_count": 1},
+                "core_argument_omissions": [],
+                "stance_and_logic_distortions": [],
+                "non_argument_noise": [{"reason": "本模块节点无显式连边"}],
+            },
+        ),
+        "U03": (
+            {
+                "total_nodes": 3, "faithful": 2, "changed": 0, "added": 1,
+                "findings": [{"id": "Q1", "kind": "Question", "verdict": "added", "reason": "场务进度预告：明天再谈"}],
+            },
+            {"summary_metrics": {"core_units_missing": 0}, "core_argument_omissions": [], "stance_and_logic_distortions": []},
+        ),
+        "U04": (
+            {
+                "total_nodes": 3, "faithful": 2, "changed": 0, "added": 1,
+                "findings": [{"id": "Q1", "kind": "Question", "verdict": "added", "reason": "这段先不讲，等一下再串起来"}],
+            },
+            {"summary_metrics": {"core_units_missing": 0}, "core_argument_omissions": [], "stance_and_logic_distortions": []},
+        ),
+        "U05": (
+            {"total_nodes": 3, "faithful": 3, "changed": 0, "added": 0, "findings": []},
+            {
+                "summary_metrics": {"core_units_missing": 0, "distortion_count": 1},
+                "core_argument_omissions": [],
+                "stance_and_logic_distortions": [{"distortion_id": "D1", "severity": "high", "category": "scope_shift"}],
+            },
+        ),
+    }
+    for uid, (fid, rt) in fixtures.items():
+        u = units_root / uid
+        u.mkdir(parents=True)
+        (u / "fidelity_summary.json").write_text(json.dumps(fid, ensure_ascii=False), encoding="utf-8")
+        (u / "roundtrip_diff.json").write_text(json.dumps(rt, ensure_ascii=False), encoding="utf-8")
+
+    report = P.series_review_triage("demo-series", data_base_dir=tmp_path)
+    assert report["ready_for_db"] == ["U01", "U02"]
+    assert [b["unit_id"] for b in report["blocked_units"]] == ["U03", "U04", "U05"]
+    patterns = {p["pattern"]: p for p in report["suspected_systemic_patterns"]}
+    assert "generation_scheduling_as_node" in patterns
+    assert patterns["generation_scheduling_as_node"]["units"] == ["U03", "U04"]
+    assert "reviewer_reconstructor_meta_noise" in patterns
+    assert patterns["reviewer_reconstructor_meta_noise"]["units"] == ["U01", "U02"]
+    assert report["one_off_units"] == ["U05"]
+    assert report["systemic_action_recommended"] is True
+    assert (tmp_path / "unit_argument_series" / "demo-series" / "review_triage.json").exists()
+
+    # CLI --phase triage returns 0
+    assert P.main(["--series", "demo-series", "--phase", "triage", "--data-base-dir", str(tmp_path)]) == 0
