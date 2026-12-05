@@ -550,6 +550,8 @@ class DepthOfFaithAudioUploadResponse(BaseModel):
 
 class SermonSeries(BaseModel):
     id: str
+    group: Optional[str] = None
+    independent_lectures: Optional[bool] = None
     title: Optional[str] = None
     summary: Optional[str] = None
     topics: Optional[str] = None

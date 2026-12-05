@@ -92,6 +92,8 @@ export interface Sermon {
 // ✅ 新增：定義講道系列的類型
 export interface SermonSeries {
   id: string; // URL友好的ID，例如 "gospel-basics"
+  group?: string; // 頂層書卷或大範圍主題分組
+  independent_lectures?: boolean; // 是否為各講獨立的合集（不做跨講切分）
   title: string;
   summary: string;
   topics?: string[] | string; // 主題列表，允許逗號分隔字串或字串陣列
