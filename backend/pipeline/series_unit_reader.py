@@ -322,6 +322,7 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
                     "approved_count": approved,
                     "has_run": True,
                     "status": status,
+                    "slides_pipeline": _safe_slides_status(data_base_dir, folder.name),
                 }
             )
 
@@ -353,6 +354,8 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
         norm_cid = _norm_series_key(cid)
         group = str(entry.get("group") or "").strip() or "其他"
         indep = bool(entry.get("independent_lectures"))
+        excluded = bool(entry.get("argument_excluded"))
+        excluded_reason = str(entry.get("argument_excluded_reason") or "")
         matched = staged_by_norm_title.get(norm_cid)
         if matched is not None:
             matched_ids.add(matched["id"])
@@ -362,6 +365,8 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
                     "group": group,
                     "catalog_id": cid,
                     "independent_lectures": indep,
+                    "argument_excluded": excluded,
+                    **({"argument_excluded_reason": excluded_reason} if excluded_reason else {}),
                 }
             )
         else:
@@ -379,15 +384,27 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
                     "loaded_count": 0,
                     "approved_count": 0,
                     "has_run": False,
-                    "status": "pending",
+                    "status": "excluded" if excluded else "pending",
                     "independent_lectures": indep,
+                    "argument_excluded": excluded,
+                    **({"argument_excluded_reason": excluded_reason} if excluded_reason else {}),
+                    "slides_pipeline": None,
                 }
             )
 
     for row in staged_rows:
         if row["id"] not in matched_ids:
-            out.append({**row, "group": "其他", "independent_lectures": False})
+            out.append({**row, "group": "其他", "independent_lectures": False, "argument_excluded": False})
     return out
+
+
+def _safe_slides_status(data_base_dir: Path, series_id: str) -> dict[str, Any] | None:
+    try:
+        from backend.pipeline.series_slides_automatic import series_slides_status
+
+        return series_slides_status(Path(data_base_dir), series_id)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
@@ -488,6 +505,7 @@ def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
         "series_argument": _series_argument(folder, labels),
         "theme_arguments": [x for x in (_series_argument(folder, labels, theme=d.name)
                                         for d in sorted((folder / "themes").glob("*/")) if d.is_dir()) if x],
+        "slides_pipeline": _safe_slides_status(data_base_dir, series_id),
     }
 
 

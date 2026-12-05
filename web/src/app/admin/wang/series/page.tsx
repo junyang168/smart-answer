@@ -3,6 +3,16 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
+type SlidesPipelineSummary = {
+  status: "not_approved" | "queued" | "running" | "completed" | "stage_blocked" | "needs_attention" | "published";
+  unit_count: number;
+  passed_count?: number;
+  staged_count: number;
+  published_count: number;
+  stage_blocked_count: number;
+  needs_attention_count: number;
+};
+
 type SeriesItem = {
   id: string;
   catalog_id?: string;
@@ -15,37 +25,93 @@ type SeriesItem = {
   loaded_count?: number;
   approved_count: number;
   has_run?: boolean;
-  status?: "loaded" | "in_progress" | "pending";
+  status?: "loaded" | "in_progress" | "pending" | "excluded";
   independent_lectures?: boolean;
+  argument_excluded?: boolean;
+  argument_excluded_reason?: string;
+  slides_pipeline?: SlidesPipelineSummary | null;
 };
 
 type GroupBucket = {
   name: string;
   items: SeriesItem[];
+  activeSeries: number;
   lectureCount: number;
+  activeLectures: number;
   loadedSeries: number;
   inProgressSeries: number;
   pendingSeries: number;
+  excludedSeries: number;
   loadedLectures: number;
   inProgressLectures: number;
 };
 
-function deriveStatus(s: SeriesItem): "loaded" | "in_progress" | "pending" {
+function deriveStatus(s: SeriesItem): "loaded" | "in_progress" | "pending" | "excluded" {
   if (s.status) return s.status;
+  if (s.argument_excluded) return "excluded";
   if (s.unit_count > 0 && (s.loaded_count ?? 0) >= s.unit_count) return "loaded";
   if (s.has_run !== false && (s.unit_count > 0 || s.ready_count > 0 || (s.loaded_count ?? 0) > 0)) return "in_progress";
   return "pending";
+}
+
+function slidesBadge(sp?: SlidesPipelineSummary | null) {
+  if (!sp) return null;
+  if (sp.status === "published") {
+    return (
+      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+        PPT 已發布 {sp.published_count}/{sp.unit_count}
+      </span>
+    );
+  }
+  if (sp.status === "completed") {
+    return (
+      <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-medium text-teal-700">
+        PPT 已進預覽 {sp.staged_count}/{sp.unit_count}
+      </span>
+    );
+  }
+  if (sp.status === "running") {
+    return (
+      <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+        PPT 生成中 {sp.passed_count ?? sp.staged_count}/{sp.unit_count}
+      </span>
+    );
+  }
+  if (sp.status === "queued") {
+    return (
+      <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-700">
+        PPT 已排隊
+      </span>
+    );
+  }
+  if (sp.status === "stage_blocked") {
+    return (
+      <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-900">
+        PPT 待補檔 {sp.stage_blocked_count}
+      </span>
+    );
+  }
+  if (sp.status === "needs_attention") {
+    return (
+      <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-700">
+        PPT 需處理 {sp.needs_attention_count}
+      </span>
+    );
+  }
+  return <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-500">PPT 待核准</span>;
 }
 
 function StatusPills({
   loaded,
   inProgress,
   pending,
+  excluded = 0,
   unitLabel = "系列",
 }: {
   loaded: number;
   inProgress: number;
   pending: number;
+  excluded?: number;
   unitLabel?: string;
 }) {
   return (
@@ -61,6 +127,11 @@ function StatusPills({
       <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-600">
         待生成 {pending}
       </span>
+      {excluded > 0 ? (
+        <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-stone-500">
+          已排除 {excluded}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -106,12 +177,19 @@ export default function SeriesListPage() {
       let loadedSeries = 0;
       let inProgressSeries = 0;
       let pendingSeries = 0;
+      let excludedSeries = 0;
       let loadedLectures = 0;
       let inProgressLectures = 0;
       let lectureCount = 0;
+      let activeLectures = 0;
       for (const s of list) {
         const st = deriveStatus(s);
         lectureCount += s.lecture_count;
+        if (st === "excluded") {
+          excludedSeries += 1;
+          continue;
+        }
+        activeLectures += s.lecture_count;
         if (st === "loaded") {
           loadedSeries += 1;
           loadedLectures += s.lecture_count;
@@ -125,10 +203,13 @@ export default function SeriesListPage() {
       return {
         name,
         items: list,
+        activeSeries: list.length - excludedSeries,
         lectureCount,
+        activeLectures,
         loadedSeries,
         inProgressSeries,
         pendingSeries,
+        excludedSeries,
         loadedLectures,
         inProgressLectures,
       };
@@ -139,16 +220,21 @@ export default function SeriesListPage() {
     let loadedSeries = 0;
     let inProgressSeries = 0;
     let pendingSeries = 0;
+    let excludedSeries = 0;
     let loadedLectures = 0;
     let inProgressLectures = 0;
-    let totalLectures = 0;
+    let activeLectures = 0;
     let totalUnits = 0;
     let loadedUnits = 0;
     for (const s of items || []) {
       const st = deriveStatus(s);
-      totalLectures += s.lecture_count;
       totalUnits += s.unit_count;
       loadedUnits += s.loaded_count ?? 0;
+      if (st === "excluded") {
+        excludedSeries += 1;
+        continue;
+      }
+      activeLectures += s.lecture_count;
       if (st === "loaded") {
         loadedSeries += 1;
         loadedLectures += s.lecture_count;
@@ -160,13 +246,14 @@ export default function SeriesListPage() {
       }
     }
     return {
-      totalSeries: (items || []).length,
+      activeSeries: (items || []).length - excludedSeries,
       loadedSeries,
       inProgressSeries,
       pendingSeries,
+      excludedSeries,
       loadedLectures,
       inProgressLectures,
-      totalLectures,
+      activeLectures,
       totalUnits,
       loadedUnits,
     };
@@ -208,9 +295,9 @@ export default function SeriesListPage() {
             <div className="flex flex-wrap items-baseline justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
-                  全部 {totals.totalSeries} 個系列
+                  目標 {totals.activeSeries} 個系列
                   <span className="ml-2 font-mono text-sm font-normal text-slate-500">
-                    {totals.loadedLectures} / {totals.totalLectures} 講已入庫 · {totals.loadedUnits} 個單元在庫
+                    {totals.loadedLectures} / {totals.activeLectures} 講已入庫 · {totals.loadedUnits} 個單元在庫
                   </span>
                 </h2>
               </div>
@@ -218,12 +305,13 @@ export default function SeriesListPage() {
                 loaded={totals.loadedSeries}
                 inProgress={totals.inProgressSeries}
                 pending={totals.pendingSeries}
+                excluded={totals.excludedSeries}
               />
             </div>
             <ProgressBar
               loaded={totals.loadedLectures}
               inProgress={totals.inProgressLectures}
-              total={totals.totalLectures}
+              total={totals.activeLectures}
             />
 
             {groups.length > 1 ? (
@@ -261,7 +349,7 @@ export default function SeriesListPage() {
                           selectedGroup === g.name ? "text-slate-300" : "text-slate-500"
                         }`}
                       >
-                        {g.loadedSeries}/{g.items.length}
+                        {g.loadedSeries}/{g.activeSeries}
                       </span>
                     </button>
                   ))}
@@ -300,19 +388,20 @@ export default function SeriesListPage() {
                         </span>
                         <span className="text-base font-bold text-slate-900">{group.name}</span>
                         <span className="font-mono text-xs text-slate-500">
-                          {group.items.length} 個系列 · {group.loadedLectures}/{group.lectureCount} 講已入庫
+                          {group.activeSeries} 個系列 · {group.loadedLectures}/{group.activeLectures} 講已入庫
                         </span>
                       </span>
                       <StatusPills
                         loaded={group.loadedSeries}
                         inProgress={group.inProgressSeries}
                         pending={group.pendingSeries}
+                        excluded={group.excludedSeries}
                       />
                     </div>
                     <ProgressBar
                       loaded={group.loadedLectures}
                       inProgress={group.inProgressLectures}
-                      total={group.lectureCount}
+                      total={group.activeLectures}
                     />
                   </button>
 
@@ -331,6 +420,10 @@ export default function SeriesListPage() {
                                 ? `${s.loaded_count} / ${s.unit_count} 單元已入庫`
                                 : `${s.ready_count} / ${s.unit_count} 單元已生成`}
                             </span>
+                          ) : st === "excluded" ? (
+                            <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs text-stone-500">
+                              已排除（內容重複）
+                            </span>
                           ) : (
                             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-500">
                               待生成
@@ -348,15 +441,20 @@ export default function SeriesListPage() {
                                   </span>
                                 ) : null}
                               </span>
-                              {badge}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {badge}
+                                {slidesBadge(s.slides_pipeline)}
+                              </div>
                             </div>
                             <p className="mt-1 text-xs text-slate-500">
                               共 {s.lecture_count} 講
                               {s.has_run !== false && s.unit_count > 0
                                 ? ` · ${s.unit_count} 個邏輯單元 · 已入庫 ${s.loaded_count ?? 0} 個`
-                                : s.subtitle
-                                  ? ` · ${s.subtitle}`
-                                  : ""}
+                                : s.argument_excluded_reason
+                                  ? ` · ${s.argument_excluded_reason}`
+                                  : s.subtitle
+                                    ? ` · ${s.subtitle}`
+                                    : ""}
                               {s.approved_count > 0 ? ` · 已人工通過 ${s.approved_count} 個` : ""}
                             </p>
                           </>
@@ -373,7 +471,9 @@ export default function SeriesListPage() {
                                 {inner}
                               </Link>
                             ) : (
-                              <div className="py-3.5 pl-9 pr-5 opacity-80">{inner}</div>
+                              <div className={`py-3.5 pl-9 pr-5 ${st === "excluded" ? "opacity-55" : "opacity-80"}`}>
+                                {inner}
+                              </div>
                             )}
                           </li>
                         );

@@ -142,6 +142,30 @@ def test_final_upload_download_and_email_use_same_onedrive_file(ready, cloud, mo
     content = BytesIO(); deck.save(content); data = content.getvalue()
     draft = tmp_path / "generated.pptx"; draft.write_bytes(b"initial auto generated")
     first = cloud.publish_generated(service_day(day), draft)
+    # Model a LaunchAgent read that fails on a cloud-only file unless the
+    # current thread explicitly opts in to downloading it.
+    class FileProviderPolicy:
+        current = 1
+
+        def getiopolicy_np(self, iotype, scope):
+            assert (iotype, scope) == (3, 1)
+            return self.current
+
+        def setiopolicy_np(self, iotype, scope, policy):
+            assert (iotype, scope) == (3, 1)
+            self.current = policy
+            return 0
+
+    policy = FileProviderPolicy()
+    monkeypatch.setattr(presenter, "_DARWIN_IO", policy)
+    read_bytes = Path.read_bytes
+
+    def read_cloud_only(path):
+        if path == first and policy.current != 2:
+            raise OSError(errno.EDEADLK, "OneDrive download disallowed")
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_cloud_only)
     publish_final = presenter.OneDrivePpts.publish_final
     def publish_from_local(storage, date_value, source):
         assert not source.is_relative_to(cloud.root)
@@ -159,16 +183,67 @@ def test_final_upload_download_and_email_use_same_onedrive_file(ready, cloud, mo
     monkeypatch.setattr(presenter.time, "sleep", lambda _: None)
     app = FastAPI()
     app.include_router(sunday_service_router)
-    response = TestClient(app).post(f"/admin/sunday-services/{day}/ppt/final", files={"file": ("final.pptx", data)})
+    client = TestClient(app)
+    monkeypatch.setattr(sunday_service_email, "_load_services", lambda: [agent.repository.services[day]])
+    monkeypatch.setattr(sunday_service_email, "_load_workers", lambda: [])
+    monkeypatch.setattr(sunday_service_email, "_build_congregation_email_html", lambda _: "<p>test</p>")
+    monkeypatch.setattr(sunday_service_email, "build_sunday_service_email_bodies", lambda _: ("test", "<p>test</p>"))
+    monkeypatch.setattr(sunday_service_email, "_collect_recipient_emails", lambda _: ["worker@example.org"])
+    monkeypatch.setattr(sunday_service_email, "load_notification_recipients", lambda _: [])
+    monkeypatch.setattr(sunday_service_email, "EMAIL_PRODUCTION", True)
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.org")
+    monkeypatch.setenv("SMTP_USE_TLS", "false")
+    monkeypatch.delenv("SMTP_USERNAME", raising=False)
+    monkeypatch.setenv("SUNDAY_SERVICE_SENDER", "sender@example.org")
+    messages = []
+
+    class FakeSMTP:
+        def __init__(self, host, port):
+            assert host == "smtp.example.org"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info):
+            pass
+
+        def ehlo(self):
+            pass
+
+        def send_message(self, message, *, to_addrs):
+            messages.append(message)
+
+    monkeypatch.setattr(sunday_service_email.smtplib, "SMTP", FakeSMTP)
+    endpoint = f"/admin/sunday-services/{day}"
+    assert client.post(f"{endpoint}/email").status_code == 400
+    assert messages == []
+
+    response = client.post(f"{endpoint}/ppt/final", files={"file": ("final.pptx", data)})
     assert response.status_code == 200 and len(attempts) >= 2
+    assert response.json()["finalPptFilename"] == first.name
     assert response.json()["emailBodyHtml"] == (saved_body or "<p>test</p>")
+    assert policy.current == 1
     target = service.get_final_sunday_service_ppt(day)
     assert target.parent == cloud.folder(service_day(day))
     assert target == first
     assert list(target.parent.iterdir()) == [target]
-    assert target.read_bytes() == data
-    assert sunday_service_email._resolve_ppt_path(agent.repository.services[day]) == target
+    assert read_bytes(target) == data
+    archives = list(cloud.archive_folder(service_day(day), "崇拜PPT版本").iterdir())
+    assert [path.read_bytes() for path in archives] == [draft.read_bytes()]
+    assert client.get(f"{endpoint}/ppt/final").content == data
+
+    repeated = client.post(f"{endpoint}/ppt/final", files={"file": ("final.pptx", data)})
+    assert repeated.status_code == 200, repeated.text
+    assert list(cloud.archive_folder(service_day(day), "崇拜PPT版本").iterdir()) == archives
+
+    response = client.post(f"{endpoint}/email")
+    assert response.status_code == 200, response.text
+    assert len(messages) == 1
+    attachment, = messages[0].iter_attachments()
+    assert attachment.get_payload(decode=True) == data
+    assert policy.current == 1
     assert not (tmp_path / "old-local").exists()
+
 
 
 def test_website_generation_returns_onedrive_path_without_leaving_old_local_output(ready, cloud, monkeypatch, tmp_path):

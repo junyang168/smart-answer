@@ -46,6 +46,12 @@ PRESERVED_MATTHEW_IDS: set[str] = {
     "马太福音 24-28 释经",
 }
 
+EXCLUDED_DUPLICATE_MATTHEW_IDS: set[str] = {
+    "2023年 NYSC 專題：馬太福音書釋經",
+    "馬太福音24 章 釋經",
+    "Ruxin 馬太福音釋經",
+}
+
 SIMPLE_GROUP_MAP: dict[str, tuple[str, bool]] = {
     "2011 NYSC 專題：馬太福音釋經（二）": ("馬太福音", False),
     "2012 NYSC 專題：馬太福音釋經（三）": ("馬太福音", False),
@@ -365,6 +371,9 @@ def reorganize_series(
             cloned["group"] = group
             if indep:
                 cloned["independent_lectures"] = True
+            if nid in EXCLUDED_DUPLICATE_MATTHEW_IDS:
+                cloned["argument_excluded"] = True
+                cloned["argument_excluded_reason"] = "與已入庫馬太福音系列內容重複"
             out.append(cloned)
 
     # 2. Split coarse series.

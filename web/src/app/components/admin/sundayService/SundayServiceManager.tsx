@@ -936,9 +936,9 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
     setFeedback(null);
     setError(null);
     try {
-      await uploadFinalSundayServicePpt(targetDate, file);
+      const uploaded = await uploadFinalSundayServicePpt(targetDate, file);
+      setServices((entries) => entries.map((entry) => entry.date === uploaded.date ? uploaded : entry));
       setFeedback("已上傳最終 PPT");
-      await loadServices({ preserveForm: true });
     } catch (err) {
       const message = err instanceof Error ? err.message : "上傳最終 PPT 失敗";
       setError(message);
@@ -1384,6 +1384,7 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
                   onClick={() => currentService && handleSendEmail(currentService)}
                   disabled={
                     !currentService?.finalPptFilename ||
+                    finalPptUploading ||
                     emailSending === editingDate ||
                     saving
                   }
