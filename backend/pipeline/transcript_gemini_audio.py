@@ -574,8 +574,15 @@ def align_starts(media, refined, folder, aligner, word_starts):
 
         for recovery in (False, True):
             pending = {f"p{i}" for i, entry in enumerate(starts, 1) if entry is None}
+            if not recovery:
+                pending = {
+                    pid for pid in pending
+                    if (lambda row: row["end_ms"] - min(row["start_ms"], row["prior_start_ms"] if row.get("prior_start_ms") is not None else row["start_ms"]) <= 175000)(
+                        record["paragraphs"][int(pid[1:]) - 1]
+                    )
+                }
             if not pending:
-                break
+                continue
             evidence = source / ("opening-recovery" if recovery else "context")
             prepare({"source": source}, evidence, owned_ids=pending, opening_recovery=recovery)
             alignment_worker(aligner, evidence)
