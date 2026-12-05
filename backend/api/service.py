@@ -2034,7 +2034,7 @@ def upload_final_sunday_service_ppt(date: str, file: UploadFile) -> SundayServic
             else:
                 temp_path.replace(output_path)
     except OSError as exc:
-        logging.getLogger(__name__).warning("Final Sunday PPT upload failed for %s at %s: %s", date, stage, exc)
+        logging.getLogger(__name__).warning("Final Sunday PPT upload failed for %s at %s: %s", date, stage, exc, exc_info=True)
         if cloud and stage == "publish_final":
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="OneDrive 暫時無法儲存最終 PPT，請保留原檔並稍後重試。") from exc
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail="伺服器無法儲存上傳的 PPT，請稍後重試。") from exc
