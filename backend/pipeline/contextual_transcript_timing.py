@@ -69,7 +69,7 @@ def prepare(sources:dict[str,Path],out:Path,*,owned_ids=None,opening_recovery=Fa
                     return lo,hi
                 lo,hi=bounds()
                 if opening_recovery:
-                    hi=min(hi,candidate_bounds(rows[a])[0]+25000)
+                    hi=min(hi,candidate_bounds(rows[a])[0]+25000,lo+180000)
                 while hi-lo>180000 and (left<a or right>b):
                     if right>b:right-=1
                     elif left<a:left+=1
