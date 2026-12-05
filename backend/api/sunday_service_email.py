@@ -332,7 +332,9 @@ def send_sunday_service_email(
     message.set_content(text_body)
     message.add_alternative(html_body, subtype="html")
 
-    ppt_bytes = ppt_path.read_bytes()
+    from backend.sunday_presenter import read_ppt_bytes
+
+    ppt_bytes = read_ppt_bytes(ppt_path)
     message.add_attachment(
         ppt_bytes,
         maintype="application",

@@ -3,6 +3,8 @@
 OneDrive's Mac sync client uploads these files; a successful filesystem write
 does not prove that the cloud copy is available yet.
 """
+from contextlib import contextmanager
+from ctypes import CDLL, get_errno
 from dataclasses import dataclass
 from hashlib import sha256
 from datetime import date, datetime, timedelta
@@ -14,6 +16,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import sys
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
@@ -28,18 +31,52 @@ class PptPublicationPending(RuntimeError):
         self.draft_path = draft_path
 
 
+# Darwin constants from <sys/resource.h>. LaunchAgents can inherit a policy
+# that returns EDEADLK every time a cloud-only file is opened.
+_MATERIALIZE_DATALESS_FILES = 3
+_IOPOL_SCOPE_THREAD = 1
+_MATERIALIZE_ON = 2
+_DARWIN_IO = CDLL(None, use_errno=True) if sys.platform == "darwin" else None
+
+
+@contextmanager
+def _allow_file_provider_downloads():
+    if _DARWIN_IO is None:
+        yield
+        return
+
+    iotype = _MATERIALIZE_DATALESS_FILES
+    scope = _IOPOL_SCOPE_THREAD
+    previous = _DARWIN_IO.getiopolicy_np(iotype, scope)
+    if previous < 0:
+        error = get_errno()
+        raise OSError(error, os.strerror(error))
+    if previous == _MATERIALIZE_ON:
+        yield
+        return
+
+    if _DARWIN_IO.setiopolicy_np(iotype, scope, _MATERIALIZE_ON) != 0:
+        error = get_errno()
+        raise OSError(error, os.strerror(error))
+    try:
+        yield
+    finally:
+        _DARWIN_IO.setiopolicy_np(iotype, scope, previous)
+
+
 def _file_provider_retry(action):
-    """Retry only transient macOS File Provider errors, with a fixed bound."""
-    for attempt, delay in enumerate((.25, .75, 1.5, 0)):
-        try:
-            return action()
-        except OSError as exc:
-            if exc.errno not in {errno.EDEADLK, errno.EAGAIN, errno.EBUSY} or attempt == 3:
-                raise
-            time.sleep(delay)
+    """Retry transient macOS File Provider errors, with a fixed bound."""
+    with _allow_file_provider_downloads():
+        for attempt, delay in enumerate((.25, .75, 1.5, 0)):
+            try:
+                return action()
+            except OSError as exc:
+                if exc.errno not in {errno.EDEADLK, errno.EAGAIN, errno.EBUSY} or attempt == 3:
+                    raise
+                time.sleep(delay)
 
 
-def _read_bytes(path):
+def read_ppt_bytes(path: Path) -> bytes:
     return _file_provider_retry(path.read_bytes)
 
 
@@ -136,9 +173,9 @@ class OneDrivePpts:
     def _copy(source: Path, target: Path) -> Path:
         if target.is_symlink():
             raise ValueError("PPT 不可使用符號連結")
-        if target.exists() and sha256(_read_bytes(source)).digest() == sha256(_read_bytes(target)).digest():
+        if target.exists() and sha256(read_ppt_bytes(source)).digest() == sha256(read_ppt_bytes(target)).digest():
             return target
-        content = _read_bytes(source)
+        content = read_ppt_bytes(source)
         digest = sha256(content).digest()
 
         def copy_once():
@@ -157,7 +194,7 @@ class OneDrivePpts:
         return target
 
     def _archive(self, day: date, source: Path) -> Path:
-        digest = sha256(_read_bytes(source)).hexdigest()
+        digest = sha256(read_ppt_bytes(source)).hexdigest()
         return self._copy(source, self.archive_folder(day, "崇拜PPT版本") / f"{digest}-{source.name}")
 
     def _retire_legacy_generated(self, day: date) -> None:
@@ -183,30 +220,31 @@ class OneDrivePpts:
         state_path = self._state_path(day)
         state = json.loads(state_path.read_text()) if state_path.exists() else {}
         owned = (state.get("kind") == "generated" and target.exists() and
-                 state.get("sha256") == sha256(_read_bytes(target)).hexdigest())
+                 state.get("sha256") == sha256(read_ppt_bytes(target)).hexdigest())
         if target.exists() and not owned:
             # Still allow a new draft to be downloaded, without replacing the
             # human revision used for presentation, final download and email.
             result = self._archive(day, source)
         else:
             result = self._copy(source, target)
-            self._save_state(state_path, {"kind": "generated", "sha256": sha256(_read_bytes(source)).hexdigest()})
+            self._save_state(state_path, {"kind": "generated", "sha256": sha256(read_ppt_bytes(source)).hexdigest()})
         self._retire_legacy_generated(day)
         return result
 
     @sunday_write
     def publish_final(self, day: date, source: Path) -> Path:
-        target = self.generated(day)
-        target.parent.mkdir(exist_ok=True)
-        if target.exists() and _read_bytes(target) != _read_bytes(source):
-            self._archive(day, target)
-        # Persist manual ownership first: even an identical-byte upload must
-        # prevent a later background render from replacing the approved file.
-        state_path = self._state_path(day)
-        self._save_state(state_path, {"kind": "final"})
-        self._copy(source, target)
-        self._retire_legacy_generated(day)
-        return target
+        with _allow_file_provider_downloads():
+            target = self.generated(day)
+            target.parent.mkdir(exist_ok=True)
+            if target.exists() and read_ppt_bytes(target) != read_ppt_bytes(source):
+                self._archive(day, target)
+            # Persist manual ownership first: even an identical-byte upload must
+            # prevent a later background render from replacing the approved file.
+            state_path = self._state_path(day)
+            self._save_state(state_path, {"kind": "final"})
+            self._copy(source, target)
+            self._retire_legacy_generated(day)
+            return target
 
 
 def upcoming_folder(now: datetime | None = None) -> dict:
