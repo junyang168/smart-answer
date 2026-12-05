@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import threading
 import time
 
@@ -90,11 +91,45 @@ def _load_ingest_recordings() -> dict[str, Path]:
         return {}
 
 
+def materialize_source_group(group_json: Path, assembled_dir: Path) -> Path | None:
+    """Assemble multi-part camera .MTS recordings into a single deterministic 16kHz mono .flac."""
+    spec = read_json(group_json)
+    parts = spec.get("parts") or []
+    if not parts:
+        return None
+    group_name = spec.get("group") or group_json.stem
+    target = assembled_dir / f"{group_name}.flac"
+    receipt = assembled_dir / f"{group_name}.receipt.json"
+    if target.is_file() and receipt.is_file():
+        saved = read_json(receipt)
+        if saved.get("parts") == parts and file_sha(target) == saved.get("sha256"):
+            return target
+    for part in parts:
+        p = Path(part["path"])
+        if "|" in str(p) or not p.is_file() or file_sha(p) != part["sha256"]:
+            return None
+    assembled_dir.mkdir(parents=True, exist_ok=True)
+    temp = assembled_dir / f".{group_name}.assembling.flac"
+    subprocess.run(
+        [
+            "ffmpeg", "-nostdin", "-v", "error", "-y",
+            "-i", "concat:" + "|".join(p["path"] for p in parts),
+            "-map", "0:a:0", "-ac", "1", "-ar", "16000", str(temp),
+        ],
+        check=True,
+    )
+    os.replace(temp, target)
+    save_json(receipt, {"group": group_name, "parts": parts, "sha256": file_sha(target)})
+    return target
+
+
 def resolve_sermon_media(
     data_root: Path,
     item: str,
     media_index: dict[str, Path],
     ingest_map: dict[str, Path],
+    *,
+    assembled_dir: Path | None = None,
 ) -> Path | None:
     """Locate the local media file for a sermon without touching production files."""
     tr_dir = data_root / "transcript_review" / item
@@ -102,8 +137,12 @@ def resolve_sermon_media(
         candidate = tr_dir / f"source{ext}"
         if candidate.is_file():
             return candidate
-    if item in ingest_map and ingest_map[item].is_file() and ingest_map[item].suffix.lower() in MEDIA_EXTENSIONS:
-        return ingest_map[item]
+    if item in ingest_map and ingest_map[item].is_file():
+        src = ingest_map[item]
+        if src.suffix.lower() in MEDIA_EXTENSIONS:
+            return src
+        if src.suffix.lower() == ".json" and assembled_dir is not None:
+            return materialize_source_group(src, assembled_dir)
     rec_path = tr_dir / "source-record.json"
     if rec_path.is_file():
         rec = read_json(rec_path)
@@ -138,6 +177,7 @@ def build_series_queue(
     include_ungrouped: bool = True,
     media_search_dirs: tuple[Path, ...] = DEFAULT_MEDIA_SEARCH_DIRS,
     ingest_map: dict[str, Path] | None = None,
+    assembled_dir: Path | None = None,
 ) -> list[dict]:
     """Build a series-ordered queue of non-published sermons with protection metadata."""
     sermons = read_json(data_root / "config" / "sermon.json")
@@ -178,7 +218,7 @@ def build_series_queue(
         if statuses and status not in statuses:
             continue
         item = row["item"]
-        media_path = resolve_sermon_media(data_root, item, media_index, resolved_ingest)
+        media_path = resolve_sermon_media(data_root, item, media_index, resolved_ingest, assembled_dir=assembled_dir)
         queue.append({
             "item": item,
             "slug": item_slug(item),
@@ -484,6 +524,7 @@ def main() -> None:
         statuses=set(args.statuses) if args.statuses else None,
         series_filter=set(args.series_filter) if args.series_filter else None,
         exclude_series=set(args.exclude_series) if args.exclude_series else None,
+        assembled_dir=args.out_root / "mts-assembled",
     )
     if args.limit is not None:
         queue = queue[: args.limit]
