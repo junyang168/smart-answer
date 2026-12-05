@@ -3,7 +3,7 @@
 > **讀者**：Solution architect、Developer
 > **類型**：規範
 > **狀態**：當前
-> **與代碼對齊**：未核對（設計稿，#980 實作前待負責人簽核）
+> **與代碼對齊**：2026-12-05（#980 實作並通過 C1–C8 與 K1–K5 驗收）
 > **權威範圍**：`/admin/wang/series` 系列論證層人工核准按鈕、PPT 生成隊列狀態機、`series_slides_automatic.py` 背景調度器，以及 `series_unit_slides_orchestrator.py` 的 `unit_mode` 整合。
 
 ## 目錄

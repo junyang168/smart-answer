@@ -9,11 +9,12 @@ from __future__ import annotations
 from typing import Any, Optional
 
 import psycopg
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel
 
 from backend.api.config import DATA_BASE_PATH
 from backend.pipeline import lecture_reader
+from backend.pipeline import series_slides_automatic
 from backend.pipeline import series_unit_reader
 from backend.pipeline.argument_review import database_url
 
@@ -29,6 +30,10 @@ class Ruling(BaseModel):
 class UnitRuling(BaseModel):
     verdict: str
     note: str = ""
+
+
+class ApproveSlidesRequest(BaseModel):
+    retry_failed_only: bool = False
 
 
 def _connect():
@@ -86,5 +91,26 @@ def get_series_unit(series_id: str, unit_id: str) -> dict[str, Any]:
 def post_series_unit_ruling(series_id: str, unit_id: str, ruling: UnitRuling) -> dict[str, Any]:
     try:
         return series_unit_reader.record_unit_ruling(DATA_BASE_PATH, series_id, unit_id, ruling.verdict, ruling.note)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/series/{series_id}/approve-slides")
+def post_approve_series_slides(
+    series_id: str,
+    body: ApproveSlidesRequest = ApproveSlidesRequest(),
+    x_admin_user: Optional[str] = Header(default=None, alias="x-admin-user"),
+) -> dict[str, Any]:
+    try:
+        return series_slides_automatic.approve_and_enqueue(
+            DATA_BASE_PATH,
+            series_id,
+            approved_by=x_admin_user or "admin",
+            retry_failed_only=body.retry_failed_only,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except series_slides_automatic.SeriesNotReadyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

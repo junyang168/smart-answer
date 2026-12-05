@@ -310,9 +310,19 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
                 "ready_count": ready,
                 "loaded_count": loaded,
                 "approved_count": approved,
+                "slides_pipeline": _safe_slides_status(data_base_dir, folder.name),
             }
         )
     return out
+
+
+def _safe_slides_status(data_base_dir: Path, series_id: str) -> dict[str, Any] | None:
+    try:
+        from backend.pipeline.series_slides_automatic import series_slides_status
+
+        return series_slides_status(Path(data_base_dir), series_id)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
@@ -413,6 +423,7 @@ def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
         "series_argument": _series_argument(folder, labels),
         "theme_arguments": [x for x in (_series_argument(folder, labels, theme=d.name)
                                         for d in sorted((folder / "themes").glob("*/")) if d.is_dir()) if x],
+        "slides_pipeline": _safe_slides_status(data_base_dir, series_id),
     }
 
 
