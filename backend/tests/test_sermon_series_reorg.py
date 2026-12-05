@@ -51,3 +51,41 @@ def test_reorganize_apply_writes_backup_and_is_atomic(tmp_path: Path):
     updated = json.loads((cfg / "sermon_series.json").read_text(encoding="utf-8"))
     assert [e["group"] for e in updated] == ["專題講論", "問答與雜題"]
     assert updated[1]["independent_lectures"] is True
+
+
+def test_series_unit_reader_merges_catalog_groups_and_pending_series(tmp_path: Path, monkeypatch):
+    from backend.pipeline import series_unit_reader as reader
+
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    (cfg / "sermon_series.json").write_text(
+        json.dumps([
+            {"id": "2011 NYSC 專題：馬太福音釋經（二）", "group": "馬太福音", "title": "登山寶訓", "sermons": ["a", "b"]},
+            {"id": "Ruxin 問答", "group": "問答與雜題", "title": "問答", "sermons": ["q1", "q2", "q3"], "independent_lectures": True},
+        ], ensure_ascii=False),
+        encoding="utf-8",
+    )
+    seg_dir = tmp_path / "unit_argument_series" / "2011-nysc-matthew-2"
+    (seg_dir / "units" / "U01").mkdir(parents=True)
+    (seg_dir / "segmentation.json").write_text(
+        json.dumps({
+            "series": "2011 NYSC 專題：馬太福音釋經（二）",
+            "sources": [{"lecture": "L1"}, {"lecture": "L2"}],
+            "units": [{"unit_id": "U01"}],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (seg_dir / "units" / "U01" / "unit-argument.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(reader, "_loaded_unit_keys", lambda series_id=None: {("2011-nysc-matthew-2", "U01")})
+
+    rows = reader.list_series(tmp_path)
+    assert len(rows) == 2
+    assert rows[0]["id"] == "2011-nysc-matthew-2"
+    assert rows[0]["group"] == "馬太福音"
+    assert rows[0]["status"] == "loaded"
+    assert rows[0]["has_run"] is True
+    assert rows[1]["group"] == "問答與雜題"
+    assert rows[1]["status"] == "pending"
+    assert rows[1]["has_run"] is False
+    assert rows[1]["lecture_count"] == 3
+    assert rows[1]["independent_lectures"] is True

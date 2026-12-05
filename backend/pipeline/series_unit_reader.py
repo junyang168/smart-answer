@@ -285,33 +285,108 @@ def _read_unit_from_db(series_id: str, unit_id: str) -> Optional[dict[str, Any]]
     }
 
 
+def _norm_series_key(text: str) -> str:
+    return (text or "").strip("\u200b ")
+
+
 def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
     root = _series_root(data_base_dir)
-    if not root.exists():
-        return []
     loaded_keys = _loaded_unit_keys()
+    staged_rows: list[dict[str, Any]] = []
+    if root.exists():
+        for folder in sorted(root.iterdir()):
+            seg_file = folder / "segmentation.json"
+            if not folder.is_dir() or not seg_file.exists():
+                continue
+            seg = json.loads(seg_file.read_text(encoding="utf-8"))
+            units = seg.get("units", [])
+            ready = sum(1 for u in units if (folder / "units" / u["unit_id"] / "unit-argument.json").exists())
+            loaded = sum(1 for u in units if (folder.name, u["unit_id"]) in loaded_keys)
+            rulings = _latest_rulings(data_base_dir, folder.name)
+            approved = sum(1 for r in rulings.values() if r.get("verdict") == "approved")
+            unit_count = len(units)
+            if unit_count > 0 and loaded >= unit_count:
+                status = "loaded"
+            elif ready > 0 or loaded > 0 or unit_count > 0:
+                status = "in_progress"
+            else:
+                status = "pending"
+            staged_rows.append(
+                {
+                    "id": folder.name,
+                    "title": seg.get("series") or folder.name,
+                    "lecture_count": len(seg.get("sources", [])),
+                    "unit_count": unit_count,
+                    "ready_count": ready,
+                    "loaded_count": loaded,
+                    "approved_count": approved,
+                    "has_run": True,
+                    "status": status,
+                }
+            )
+
+    catalog_path = Path(data_base_dir) / "config" / "sermon_series.json"
+    if not catalog_path.exists():
+        return staged_rows
+
+    try:
+        catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    except Exception:
+        return staged_rows
+
+    # Match staged unit_argument_series folders to catalog entries via title/prefix/presets.
+    from backend.pipeline.series_unit_pipeline import SERIES_PRESETS
+
+    staged_by_norm_title: dict[str, dict[str, Any]] = {}
+    for row in staged_rows:
+        staged_by_norm_title[_norm_series_key(row["title"])] = row
+        staged_by_norm_title[_norm_series_key(row["id"])] = row
+        preset = SERIES_PRESETS.get(row["id"], {})
+        for key in ("prefix", "title"):
+            if preset.get(key):
+                staged_by_norm_title[_norm_series_key(preset[key])] = row
+
     out: list[dict[str, Any]] = []
-    for folder in sorted(root.iterdir()):
-        seg_file = folder / "segmentation.json"
-        if not folder.is_dir() or not seg_file.exists():
-            continue
-        seg = json.loads(seg_file.read_text(encoding="utf-8"))
-        units = seg.get("units", [])
-        ready = sum(1 for u in units if (folder / "units" / u["unit_id"] / "unit-argument.json").exists())
-        loaded = sum(1 for u in units if (folder.name, u["unit_id"]) in loaded_keys)
-        rulings = _latest_rulings(data_base_dir, folder.name)
-        approved = sum(1 for r in rulings.values() if r.get("verdict") == "approved")
-        out.append(
-            {
-                "id": folder.name,
-                "title": seg.get("series") or folder.name,
-                "lecture_count": len(seg.get("sources", [])),
-                "unit_count": len(units),
-                "ready_count": ready,
-                "loaded_count": loaded,
-                "approved_count": approved,
-            }
-        )
+    matched_ids: set[str] = set()
+    for entry in catalog:
+        cid = str(entry.get("id") or "")
+        norm_cid = _norm_series_key(cid)
+        group = str(entry.get("group") or "").strip() or "其他"
+        indep = bool(entry.get("independent_lectures"))
+        matched = staged_by_norm_title.get(norm_cid)
+        if matched is not None:
+            matched_ids.add(matched["id"])
+            out.append(
+                {
+                    **matched,
+                    "group": group,
+                    "catalog_id": cid,
+                    "independent_lectures": indep,
+                }
+            )
+        else:
+            sermons = entry.get("sermons") or []
+            out.append(
+                {
+                    "id": cid,
+                    "catalog_id": cid,
+                    "group": group,
+                    "title": cid,
+                    "subtitle": str(entry.get("title") or "") if str(entry.get("title") or "") != cid else "",
+                    "lecture_count": len(sermons),
+                    "unit_count": 0,
+                    "ready_count": 0,
+                    "loaded_count": 0,
+                    "approved_count": 0,
+                    "has_run": False,
+                    "status": "pending",
+                    "independent_lectures": indep,
+                }
+            )
+
+    for row in staged_rows:
+        if row["id"] not in matched_ids:
+            out.append({**row, "group": "其他", "independent_lectures": False})
     return out
 
 
