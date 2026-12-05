@@ -21,6 +21,7 @@ import hashlib
 import json
 import re
 import shutil
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -68,6 +69,7 @@ SERIES_PRESETS: dict[str, dict[str, str]] = {
         "prefix": "2018 NYSC 專題：馬太福音釋經（七）",
     },
     "2022-nysc-matthew-9": {"title": "2022年 NYSC 專題：馬太福音釋經（九）"},
+    "2007-matthew-24-28": {"title": "马太福音 24-28 释经"},
 }
 
 
@@ -91,7 +93,7 @@ def discover_lecture_specs(
     # Legacy filename arguments identify items. A catalogued series always
     # retains its complete membership and the catalog's teaching order.
     explicit = [p.stem for p in sorted(map(Path, lecture_paths or []), key=_natural_lecture_key)]
-    catalog_id = preset.get("prefix") or preset.get("title") or series_id
+    catalog_id = preset.get("prefix") or preset.get("title") or title or series_id
     catalog_path = data_base_dir / "config" / "sermon_series.json"
     catalog = json.loads(catalog_path.read_bytes()) if catalog_path.exists() else []
     matches = [entry for entry in catalog if entry["id"].strip("\u200b ") == catalog_id.strip("\u200b ")]
@@ -452,12 +454,15 @@ def run_phase_b(
     opus_attr_client: Any = None,
     review_model: str = DEFAULT_REVIEW_MODEL,
     wait_on_quota: bool = False,
+    workers: int = 1,
     unit_ids: Optional[list[str]] = None,
     auto_load: bool = False,
     db_conn: Any = None,
 ) -> dict[str, Any]:
     """Run Phase B verification (default Gemini 4 Neon subscription; switchable to Claude Opus or failover).
 
+    Supports parallel unit verification via ``workers`` (each thread gets its own reviewer
+    clients so ``call_artifacts`` never races, while DB sync is serialized via a lock).
     When ``auto_load=True``, units that pass both fidelity and round-trip with zero issues are
     automatically synced to PostgreSQL via ``unit_argument_load.sync_unit`` (idempotent, zero duplicates).
     """
@@ -471,15 +476,19 @@ def run_phase_b(
             raise ValueError(f"unknown units: {unknown}")
         units = [d for d in units if d.name in set(unit_ids)]
 
-    if opus_judge_client is None or opus_attr_client is None:
-        default_judge, default_attr = _build_review_clients(review_model)
-        opus_judge_client = opus_judge_client or default_judge
-        opus_attr_client = opus_attr_client or default_attr
-    if wait_on_quota:
-        if not isinstance(opus_judge_client, QuotaWaitingClient):
-            opus_judge_client = QuotaWaitingClient(opus_judge_client)
-        if not isinstance(opus_attr_client, QuotaWaitingClient):
-            opus_attr_client = QuotaWaitingClient(opus_attr_client)
+    def make_review_clients() -> tuple[Any, Any]:
+        if opus_judge_client is None or opus_attr_client is None:
+            default_judge, default_attr = _build_review_clients(review_model)
+            judge = opus_judge_client or default_judge
+            attr = opus_attr_client or default_attr
+        else:
+            judge, attr = opus_judge_client, opus_attr_client
+        if wait_on_quota:
+            if not isinstance(judge, QuotaWaitingClient):
+                judge = QuotaWaitingClient(judge)
+            if not isinstance(attr, QuotaWaitingClient):
+                attr = QuotaWaitingClient(attr)
+        return judge, attr
 
     owned_conn = None
     conn = db_conn
@@ -488,52 +497,54 @@ def run_phase_b(
 
         owned_conn = argument_review.connect()
         conn = owned_conn
+    db_lock = threading.Lock()
 
-    unit_summaries: list[dict[str, Any]] = []
-    try:
-        for unit_dir in units:
-            unit_arg_path = unit_dir / "unit-argument.json"
-            if not unit_arg_path.exists():
-                raise FileNotFoundError(f"Missing {unit_arg_path}; run --phase a first")
-            candidate = json.loads(unit_arg_path.read_text(encoding="utf-8"))
+    def process_unit(unit_dir: Path) -> dict[str, Any]:
+        unit_arg_path = unit_dir / "unit-argument.json"
+        if not unit_arg_path.exists():
+            raise FileNotFoundError(f"Missing {unit_arg_path}; run --phase a first")
+        candidate = json.loads(unit_arg_path.read_text(encoding="utf-8"))
 
-            # Step B1: Fidelity judge (only on prefilter needs_look)
-            fid_dir = unit_dir / "fidelity"
-            fid_summary_path = unit_dir / "fidelity_summary.json"
-            if not fid_summary_path.exists():
-                if not (fid_dir / "prefilter.json").exists():
-                    raise FileNotFoundError(f"Missing {fid_dir / 'prefilter.json'}; run --phase a first")
-                t0 = time.time()
-                final_report = fidelity.run_judge(candidate, fid_dir, opus_judge_client)
-                _write_fidelity_summary(unit_dir, final_report, time.time() - t0)
-            fid_summary = json.loads(fid_summary_path.read_text(encoding="utf-8"))
+        unit_judge, unit_attr = make_review_clients()
 
-            # Step B2: Round-trip Stage 2 & 3 (reusing Stage 1 when cached)
-            rt_diff_path = unit_dir / "roundtrip_diff.json"
-            rt_attr_path = unit_dir / "roundtrip_attribution.json"
-            if not rt_diff_path.exists():
-                rt_dir = unit_dir / "roundtrip"
-                gpt = gpt_client or _build_gpt_client()
-                roundtrip.run_verification(
-                    unit_arg_path,
-                    rt_dir,
-                    reuse_stage1=True,
-                    reconstructor_client=gpt,
-                    judge_client=opus_judge_client,
-                    attributor_client=opus_attr_client,
-                )
-                shutil.copyfile(rt_dir / "04_structured_diff_report.json", rt_diff_path)
-                attr_src = rt_dir / "05_root_cause_attribution.json"
-                if attr_src.exists():
-                    shutil.copyfile(attr_src, rt_attr_path)
-            rt_diff = json.loads(rt_diff_path.read_text(encoding="utf-8"))
+        # Step B1: Fidelity judge (only on prefilter needs_look)
+        fid_dir = unit_dir / "fidelity"
+        fid_summary_path = unit_dir / "fidelity_summary.json"
+        if not fid_summary_path.exists():
+            if not (fid_dir / "prefilter.json").exists():
+                raise FileNotFoundError(f"Missing {fid_dir / 'prefilter.json'}; run --phase a first")
+            t0 = time.time()
+            final_report = fidelity.run_judge(candidate, fid_dir, unit_judge)
+            _write_fidelity_summary(unit_dir, final_report, time.time() - t0)
+        fid_summary = json.loads(fid_summary_path.read_text(encoding="utf-8"))
 
-            clean, gate_reasons = unit_is_clean(fid_summary, rt_diff)
-            db_sync: Optional[dict[str, Any]] = None
-            if auto_load:
-                if clean:
-                    from backend.pipeline import unit_argument_load as loader
+        # Step B2: Round-trip Stage 2 & 3 (reusing Stage 1 when cached)
+        rt_diff_path = unit_dir / "roundtrip_diff.json"
+        rt_attr_path = unit_dir / "roundtrip_attribution.json"
+        if not rt_diff_path.exists():
+            rt_dir = unit_dir / "roundtrip"
+            gpt = gpt_client or _build_gpt_client()
+            roundtrip.run_verification(
+                unit_arg_path,
+                rt_dir,
+                reuse_stage1=True,
+                reconstructor_client=gpt,
+                judge_client=unit_judge,
+                attributor_client=unit_attr,
+            )
+            shutil.copyfile(rt_dir / "04_structured_diff_report.json", rt_diff_path)
+            attr_src = rt_dir / "05_root_cause_attribution.json"
+            if attr_src.exists():
+                shutil.copyfile(attr_src, rt_attr_path)
+        rt_diff = json.loads(rt_diff_path.read_text(encoding="utf-8"))
 
+        clean, gate_reasons = unit_is_clean(fid_summary, rt_diff)
+        db_sync: Optional[dict[str, Any]] = None
+        if auto_load:
+            if clean:
+                from backend.pipeline import unit_argument_load as loader
+
+                with db_lock:
                     db_sync = loader.sync_unit(
                         conn,
                         unit_dir,
@@ -544,21 +555,27 @@ def run_phase_b(
                     )
                     if owned_conn is not None:
                         owned_conn.commit()
-                else:
-                    db_sync = {"status": "skipped", "reasons": gate_reasons}
+            else:
+                db_sync = {"status": "skipped", "reasons": gate_reasons}
 
-            unit_summaries.append(
-                {
-                    "unit_id": unit_dir.name,
-                    "fidelity_faithful": fid_summary.get("faithful"),
-                    "fidelity_total": fid_summary.get("total_nodes"),
-                    "fidelity_findings": len(fid_summary.get("findings") or []),
-                    "roundtrip_diff": rt_diff_path.exists(),
-                    "roundtrip_attribution": rt_attr_path.exists(),
-                    "clean": clean,
-                    **({"db_sync": db_sync} if db_sync is not None else {}),
-                }
-            )
+        return {
+            "unit_id": unit_dir.name,
+            "fidelity_faithful": fid_summary.get("faithful"),
+            "fidelity_total": fid_summary.get("total_nodes"),
+            "fidelity_findings": len(fid_summary.get("findings") or []),
+            "roundtrip_diff": rt_diff_path.exists(),
+            "roundtrip_attribution": rt_attr_path.exists(),
+            "clean": clean,
+            **({"db_sync": db_sync} if db_sync is not None else {}),
+        }
+
+    max_workers = max(1, int(workers))
+    try:
+        if max_workers == 1 or len(units) <= 1:
+            unit_summaries = [process_unit(d) for d in units]
+        else:
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                unit_summaries = list(pool.map(process_unit, units))
     finally:
         if owned_conn is not None:
             owned_conn.close()
@@ -582,8 +599,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--skip-roundtrip-stage1", action="store_true", help="Skip Stage 1 blind reconstruction in Phase A")
     parser.add_argument("--offline-dir", type=Path, help="Store segmentation and API packages for an offline unit trial")
     parser.add_argument("--include-unconfirmed", action="store_true", help="Include preview slides in offline segmentation sources")
-    parser.add_argument("--workers", type=int, default=1, help="Parallel unit workers for Phase A")
-    parser.add_argument("--units", nargs="*", default=None, help="Run Phase A for only these units, e.g. U07")
+    parser.add_argument("--workers", type=int, default=1, help="Parallel unit workers for Phase A and Phase B")
+    parser.add_argument("--units", nargs="*", default=None, help="Run Phase A/B for only these units, e.g. U07")
     parser.add_argument("--wait-on-quota", action="store_true", help="Sleep until quota reset and retry transient errors in Phase B")
     parser.add_argument("--review-model", default=DEFAULT_REVIEW_MODEL,
                         help="Subscription reviewer for Phase B / recheck (gemini-4-neon-high, claude-opus-5-5, or failover)")
@@ -624,6 +641,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             data_base_dir=args.data_base_dir,
             review_model=args.review_model,
             wait_on_quota=args.wait_on_quota,
+            workers=args.workers,
             unit_ids=args.units,
             auto_load=not args.no_load,
         )
