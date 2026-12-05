@@ -586,8 +586,10 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
     return services.find((entry) => entry.date === editingDate) ?? null;
   }, [services, editingDate]);
 
+  const emailDraftDate = currentService?.date;
+  const savedEmailBodyHtml = currentService?.emailBodyHtml ?? "";
   useEffect(() => {
-    if (!editingDate || !currentService?.finalPptFilename) {
+    if (!emailDraftDate) {
       setEmailBodyHtml("");
       setEmailBodyError(null);
       setEmailBodyLoading(false);
@@ -596,10 +598,8 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
     let cancelled = false;
     setEmailBodyLoading(true);
     setEmailBodyError(null);
-    const initialHtml = currentService.emailBodyHtml ?? "";
-    setEmailBodyHtml(initialHtml);
-    const targetDate = editingDate;
-    fetchSundayServiceEmailBody(targetDate)
+    setEmailBodyHtml(savedEmailBodyHtml);
+    fetchSundayServiceEmailBody(emailDraftDate)
       .then((result) => {
         if (cancelled) {
           return;
@@ -621,7 +621,7 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
     return () => {
       cancelled = true;
     };
-  }, [editingDate, currentService?.finalPptFilename]);
+  }, [emailDraftDate, savedEmailBodyHtml]);
 
   useEffect(() => {
     const editor = emailEditorRef.current;
@@ -1414,9 +1414,9 @@ export function SundayServiceManager({ view = "upcoming" }: { view?: "upcoming" 
                   ? "最終 PPT 上傳中…"
                   : currentService?.finalPptFilename
                     ? `目前檔案：${currentService.finalPptFilename}`
-                    : "尚未上傳最終 PPT"}
+                    : "請先上傳已審閱的最終 PPT，再發送 email。"}
               </p>
-              {currentService?.finalPptFilename && (
+              {currentService && (
                 <div className="space-y-3 rounded border border-purple-200 bg-white/90 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <span className="text-sm font-semibold text-purple-900">同工 Email 內容</span>
