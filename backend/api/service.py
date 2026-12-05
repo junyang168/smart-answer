@@ -1996,6 +1996,8 @@ def email_sunday_service(date: str):
 
 @sunday_write
 def upload_final_sunday_service_ppt(date: str, file: UploadFile) -> SundayServiceEntry:
+    import logging
+
     filename = file.filename or ""
     if not filename:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="請選擇要上傳的 PPT 檔案")
@@ -2012,36 +2014,34 @@ def upload_final_sunday_service_ppt(date: str, file: UploadFile) -> SundayServic
         output_path.parent.mkdir(parents=True, exist_ok=True)
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    temp_path = output_path.with_suffix(output_path.suffix + ".uploading")
-
+    stage = "stage_upload"
     try:
-        try:
-            file.file.seek(0)
-        except (AttributeError, OSError):
-            pass
-
-        with temp_path.open("wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-
-        written_size = temp_path.stat().st_size
-        if written_size == 0:
-            temp_path.unlink(missing_ok=True)
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="上傳的檔案內容為空")
-
-        if cloud:
-            cloud.publish_final(service_day(date), temp_path)
-        else:
-            temp_path.replace(output_path)
-
-#        _sanitize_zip_file(output_path)
-    except HTTPException:
-        raise
+        # Spool uploads for OneDrive on the local disk. Only the verified
+        # copy-and-replace operation needs to touch the sync folder.
+        with tempfile.TemporaryDirectory(prefix="sunday-final-", dir=None if cloud else output_path.parent) as directory:
+            temp_path = Path(directory) / output_filename
+            try:
+                file.file.seek(0)
+            except (AttributeError, OSError):
+                pass
+            with temp_path.open("wb") as buffer:
+                shutil.copyfileobj(file.file, buffer)
+            if not temp_path.stat().st_size:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="上傳的檔案內容為空")
+            stage = "publish_final"
+            if cloud:
+                cloud.publish_final(service_day(date), temp_path)
+            else:
+                temp_path.replace(output_path)
     except OSError as exc:
-        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
-    finally:
-        temp_path.unlink(missing_ok=True)
+        logging.getLogger(__name__).warning("Final Sunday PPT upload failed for %s at %s: %s", date, stage, exc)
+        if cloud and stage == "publish_final":
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="OneDrive 暫時無法儲存最終 PPT，請保留原檔並稍後重試。") from exc
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail="伺服器無法儲存上傳的 PPT，請稍後重試。") from exc
 
     updated = repository.set_sunday_service_final_ppt(service.date, output_filename)
+    if updated.email_body_html:
+        return updated
     _, default_html = build_sunday_service_email_bodies(updated)
     try:
         return repository.set_sunday_service_email_body(updated.date, default_html)

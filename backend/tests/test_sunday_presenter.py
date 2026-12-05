@@ -6,7 +6,7 @@ from pathlib import Path
 import runpy
 from urllib.parse import parse_qs, urlsplit
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pptx import Presentation
 import pytest
@@ -117,24 +117,51 @@ def test_failed_cloud_publish_is_not_announced_as_ready(ready, cloud):
     assert not [x for x in agent.store.outbox() if x["key"].startswith("ppt-ready:")]
 
 
-def test_final_upload_download_and_email_use_same_onedrive_file(ready, cloud, monkeypatch, tmp_path):
+@pytest.mark.parametrize("saved_body", ["", "<p>已編輯的 email 草稿</p>"])
+def test_final_upload_download_and_email_use_same_onedrive_file(ready, cloud, monkeypatch, tmp_path, saved_body):
+    import errno
+    import backend.sunday_presenter as presenter
     from backend.api import service, sunday_service_email
+    from backend.api.router import sunday_service_router
     agent, _, day, _, _ = ready
     monkeypatch.setattr(service, "repository", agent.repository)
     monkeypatch.setattr(service, "get_sunday_service", lambda _: agent.repository.services[day])
     monkeypatch.setattr(service, "SUNDAY_WORSHIP_DIR", tmp_path / "old-local")
     monkeypatch.setattr(sunday_service_email, "SUNDAY_WORSHIP_DIR", tmp_path / "old-local")
     monkeypatch.setattr(service, "build_sunday_service_email_bodies", lambda _: ("", "<p>test</p>"))
-    agent.repository.set_sunday_service_final_ppt = lambda _, filename: agent.repository.services[day].model_copy(update={"final_ppt_filename": filename})
+    agent.repository.services[day].email_body_html = saved_body
+    def set_final(_, filename):
+        agent.repository.services[day].final_ppt_filename = filename
+        return agent.repository.services[day]
+    agent.repository.set_sunday_service_final_ppt = set_final
     def save(_, body):
-        agent.repository.services[day].final_ppt_filename = service._build_final_ppt_filename(day)
+        agent.repository.services[day].email_body_html = body
         return agent.repository.services[day]
     agent.repository.set_sunday_service_email_body = save
     deck = Presentation(); deck.slides.add_slide(deck.slide_layouts[6])
     content = BytesIO(); deck.save(content); data = content.getvalue()
     draft = tmp_path / "generated.pptx"; draft.write_bytes(b"initial auto generated")
     first = cloud.publish_generated(service_day(day), draft)
-    service.upload_final_sunday_service_ppt(day, UploadFile(filename="final.pptx", file=BytesIO(data)))
+    publish_final = presenter.OneDrivePpts.publish_final
+    def publish_from_local(storage, date_value, source):
+        assert not source.is_relative_to(cloud.root)
+        return publish_final(storage, date_value, source)
+    monkeypatch.setattr(presenter.OneDrivePpts, "publish_final", publish_from_local)
+    create_temp = presenter.tempfile.mkstemp
+    attempts = []
+    def busy_once(*args, **kwargs):
+        if Path(kwargs["dir"]).is_relative_to(cloud.root):
+            attempts.append(kwargs["dir"])
+            if len(attempts) == 1:
+                raise OSError(errno.EDEADLK, "File Provider busy")
+        return create_temp(*args, **kwargs)
+    monkeypatch.setattr(presenter.tempfile, "mkstemp", busy_once)
+    monkeypatch.setattr(presenter.time, "sleep", lambda _: None)
+    app = FastAPI()
+    app.include_router(sunday_service_router)
+    response = TestClient(app).post(f"/admin/sunday-services/{day}/ppt/final", files={"file": ("final.pptx", data)})
+    assert response.status_code == 200 and len(attempts) >= 2
+    assert response.json()["emailBodyHtml"] == (saved_body or "<p>test</p>")
     target = service.get_final_sunday_service_ppt(day)
     assert target.parent == cloud.folder(service_day(day))
     assert target == first

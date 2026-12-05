@@ -138,15 +138,22 @@ class OneDrivePpts:
             raise ValueError("PPT 不可使用符號連結")
         if target.exists() and sha256(_read_bytes(source)).digest() == sha256(_read_bytes(target)).digest():
             return target
-        fd, temporary = tempfile.mkstemp(prefix=".ppt-", suffix=".tmp", dir=target.parent)
-        try:
-            with os.fdopen(fd, "wb") as stream, BytesIO(_read_bytes(source)) as original:
-                shutil.copyfileobj(original, stream)
-            if sha256(_read_bytes(Path(temporary))).digest() != sha256(_read_bytes(source)).digest():
-                raise OSError("PPT 複製核對失敗，保留原檔")
-            _file_provider_retry(lambda: Path(temporary).replace(target))
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+        content = _read_bytes(source)
+        digest = sha256(content).digest()
+
+        def copy_once():
+            fd, name = tempfile.mkstemp(prefix=".ppt-", suffix=".tmp", dir=target.parent)
+            temporary = Path(name)
+            try:
+                with os.fdopen(fd, "wb") as stream, BytesIO(content) as original:
+                    shutil.copyfileobj(original, stream)
+                if sha256(temporary.read_bytes()).digest() != digest:
+                    raise OSError("PPT 複製核對失敗，保留原檔")
+                temporary.replace(target)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+        _file_provider_retry(copy_once)
         return target
 
     def _archive(self, day: date, source: Path) -> Path:
