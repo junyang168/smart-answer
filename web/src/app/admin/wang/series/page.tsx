@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 type SlidesPipelineSummary = {
   status: "not_approved" | "queued" | "running" | "completed" | "stage_blocked" | "needs_attention" | "published";
   unit_count: number;
+  passed_count?: number;
   staged_count: number;
   published_count: number;
   stage_blocked_count: number;
@@ -32,7 +33,7 @@ function slidesBadge(sp?: SlidesPipelineSummary | null) {
     return <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-medium text-teal-700">PPT 已進預覽 {sp.staged_count}/{sp.unit_count}</span>;
   }
   if (sp.status === "running") {
-    return <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">PPT 生成中 {sp.staged_count}/{sp.unit_count}</span>;
+    return <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">PPT 生成中 {sp.passed_count ?? sp.staged_count}/{sp.unit_count}</span>;
   }
   if (sp.status === "queued") {
     return <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-700">PPT 已排隊</span>;

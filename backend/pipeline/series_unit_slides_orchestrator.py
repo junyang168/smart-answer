@@ -722,6 +722,41 @@ def orchestrate(
             with state_lock:
                 state["units"][uid]["recordings"][sid] = rec_state
                 save_state_locked()
+        if do_stage:
+            stage_single_unit(u)
+
+    stage_lock = threading.Lock()
+    staged_in_run: set[str] = set()
+
+    def stage_single_unit(u: dict[str, Any]) -> None:
+        uid = u["unit_id"]
+        with stage_lock:
+            if uid in staged_in_run:
+                return
+            with state_lock:
+                u_state = state["units"][uid]
+                rec_map = u_state["recordings"]
+                ordered_dirs = []
+                all_passed = True
+                for r in u["recordings"]:
+                    rec_info = rec_map.get(r["source_id"]) or {}
+                    if rec_info.get("status") != "passed" or not rec_info.get("run_dir"):
+                        all_passed = False
+                        break
+                    ordered_dirs.append(Path(rec_info["run_dir"]))
+            if not all_passed or not ordered_dirs:
+                return
+            as_ch = u["as_chapter"] if u["as_chapter"] != u["passage"] else None
+            try:
+                staged = stager(resolved_data_dir, u["passage"], uid, ordered_dirs, as_chapter=as_ch)
+            except Exception as exc:  # noqa: BLE001
+                preview_res: dict[str, Any] = {"status": "stage_blocked", "error": str(exc)}
+            else:
+                preview_res = staged
+            with state_lock:
+                state["units"][uid]["preview"] = preview_res
+                save_state_locked()
+            staged_in_run.add(uid)
 
     if do_run:
         units_to_run = [u for u in plan["units"] if any(r["status"] != "passed" for r in u["recordings"])]
@@ -732,29 +767,10 @@ def orchestrate(
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 list(pool.map(run_single_unit, units_to_run))
 
-    # Stage all-or-nothing on main thread
+    # Stage any already-passed units that were skipped during do_run
     if do_stage:
         for u in plan["units"]:
-            uid = u["unit_id"]
-            u_state = state["units"][uid]
-            rec_map = u_state["recordings"]
-            ordered_dirs = []
-            all_passed = True
-            for r in u["recordings"]:
-                rec_info = rec_map.get(r["source_id"]) or {}
-                if rec_info.get("status") != "passed" or not rec_info.get("run_dir"):
-                    all_passed = False
-                    break
-                ordered_dirs.append(Path(rec_info["run_dir"]))
-            if not all_passed or not ordered_dirs:
-                continue
-            as_ch = u["as_chapter"] if u["as_chapter"] != u["passage"] else None
-            try:
-                staged = stager(resolved_data_dir, u["passage"], uid, ordered_dirs, as_chapter=as_ch)
-            except Exception as exc:  # noqa: BLE001
-                u_state["preview"] = {"status": "stage_blocked", "error": str(exc)}
-            else:
-                u_state["preview"] = staged
+            stage_single_unit(u)
 
     save_state_locked()
     report_path = out_root / "report.md"
