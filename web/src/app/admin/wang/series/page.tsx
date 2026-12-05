@@ -3,6 +3,15 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+type SlidesPipelineSummary = {
+  status: "not_approved" | "queued" | "running" | "completed" | "stage_blocked" | "needs_attention" | "published";
+  unit_count: number;
+  staged_count: number;
+  published_count: number;
+  stage_blocked_count: number;
+  needs_attention_count: number;
+};
+
 type SeriesItem = {
   id: string;
   title: string;
@@ -11,7 +20,31 @@ type SeriesItem = {
   ready_count: number;
   loaded_count?: number;
   approved_count: number;
+  slides_pipeline?: SlidesPipelineSummary | null;
 };
+
+function slidesBadge(sp?: SlidesPipelineSummary | null) {
+  if (!sp) return null;
+  if (sp.status === "published") {
+    return <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">PPT 已發布 {sp.published_count}/{sp.unit_count}</span>;
+  }
+  if (sp.status === "completed") {
+    return <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-medium text-teal-700">PPT 已進預覽 {sp.staged_count}/{sp.unit_count}</span>;
+  }
+  if (sp.status === "running") {
+    return <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">PPT 生成中 {sp.staged_count}/{sp.unit_count}</span>;
+  }
+  if (sp.status === "queued") {
+    return <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-700">PPT 已排隊</span>;
+  }
+  if (sp.status === "stage_blocked") {
+    return <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-900">PPT 待補檔 {sp.stage_blocked_count}</span>;
+  }
+  if (sp.status === "needs_attention") {
+    return <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-700">PPT 需處理 {sp.needs_attention_count}</span>;
+  }
+  return <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-500">PPT 待核准</span>;
+}
 
 export default function SeriesListPage() {
   const [items, setItems] = useState<SeriesItem[] | null>(null);
@@ -37,13 +70,16 @@ export default function SeriesListPage() {
         {items?.map((s) => (
           <li key={s.id}>
             <Link prefetch={false} href={`/admin/wang/series/${encodeURIComponent(s.id)}`} className="block px-4 py-4 hover:bg-slate-50">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-slate-900">{s.title}</span>
-                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">
-                  {(s.loaded_count ?? 0) > 0
-                    ? `${s.loaded_count} / ${s.unit_count} 單元已入庫`
-                    : `${s.ready_count} / ${s.unit_count} 單元已生成`}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {slidesBadge(s.slides_pipeline)}
+                  <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">
+                    {(s.loaded_count ?? 0) > 0
+                      ? `${s.loaded_count} / ${s.unit_count} 單元已入庫`
+                      : `${s.ready_count} / ${s.unit_count} 單元已生成`}
+                  </span>
+                </div>
               </div>
               <p className="mt-1 text-xs text-slate-500">
                 共 {s.lecture_count} 講 · {s.unit_count} 個邏輯單元 · 已入庫 {s.loaded_count ?? 0} 個

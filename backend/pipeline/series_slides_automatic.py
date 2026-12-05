@@ -1,0 +1,405 @@
+"""Human-approved series-to-slides background queue and single-instance worker (#980).
+
+Follows the same wake + flock + LaunchAgent recovery architecture as
+``scripture_study_automatic.py``. Stops strictly at ``stage`` into
+``wang-slide-previews/`` and never mutates ``published/catalog.json``.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from typing import Any, Callable
+
+from backend.bible_study.paths import data_base_dir, load_env
+from backend.pipeline import series_unit_slides_orchestrator as orchestrator
+from backend.pipeline.chapter_preview_publish import catalog
+from backend.pipeline.chapter_subunit_publish import preview_root
+
+LOG = logging.getLogger(__name__)
+QUEUE_SCHEMA_VERSION = "series_slides_queue_v1"
+DEFAULT_REVIEW_MODEL = "gemini-4-neon-high"
+DEFAULT_WORKERS = 3
+
+
+class SeriesNotReadyError(ValueError):
+    """Raised when a series cannot be approved because units are not all ready/loaded."""
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=".queue-", delete=False) as tmp:
+        tmp.write(json.dumps(payload, ensure_ascii=False, indent=2))
+        tmp_path = Path(tmp.name)
+    os.replace(tmp_path, path)
+
+
+def series_dir_for(data: Path, series_id: str) -> Path:
+    if Path(series_id).name != series_id or not series_id.strip():
+        raise ValueError(f"Invalid series_id: {series_id!r}")
+    return Path(data) / "unit_argument_series" / series_id
+
+
+def queue_path(data: Path, series_id: str) -> Path:
+    return series_dir_for(data, series_id) / "slides-orchestrator" / "queue.json"
+
+
+def state_path(data: Path, series_id: str) -> Path:
+    return series_dir_for(data, series_id) / "slides-orchestrator" / "state.json"
+
+
+def argument_fingerprint(series_dir: Path) -> str:
+    """Cryptographic fingerprint of segmentation, unit arguments, and optional professor slides."""
+    seg_path = series_dir / "segmentation.json"
+    if not seg_path.is_file():
+        raise FileNotFoundError(f"Missing segmentation.json in {series_dir}")
+    seg = json.loads(seg_path.read_text(encoding="utf-8"))
+    parts: list[Any] = [hashlib.sha256(seg_path.read_bytes()).hexdigest()]
+    for u in seg.get("units") or []:
+        uid = str(u["unit_id"])
+        arg_p = series_dir / "units" / uid / "unit-argument.json"
+        arg_sha = hashlib.sha256(arg_p.read_bytes()).hexdigest() if arg_p.is_file() else None
+        prof_p = series_dir / "units" / uid / "professor-slides.json"
+        prof_sha = hashlib.sha256(prof_p.read_bytes()).hexdigest() if prof_p.is_file() else None
+        parts.append([uid, arg_sha, prof_sha])
+    raw = json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _summarize_unit_state(u_state: dict[str, Any], published_ver: str | None) -> dict[str, Any]:
+    recs = u_state.get("recordings") or {}
+    preview = u_state.get("preview") or {}
+    preview_ver = preview.get("version") if isinstance(preview, dict) else None
+    stage_blocked = isinstance(preview, dict) and preview.get("status") == "stage_blocked"
+
+    rec_statuses = [str(r.get("status") or "pending") for r in recs.values()]
+    error = None
+    run_dir = None
+    for r in recs.values():
+        if r.get("run_dir"):
+            run_dir = r["run_dir"]
+        if r.get("error"):
+            error = str(r["error"])
+        elif r.get("findings"):
+            f0 = r["findings"][0]
+            error = f"{f0.get('slide', '')} {f0.get('criterion', '')}: {f0.get('evidence', '')}".strip()
+
+    if preview_ver:
+        status = "staged"
+    elif stage_blocked:
+        status = "stage_blocked"
+        error = str(preview.get("error") or error or "stage blocked")
+    elif any(s == "running" for s in rec_statuses):
+        status = "running"
+    elif rec_statuses and all(s == "passed" for s in rec_statuses):
+        status = "passed"
+    elif any(s in {"needs_attention", "needs_rca", "blocked", "interrupted"} for s in rec_statuses):
+        status = "needs_attention"
+    else:
+        status = "pending"
+
+    return {
+        "status": status,
+        "preview_version": preview_ver,
+        "published_version": published_ver,
+        "run_dir": run_dir,
+        "error": error,
+    }
+
+
+def series_slides_status(data: Path, series_id: str) -> dict[str, Any]:
+    """Read-only status summary of a series's slide generation queue and unit progress."""
+    sdir = series_dir_for(data, series_id)
+    seg_path = sdir / "segmentation.json"
+    unit_ids: list[str] = []
+    if seg_path.is_file():
+        seg = json.loads(seg_path.read_text(encoding="utf-8"))
+        unit_ids = [str(u["unit_id"]) for u in seg.get("units") or []]
+    current_fp = argument_fingerprint(sdir) if seg_path.is_file() else None
+
+    qpath = queue_path(data, series_id)
+    qdata = json.loads(qpath.read_text(encoding="utf-8")) if qpath.is_file() else None
+    spath = state_path(data, series_id)
+    sdata = json.loads(spath.read_text(encoding="utf-8")) if spath.is_file() else {}
+    raw_units = sdata.get("units") or {}
+
+    try:
+        pub_series = catalog(Path(data)).get(series_id) or {}
+    except Exception:  # noqa: BLE001
+        pub_series = {}
+
+    units_summary: dict[str, dict[str, Any]] = {}
+    for uid in unit_ids:
+        pub_ver = (pub_series.get(uid) or {}).get("version")
+        u_sum = _summarize_unit_state(raw_units.get(uid) or {}, pub_ver)
+        if u_sum["status"] == "pending" and pub_ver:
+            u_sum["status"] = "staged"
+            u_sum["preview_version"] = pub_ver
+        units_summary[uid] = u_sum
+
+    unit_count = len(unit_ids)
+    staged_count = sum(1 for u in units_summary.values() if u["status"] == "staged")
+    passed_count = sum(1 for u in units_summary.values() if u["status"] in {"staged", "passed", "stage_blocked"})
+    published_count = sum(1 for u in units_summary.values() if u["published_version"])
+    stage_blocked_count = sum(1 for u in units_summary.values() if u["status"] == "stage_blocked")
+    needs_attention_count = sum(1 for u in units_summary.values() if u["status"] == "needs_attention")
+
+    if qdata:
+        status = str(qdata.get("status") or "queued")
+        approved_fp = qdata.get("argument_fingerprint")
+    elif unit_count > 0 and published_count == unit_count:
+        status = "published"
+        approved_fp = None
+    elif unit_count > 0 and staged_count == unit_count:
+        status = "completed"
+        approved_fp = None
+    else:
+        status = "not_approved"
+        approved_fp = None
+
+    return {
+        "series_id": series_id,
+        "status": status,
+        "approved_by": qdata.get("approved_by") if qdata else None,
+        "approved_at": qdata.get("approved_at") if qdata else None,
+        "argument_fingerprint": approved_fp,
+        "current_argument_fingerprint": current_fp,
+        "argument_changed": bool(approved_fp and current_fp and approved_fp != current_fp),
+        "review_model": qdata.get("review_model") if qdata else DEFAULT_REVIEW_MODEL,
+        "workers": qdata.get("workers") if qdata else DEFAULT_WORKERS,
+        "unit_count": unit_count,
+        "passed_count": passed_count,
+        "staged_count": staged_count,
+        "published_count": published_count,
+        "stage_blocked_count": stage_blocked_count,
+        "needs_attention_count": needs_attention_count,
+        "started_at": qdata.get("started_at") if qdata else None,
+        "finished_at": qdata.get("finished_at") if qdata else None,
+        "error": qdata.get("error") if qdata else None,
+        "units": units_summary,
+    }
+
+
+def _default_unready_units(data: Path, series_id: str) -> list[str]:
+    from backend.pipeline import series_unit_reader
+
+    detail = series_unit_reader.get_series(Path(data), series_id)
+    unready: list[str] = []
+    for u in detail.get("units") or []:
+        if not u.get("ready") or not u.get("loaded_in_db"):
+            unready.append(str(u["unit_id"]))
+    return unready
+
+
+def wake(data: Path) -> None:
+    """Spawn detached background worker after queue commit; failures leave work queued."""
+    root = preview_root(Path(data))
+    root.mkdir(mode=0o750, parents=True, exist_ok=True)
+    try:
+        with (root / "slides-worker.log").open("ab") as log:
+            subprocess.Popen(
+                [sys.executable, "-m", __name__, "--data", str(Path(data).resolve())],
+                cwd=Path(__file__).resolve().parents[2],
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=log,
+                start_new_session=True,
+            )
+    except OSError:
+        LOG.exception("Slides queue work remains recorded after failed wake()")
+
+
+def approve_and_enqueue(
+    data: Path,
+    series_id: str,
+    *,
+    approved_by: str,
+    retry_failed_only: bool = False,
+    workers: int = DEFAULT_WORKERS,
+    review_model: str = DEFAULT_REVIEW_MODEL,
+    wake_worker: bool = True,
+    unready_units_fn: Callable[[Path, str], list[str]] | None = None,
+) -> dict[str, Any]:
+    """Record human approval for a completed series and enqueue its unit-mode slide run."""
+    data = Path(data)
+    sdir = series_dir_for(data, series_id)
+    if not (sdir / "segmentation.json").is_file():
+        raise FileNotFoundError(f"Unknown series: {series_id}")
+
+    check_unready = unready_units_fn or _default_unready_units
+    unready = check_unready(data, series_id)
+    if unready:
+        raise SeriesNotReadyError(f"系列尚有 {len(unready)} 個單元未完成論證或未入庫：{', '.join(unready)}")
+
+    fp = argument_fingerprint(sdir)
+    qpath = queue_path(data, series_id)
+    existing = json.loads(qpath.read_text(encoding="utf-8")) if qpath.is_file() else None
+    if (
+        existing
+        and existing.get("status") in {"queued", "running"}
+        and existing.get("argument_fingerprint") == fp
+        and not retry_failed_only
+    ):
+        if wake_worker:
+            wake(data)
+        return series_slides_status(data, series_id)
+
+    retry_only_units: list[str] | None = None
+    if retry_failed_only:
+        cur = series_slides_status(data, series_id)
+        retry_only_units = [uid for uid, info in cur["units"].items() if info["status"] != "staged"]
+        if not retry_only_units:
+            return cur
+
+    payload = {
+        "schema_version": QUEUE_SCHEMA_VERSION,
+        "series_id": series_id,
+        "status": "queued",
+        "approved_by": approved_by or "admin",
+        "approved_at": _now_iso(),
+        "argument_fingerprint": fp,
+        "review_model": review_model,
+        "unit_mode": True,
+        "workers": max(1, min(int(workers), orchestrator.MAX_WORKERS)),
+        "retry_only_units": retry_only_units,
+        "started_at": None,
+        "finished_at": None,
+        "worker_pid": None,
+        "error": None,
+    }
+    _atomic_write_json(qpath, payload)
+    if wake_worker:
+        wake(data)
+    return series_slides_status(data, series_id)
+
+
+def _next_pending_queue(data: Path) -> tuple[Path, dict[str, Any]] | None:
+    base = Path(data) / "unit_argument_series"
+    if not base.is_dir():
+        return None
+    candidates: list[tuple[tuple[int, str, str], Path, dict[str, Any]]] = []
+    for qpath in base.glob("*/slides-orchestrator/queue.json"):
+        try:
+            qdata = json.loads(qpath.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        status = qdata.get("status")
+        if status not in {"queued", "running"}:
+            continue
+        # Interrupted "running" job recovers before newer queued jobs; otherwise FIFO by approved_at.
+        priority = (0 if status == "running" else 1, str(qdata.get("approved_at") or ""), str(qdata.get("series_id") or ""))
+        candidates.append((priority, qpath, qdata))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    _, qpath, qdata = candidates[0]
+    return qpath, qdata
+
+
+def process_queue(
+    data: Path,
+    *,
+    orchestrate_fn: Callable[..., tuple[int, dict[str, Any]]] | None = None,
+    max_series: int | None = None,
+) -> dict[str, Any]:
+    """Drain queued series one at a time under a global non-blocking flock."""
+    data = Path(data).resolve()
+    root = preview_root(data)
+    root.mkdir(mode=0o750, parents=True, exist_ok=True)
+    lock_path = root / "slides-worker.lock"
+    processed: list[dict[str, Any]] = []
+
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"locked": True, "processed": []}
+
+        run_orch = orchestrate_fn or orchestrator.orchestrate
+        while max_series is None or len(processed) < max_series:
+            nxt = _next_pending_queue(data)
+            if nxt is None:
+                break
+            qpath, qdata = nxt
+            series_id = str(qdata["series_id"])
+            sdir = series_dir_for(data, series_id)
+            qdata["status"] = "running"
+            qdata["started_at"] = qdata.get("started_at") or _now_iso()
+            qdata["worker_pid"] = os.getpid()
+            qdata["error"] = None
+            _atomic_write_json(qpath, qdata)
+
+            cfg: dict[str, Any] = {
+                "series": series_id,
+                "series_dir": str(sdir),
+                "unit_mode": bool(qdata.get("unit_mode", True)),
+            }
+            if qdata.get("retry_only_units"):
+                cfg["only_units"] = list(qdata["retry_only_units"])
+
+            workers = max(1, min(int(qdata.get("workers") or DEFAULT_WORKERS), orchestrator.MAX_WORKERS))
+            review_model = str(qdata.get("review_model") or DEFAULT_REVIEW_MODEL)
+            err_msg: str | None = None
+            try:
+                run_orch(
+                    cfg,
+                    data_dir=data,
+                    workers=workers,
+                    do_run=True,
+                    do_stage=True,
+                    wait_on_quota=True,
+                    unit_mode=bool(qdata.get("unit_mode", True)),
+                    review_model=review_model,
+                )
+            except Exception as exc:  # noqa: BLE001
+                err_msg = f"{type(exc).__name__}: {exc}"
+                LOG.exception("Slides orchestrator failed for %s", series_id)
+
+            summary = series_slides_status(data, series_id)
+            if err_msg:
+                final_status = "needs_attention"
+            elif summary["unit_count"] > 0 and summary["staged_count"] == summary["unit_count"]:
+                final_status = "completed"
+            elif summary["needs_attention_count"] > 0:
+                final_status = "needs_attention"
+            elif summary["stage_blocked_count"] > 0 and summary["passed_count"] == summary["unit_count"]:
+                final_status = "stage_blocked"
+            else:
+                final_status = "needs_attention"
+
+            qdata["status"] = final_status
+            qdata["finished_at"] = _now_iso()
+            qdata["worker_pid"] = None
+            qdata["retry_only_units"] = None
+            qdata["error"] = err_msg
+            _atomic_write_json(qpath, qdata)
+            processed.append({"series_id": series_id, "status": final_status, "error": err_msg})
+
+    return {"locked": False, "processed": processed}
+
+
+def main(argv: list[str] | None = None) -> int:
+    load_env()
+    parser = argparse.ArgumentParser(description="Drain human-approved series slide generation queue")
+    parser.add_argument("--data", type=Path, default=None, help="Override DATA_BASE_DIR")
+    args = parser.parse_args(argv)
+    data = (args.data or data_base_dir()).resolve()
+    result = process_queue(data)
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

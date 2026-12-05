@@ -46,6 +46,30 @@ type SeriesArgument = {
             parts: { id: string; question: string; units: string[] }[] } | null;
 };
 
+type SlidesUnitStatus = {
+  status: "pending" | "running" | "passed" | "staged" | "stage_blocked" | "needs_attention";
+  preview_version: string | null;
+  published_version: string | null;
+  run_dir: string | null;
+  error: string | null;
+};
+
+type SlidesPipeline = {
+  series_id: string;
+  status: "not_approved" | "queued" | "running" | "completed" | "stage_blocked" | "needs_attention" | "published";
+  approved_by: string | null;
+  approved_at: string | null;
+  argument_changed: boolean;
+  unit_count: number;
+  passed_count: number;
+  staged_count: number;
+  published_count: number;
+  stage_blocked_count: number;
+  needs_attention_count: number;
+  error: string | null;
+  units: Record<string, SlidesUnitStatus>;
+};
+
 type SeriesDetail = {
   id: string;
   title: string;
@@ -54,6 +78,7 @@ type SeriesDetail = {
   non_argument_shells: { pk: string; reason: string }[];
   series_argument: SeriesArgument | null;
   theme_arguments?: SeriesArgument[];
+  slides_pipeline?: SlidesPipeline | null;
 };
 
 function clock(ms: number | null) {
@@ -205,16 +230,56 @@ export default function SeriesDetailPage() {
   const [series, setSeries] = useState<SeriesDetail | null>(null);
   const [error, setError] = useState("");
   const [showShells, setShowShells] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [approveError, setApproveError] = useState("");
 
-  useEffect(() => {
+  const loadSeries = () =>
     fetch(`/api/admin/lecture-argument/series/${encodeURIComponent(seriesId)}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`讀取失敗（${r.status}）`))))
       .then(setSeries)
       .catch((e) => setError(String(e.message ?? e)));
+
+  useEffect(() => {
+    loadSeries();
   }, [seriesId]);
+
+  const spStatus = series?.slides_pipeline?.status;
+  useEffect(() => {
+    if (spStatus !== "queued" && spStatus !== "running") return;
+    const timer = setInterval(loadSeries, 10000);
+    return () => clearInterval(timer);
+  }, [spStatus, seriesId]);
+
+  async function handleApproveSlides(retryFailedOnly = false) {
+    setApproving(true);
+    setApproveError("");
+    try {
+      const res = await fetch(
+        `/api/admin/lecture-argument/series/${encodeURIComponent(seriesId)}/approve-slides`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ retry_failed_only: retryFailedOnly }),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail ?? `核准失敗（${res.status}）`);
+      }
+      setSeries((prev) => (prev ? { ...prev, slides_pipeline: data } : prev));
+    } catch (e) {
+      setApproveError(String((e as Error).message ?? e));
+    } finally {
+      setApproving(false);
+    }
+  }
 
   if (error) return <main className="mx-auto max-w-4xl px-4 py-6 text-rose-700">{error}</main>;
   if (!series) return <main className="mx-auto max-w-4xl px-4 py-6 text-slate-400">載入中…</main>;
+
+  const allLoaded = series.units.length > 0 && series.units.every((u) => u.ready && u.loaded_in_db);
+  const unreadyCount = series.units.filter((u) => !u.ready || !u.loaded_in_db).length;
+  const sp = series.slides_pipeline;
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-6 pb-20">
@@ -225,6 +290,73 @@ export default function SeriesDetailPage() {
       <p className="mt-1 text-sm text-slate-600">
         共 {series.lectures.length} 講，切分為 {series.units.length} 個無重疊邏輯單元。點進已生成的單元可逐點核對原話、聽錄音並做人工驗收。
       </p>
+
+      <section className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">論證層核准與 PPT 生成隊列</h2>
+            <p className="mt-1 text-xs text-slate-600">
+              {!allLoaded
+                ? `尚有 ${unreadyCount} 個單元未完成論證或未入庫，完成後即可核准排入 PPT 生成。`
+                : sp?.status === "published"
+                  ? `全系列 ${sp.published_count}/${sp.unit_count} 單元已發布公開站。`
+                  : sp?.status === "completed"
+                    ? `全系列 ${sp.staged_count}/${sp.unit_count} 單元已完成 PPT 生成並進入預覽區，可前往審閱發布。`
+                    : sp?.status === "running"
+                      ? `背景生成中：已完成 ${sp.staged_count}/${sp.unit_count} 單元進預覽（每 10 秒自動刷新）。`
+                      : sp?.status === "queued"
+                        ? `已排入隊列等待背景 worker 執行（由 ${sp.approved_by ?? "管理員"} 核准）。`
+                        : sp?.status === "stage_blocked"
+                          ? `所有單元已通過評審，但有 ${sp.stage_blocked_count} 個單元因缺影音檔或音訊邊界暫停 stage。`
+                          : sp?.status === "needs_attention"
+                            ? `已完成 ${sp.staged_count}/${sp.unit_count} 單元，另有 ${sp.needs_attention_count} 個單元需要檢視或重試。`
+                            : "全系列論證層皆已入庫。確認無誤（含教授原圖）後，點擊核准即可自動背景生成 PPT 並進預覽。"}
+            </p>
+            {sp?.argument_changed && (
+              <p className="mt-1 text-xs font-medium text-amber-800">
+                論證層或教授圖表已有更新，重新核准將只針對變動的單元重跑 PPT。
+              </p>
+            )}
+            {sp?.error && <p className="mt-1 text-xs text-rose-700">錯誤：{sp.error}</p>}
+            {approveError && <p className="mt-1 text-xs text-rose-700">{approveError}</p>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(sp?.staged_count ?? 0) > 0 && (
+              <Link
+                prefetch={false}
+                href="/admin/wang/slide-previews"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                前往預覽發布頁
+              </Link>
+            )}
+            {(sp?.status === "needs_attention" || sp?.status === "stage_blocked") && (
+              <button
+                type="button"
+                disabled={approving || !allLoaded}
+                onClick={() => handleApproveSlides(true)}
+                className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {approving ? "排入中…" : "重試失敗／待補單元"}
+              </button>
+            )}
+            {sp?.status !== "queued" && sp?.status !== "running" && (
+              <button
+                type="button"
+                disabled={approving || !allLoaded}
+                onClick={() => handleApproveSlides(false)}
+                className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+              >
+                {approving
+                  ? "排入中…"
+                  : sp?.status === "completed" || sp?.status === "published"
+                    ? "重新核准並檢查 PPT"
+                    : "核准並排入 PPT 生成"}
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
 
       {series.series_argument && (
         <SeriesArgumentPanel
@@ -262,6 +394,24 @@ export default function SeriesDetailPage() {
                   )}
                 </div>
                 <div className="flex items-center gap-2 text-xs">
+                  {sp?.units?.[u.unit_id]?.status === "staged" && (
+                    <span className="rounded-full bg-teal-50 px-2.5 py-0.5 font-medium text-teal-700">
+                      {sp.units[u.unit_id].published_version ? "PPT 已發布" : "PPT 已進預覽"}
+                    </span>
+                  )}
+                  {sp?.units?.[u.unit_id]?.status === "running" && (
+                    <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800">PPT 生成中</span>
+                  )}
+                  {sp?.units?.[u.unit_id]?.status === "stage_blocked" && (
+                    <span title={sp.units[u.unit_id].error ?? ""} className="rounded-full bg-amber-100 px-2.5 py-0.5 font-medium text-amber-900">
+                      PPT 待補檔
+                    </span>
+                  )}
+                  {sp?.units?.[u.unit_id]?.status === "needs_attention" && (
+                    <span title={sp.units[u.unit_id].error ?? ""} className="rounded-full bg-rose-50 px-2.5 py-0.5 font-medium text-rose-700">
+                      PPT 需處理
+                    </span>
+                  )}
                   {u.ruling?.verdict === "approved" && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700">
                       <CheckCircle2 className="h-3.5 w-3.5" />已通過驗收
