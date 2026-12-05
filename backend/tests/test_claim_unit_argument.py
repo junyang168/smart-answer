@@ -291,3 +291,10 @@ def test_a_second_rejection_still_stops_the_unit(tmp_path, monkeypatch):
     monkeypatch.setattr(ua.creation, "calibrate", lambda rows, paragraphs: [])
     with pytest.raises(ValueError, match="not bound to its supplied passage"):
         ua.extract_claims(tmp_path, context, "新約應許", passages, None, slides)
+
+
+def test_scheduling_deferral_excluded_from_plan_and_connection_prompts():
+    from backend.pipeline import claim_unit_plan as plan
+
+    assert "课程进度安排" in plan.PROMPT and "列成questions" in plan.PROMPT
+    assert "課程進度安排" in argument.CONNECTION_PROMPT and "不建 question" in argument.CONNECTION_PROMPT

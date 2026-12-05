@@ -221,3 +221,9 @@ def test_series_unit_reader_ignores_stale_or_unbound_attribution(tmp_path: Path)
     unit_info2 = reader.get_unit(tmp_path, "s1", "U01")
     assert unit_info2["roundtrip"]["metrics"]["distortion_count"] == 0
     assert unit_info2["roundtrip"]["attribution_verified"] is True
+
+
+def test_reconstructor_prompt_forbids_graph_meta_commentary_in_narrative():
+    assert "full_narrative" in rtv.RECONSTRUCTOR_SYSTEM
+    assert "边方向技术说明" in rtv.RECONSTRUCTOR_SYSTEM
+    assert "一律只登记在 `gaps` 字段中" in rtv.RECONSTRUCTOR_SYSTEM
