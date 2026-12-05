@@ -303,7 +303,7 @@ export default function SeriesDetailPage() {
                   : sp?.status === "completed"
                     ? `全系列 ${sp.staged_count}/${sp.unit_count} 單元已完成 PPT 生成並進入預覽區，可前往審閱發布。`
                     : sp?.status === "running"
-                      ? `背景生成中：已完成 ${sp.staged_count}/${sp.unit_count} 單元進預覽（每 10 秒自動刷新）。`
+                      ? `背景生成中：已通過評審 ${sp.passed_count}/${sp.unit_count}，已進預覽 ${sp.staged_count}/${sp.unit_count}（每 10 秒自動刷新）。`
                       : sp?.status === "queued"
                         ? `已排入隊列等待背景 worker 執行（由 ${sp.approved_by ?? "管理員"} 核准）。`
                         : sp?.status === "stage_blocked"
@@ -397,6 +397,11 @@ export default function SeriesDetailPage() {
                   {sp?.units?.[u.unit_id]?.status === "staged" && (
                     <span className="rounded-full bg-teal-50 px-2.5 py-0.5 font-medium text-teal-700">
                       {sp.units[u.unit_id].published_version ? "PPT 已發布" : "PPT 已進預覽"}
+                    </span>
+                  )}
+                  {sp?.units?.[u.unit_id]?.status === "passed" && (
+                    <span className="rounded-full bg-sky-50 px-2.5 py-0.5 font-medium text-sky-700">
+                      PPT 已通過
                     </span>
                   )}
                   {sp?.units?.[u.unit_id]?.status === "running" && (
