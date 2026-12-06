@@ -239,9 +239,17 @@ def _matthew_navigation(materials: list[dict[str, Any]], chapters: list[dict[str
         ]
         if members:
             members.sort(key=lambda item: (item["series_order"] or float("inf"), item["date"] or "", item["id"]))
-            group = {"id": key, "source": source, "items": [public_talk(item) for item in members]}
             if key == "matthew-2007":
-                group["available"] = False  # No reviewed PPT release for this series yet.
+                published_chapters = sorted({
+                    row["chapter"] for row in chapters
+                    if any(p.get("source") == "Ruxin" and p.get("published_slides") for p in (row.get("pages") or []))
+                })
+                if published_chapters:
+                    group = {"id": key, "source": "Ruxin", "chapters": published_chapters, "available": True}
+                else:
+                    group = {"id": key, "source": source, "items": [public_talk(item) for item in members], "available": False}
+            else:
+                group = {"id": key, "source": source, "items": [public_talk(item) for item in members]}
             output.append(group)
             grouped.update(item["id"] for item in members)
     talks = sorted(

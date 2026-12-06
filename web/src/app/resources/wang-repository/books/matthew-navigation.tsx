@@ -50,6 +50,7 @@ const nyscSource = "紐約靈命進深會";
 const sourceNames: Record<string, string> = {
   [nyscSource]: seriesDetails.nysc.title,
   教授釋經筆記: seriesDetails.notes.title,
+  Ruxin: seriesDetails["matthew-2007"].title,
 };
 const action = "inline-flex min-h-11 w-fit items-center rounded-lg border border-stone-300 bg-white px-3 text-sm font-medium text-stone-900 hover:border-amber-800 hover:text-amber-900";
 
@@ -96,7 +97,9 @@ export function MatthewBook({
     );
   const selected = navigation.series.find((item) => (
     item.available !== false && (
-      item.id === "matthew-2007" ? view === item.id : Boolean(source) && item.source === source
+      item.id === "matthew-2007"
+        ? (item.chapters ? Boolean(source) && item.source === source : view === item.id)
+        : Boolean(source) && item.source === source
     )
   ));
   const details = selected && seriesDetails[selected.id];
