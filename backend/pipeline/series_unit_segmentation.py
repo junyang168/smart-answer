@@ -14,6 +14,7 @@ from backend.pipeline import claim_unit_plan as unit_plan
 from backend.pipeline.argument_source import native_slide_request, project_argument_source
 
 VERSION = "series_unit_segmentation_v1"
+DEFAULT_STEP1_BATCH_SIZE = 120
 PK_RE = re.compile(r"^(L\d+)-(S\d{4})$")
 RANGE_RE = re.compile(r"^(L\d+-S\d{4})(?:\.\.(L\d+-S\d{4}))?$")
 
@@ -290,15 +291,23 @@ def build_paragraph_cards(
     cache_dir: Path,
     *,
     max_workers: int = 4,
+    step1_batch_size: int = DEFAULT_STEP1_BATCH_SIZE,
 ) -> dict[str, list[dict[str, Any]]]:
-    """Step 1: parallel per-lecture 4-field paragraph cards with content-hash caching."""
+    """Step 1: parallel per-lecture 4-field paragraph cards with content-hash caching.
+
+    Lectures with more than ``step1_batch_size`` non-empty paragraphs (e.g. Ruxin 200-300
+    paragraph lectures) are automatically chunked into sequential batches so output JSON
+    never truncates, with strict 1-to-1 ``pk`` verification per batch.
+    """
     cache_dir.mkdir(parents=True, exist_ok=True)
     model_id = getattr(client, "model", "unknown")
+    batch_limit = max(1, int(step1_batch_size))
 
     def process_lecture(lec: ProjectedLecture) -> tuple[str, list[dict[str, Any]]]:
         non_empty = [p for p in lec.paragraphs if not p.is_empty]
         slides, images = _slide_context(non_empty, cache_dir / lec.spec.lecture)
         prompt = STEP1_PROMPT + (SLIDE_CONTEXT if slides else "")
+        is_batched = len(non_empty) > batch_limit
         cache_key = _sha256_json(
             {
                 "source_id": lec.spec.source_id,
@@ -306,6 +315,7 @@ def build_paragraph_cards(
                 "model": model_id,
                 "prompt_sha256": _sha256_text(prompt),
                 **({"image_text_bindings_sha256": _sha256_json(slides)} if slides else {}),
+                **({"step1_batch_size": batch_limit} if is_batched else {}),
             }
         )[:16]
         cache_file = cache_dir / f"step1_{lec.spec.lecture}_{cache_key}.json"
@@ -314,23 +324,43 @@ def build_paragraph_cards(
 
         by_pk_reply: dict[str, dict[str, Any]] = {}
         if non_empty:
-            payload = {
-                "lecture": lec.spec.lecture,
-                "source_id": lec.spec.source_id,
-                "paragraphs": [{"pk": p.pk, "chars": p.chars, "text": p.text} for p in non_empty],
-            }
-            if slides:
-                payload["slides"] = slides
-            reply = _call_json(client, prompt, payload, STEP1_SCHEMA, images=images)
-            cards_raw = reply.get("cards", [])
-            expected_pks = [p.pk for p in non_empty]
-            got_pks = [c["pk"] for c in cards_raw]
-            if got_pks != expected_pks:
-                raise ValueError(
-                    f"Step 1 card pk mismatch for {lec.spec.lecture}: expected {len(expected_pks)} pks, got {len(got_pks)}"
-                )
-            for c in cards_raw:
-                by_pk_reply[c["pk"]] = c
+            if not is_batched:
+                chunks = [non_empty]
+            else:
+                chunks = [
+                    non_empty[i : i + batch_limit]
+                    for i in range(0, len(non_empty), batch_limit)
+                ]
+            for bidx, chunk in enumerate(chunks, 1):
+                if not is_batched:
+                    chunk_slides, chunk_images = slides, images
+                else:
+                    chunk_slides, chunk_images = _slide_context(
+                        chunk, cache_dir / lec.spec.lecture / f"batch_{bidx}"
+                    )
+                chunk_prompt = STEP1_PROMPT + (SLIDE_CONTEXT if chunk_slides else "")
+                payload: dict[str, Any] = {
+                    "lecture": lec.spec.lecture,
+                    "source_id": lec.spec.source_id,
+                    "paragraphs": [{"pk": p.pk, "chars": p.chars, "text": p.text} for p in chunk],
+                }
+                if is_batched:
+                    payload["batch_index"] = bidx
+                    payload["batch_count"] = len(chunks)
+                if chunk_slides:
+                    payload["slides"] = chunk_slides
+                reply = _call_json(client, chunk_prompt, payload, STEP1_SCHEMA, images=chunk_images)
+                cards_raw = reply.get("cards", [])
+                expected_pks = [p.pk for p in chunk]
+                got_pks = [c["pk"] for c in cards_raw]
+                if got_pks != expected_pks:
+                    raise ValueError(
+                        f"Step 1 card pk mismatch for {lec.spec.lecture}"
+                        f"{f' batch {bidx}/{len(chunks)}' if is_batched else ''}: "
+                        f"expected {len(expected_pks)} pks, got {len(got_pks)}"
+                    )
+                for c in cards_raw:
+                    by_pk_reply[c["pk"]] = c
 
         final_cards: list[dict[str, Any]] = []
         for p in lec.paragraphs:
@@ -589,6 +619,19 @@ def validate_segmentation(
     }
 
 
+def _single_lecture_subseries(series: ProjectedSeries, lec: ProjectedLecture) -> ProjectedSeries:
+    sub_pks = [p.pk for p in lec.paragraphs]
+    sub_empty = {p.pk for p in lec.paragraphs if p.is_empty}
+    return ProjectedSeries(
+        series_name=f"{series.series_name} [{lec.spec.lecture}]",
+        lectures=[lec],
+        by_pk={p.pk: p for p in lec.paragraphs},
+        lecture_order={lec.spec.lecture: 0},
+        all_pks=sub_pks,
+        empty_pks=sub_empty,
+    )
+
+
 def segment_series(
     series: ProjectedSeries,
     cards_by_lecture: dict[str, list[dict[str, Any]]],
@@ -597,9 +640,53 @@ def segment_series(
     *,
     max_retries: int = 2,
     max_unit_utf8_bytes: int = 72000,
+    independent_lectures: bool = False,
 ) -> dict[str, Any]:
-    """Step 2: single-pass series segmentation with full cache key and bounded invariant retries."""
+    """Step 2: series segmentation with full cache key and bounded invariant retries.
+
+    When ``independent_lectures=True`` (e.g. standalone topical lectures, Q&A, baptism
+    testimonies), each lecture is segmented independently with zero cross-lecture merges,
+    then renumbered sequentially into one flat series segmentation.
+    """
     cache_dir.mkdir(parents=True, exist_ok=True)
+    if independent_lectures and len(series.lectures) > 1:
+        combined_units: list[dict[str, Any]] = []
+        combined_non_arg: list[dict[str, Any]] = []
+        next_uid = 1
+        for lec in series.lectures:
+            sub_series = _single_lecture_subseries(series, lec)
+            sub_seg = segment_series(
+                sub_series,
+                {lec.spec.lecture: cards_by_lecture[lec.spec.lecture]},
+                client,
+                cache_dir / f"indep_{lec.spec.lecture}",
+                max_retries=max_retries,
+                max_unit_utf8_bytes=max_unit_utf8_bytes,
+                independent_lectures=False,
+            )
+            for u in sub_seg["units"]:
+                combined_units.append(
+                    {
+                        "unit_id": f"U{next_uid:02d}",
+                        "title": u["title"],
+                        "passage": u["passage"],
+                        "cross_lecture": False,
+                        "seam_evidence": None,
+                        "ranges": list(u["ranges"]),
+                    }
+                )
+                next_uid += 1
+            combined_non_arg.extend(sub_seg["non_argument_paragraphs"])
+        merged_raw = {
+            "units": combined_units,
+            "non_argument_paragraphs": combined_non_arg,
+        }
+        return validate_segmentation(
+            series,
+            normalize_empty_paragraphs(series, merged_raw),
+            max_unit_utf8_bytes=max_unit_utf8_bytes,
+        )
+
     seams = build_seam_excerpts(series, cards_by_lecture)
     slides, images = _slide_context(_seam_paragraphs(series, seams), cache_dir / "series")
     prompt = STEP2_PROMPT + (SLIDE_CONTEXT if slides else "")
