@@ -304,3 +304,18 @@ def test_recording_edit_returns_none_when_script_published_missing(tmp_path):
 
     result = chapter_preview_audio.recording_edit(tmp_path, "Rev Wang-5-Sunday-March 18 2007")
     assert result is None
+
+
+def test_reads_scripture_matches_embedded_verbatim_clause_and_greek_order():
+    bible = chapter_slide_eval.Bible()
+    # Embedded verbatim CUV clause inside a longer spoken sentence without quotation marks (2007 U18 S0111)
+    s_clause = "有錢的人在一個花園裏面自己所做的一個大的墳墓，他們就把它擺在那，然後呢什麼，又把大石頭滾到墓門口就去了。"
+    assert chapter_slide_eval.reads_scripture(s_clause, "mat-27-60", bible) is True
+    # Multi-verse reading in Greek word order (2007 U17 S0058: 41 matching bigrams)
+    s_greek = (
+        "忽然殿裡的幔子裂為從上至下兩半，地也震動，磐石也崩裂，墳墓也開了，"
+        "許多已睡的聖徒的身體，已睡的聖體由起來的，他們出來從墳墓裏，他的復活以後，進入聖城，向許多人顯現。"
+    )
+    assert chapter_slide_eval.reads_scripture(s_greek, "mat-27-51-53", bible) is True
+    # Paraphrase without verbatim clause must still return False
+    assert chapter_slide_eval.reads_scripture("抹大拉的瑪麗亞還有幾個婦人看到墳墓在哪裡。", "mat-27-61", bible) is False
