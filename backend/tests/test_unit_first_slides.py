@@ -319,3 +319,12 @@ def test_reads_scripture_matches_embedded_verbatim_clause_and_greek_order():
     assert chapter_slide_eval.reads_scripture(s_greek, "mat-27-51-53", bible) is True
     # Paraphrase without verbatim clause must still return False
     assert chapter_slide_eval.reads_scripture("抹大拉的瑪麗亞還有幾個婦人看到墳墓在哪裡。", "mat-27-61", bible) is False
+
+
+def test_preview_transcript_path_falls_back_to_script_review(tmp_path):
+    from backend.pipeline import chapter_series_slide_preview as preview
+
+    review = tmp_path / "script_review" / "Rev Wang-5-Sunday-March 18 2007.json"
+    review.parent.mkdir(parents=True, exist_ok=True)
+    review.write_text('{"script": []}', encoding="utf-8")
+    assert preview._transcript_path(tmp_path, "Rev Wang-5-Sunday-March 18 2007") == review
