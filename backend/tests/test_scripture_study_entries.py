@@ -238,3 +238,12 @@ def test_study_packet_marks_omitted_and_unresolved_positions_and_nodes():
     pkt = study_packet(spec, graph, audio, verses)
     assert 3 in pkt["omitted_positions"]
     assert "OMIT" in pkt["omitted_nodes"]
+
+
+def test_extract_prompt_carries_target_verse_and_thesis_invariants():
+    from backend.pipeline.scripture_study_entries import EXTRACT_PROMPT
+
+    assert "逐節對照 target 的和合本經文內容" in EXTRACT_PROMPT
+    assert "不可因 reading_matches 為空就直接照抄投影片" in EXTRACT_PROMPT
+    assert "開頭主旨釋經必須留在入口內" in EXTRACT_PROMPT
+    assert "不可誤判為單純牧養勸勉而回空陣列" in EXTRACT_PROMPT
