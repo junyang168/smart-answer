@@ -105,6 +105,13 @@ for path in "$RELEASES_DIR"/*; do
   [[ "$path" != "$ACTIVE" ]] || continue
   [[ -z "$ROLLBACK" || "$path" != "$ROLLBACK" ]] || continue
 
+  # Never delete a release directory while a long-running worker (e.g. slides
+  # queue) started from that release is still alive.
+  if ps -ax -o args= 2>/dev/null | grep -Fq "$path"; then
+    log "Keeping in-use: $name"
+    continue
+  fi
+
   size_kb="$(du -sk "$path" 2>/dev/null | awk '{print $1}')"
   freed_kb=$((freed_kb + ${size_kb:-0}))
   removed=$((removed + 1))

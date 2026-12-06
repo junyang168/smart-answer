@@ -280,3 +280,27 @@ def test_window_inheritance_skips_malformed_previous_window_checks():
         {"slide": "S0183", "criterion": "argument-3", "passed": True, "evidence": "wrong slide"},
     ]
     assert chapter_slide_eval._receipt_checks(malformed, expected) != []
+
+
+def test_review_windows_splits_oversized_packet_by_max_bytes():
+    """Packets exceeding max_bytes split recursively even when slide count <= WINDOW_SLIDES."""
+    slides = [
+        {"first": f"S{i:04d}", "last": f"S{i:04d}", "points": [{"text": f"p{i}", "source": f"C{i}"}]}
+        for i in range(1, 7)
+    ]
+    source = [{"id": f"S{i:04d}", "text": "講員原話內容" * 60} for i in range(1, 7)]
+    packet = {"criteria": {"faithfulness": "f"}, "source": source, "slides": slides}
+
+    assert chapter_slide_eval.review_windows(packet, size=8, max_bytes=None) == []
+    windows = chapter_slide_eval.review_windows(packet, size=8, max_bytes=3_000)
+    assert len(windows) >= 2
+    covered = [s["first"] for w in windows for s in w["slides"]]
+    assert covered == [s["first"] for s in slides]
+
+
+def test_recording_edit_returns_none_when_script_published_missing(tmp_path):
+    """Lectures with no script_published file (zero soft-deletions) must return None, not crash."""
+    from backend.pipeline import chapter_preview_audio
+
+    result = chapter_preview_audio.recording_edit(tmp_path, "Rev Wang-5-Sunday-March 18 2007")
+    assert result is None

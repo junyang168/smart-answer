@@ -74,7 +74,8 @@ def reviewed_media(data, title):
         if path.is_file():
             edit = cuts._load(data, title, path, preview=True)
             return "/web/video/" + edit["media"] if edit["media"] else None
-    if cuts.deletion_marks(cuts._transcript(data, title)) and cuts.suggest(data, title)["decisions"]:
+    transcript = cuts._transcript(data, title)
+    if transcript.is_file() and cuts.deletion_marks(transcript) and cuts.suggest(data, title)["decisions"]:
         raise ValueError("錄音剪輯尚未完成，請更新預覽")
     if not cuts._source(data, title).is_file():
         raise ValueError("找不到錄音")

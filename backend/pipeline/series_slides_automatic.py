@@ -353,6 +353,8 @@ def process_queue(
             review_model = str(qdata.get("review_model") or DEFAULT_REVIEW_MODEL)
             err_msg: str | None = None
             try:
+                if orchestrate_fn is None and not os.getenv("TYPESAFE_API_KEY"):
+                    raise RuntimeError("TYPESAFE_API_KEY is required in production .env before starting PPT generation")
                 run_orch(
                     cfg,
                     data_dir=data,
