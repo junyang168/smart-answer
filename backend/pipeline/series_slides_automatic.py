@@ -140,13 +140,35 @@ def series_slides_status(data: Path, series_id: str) -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         pub_series = {}
 
+    try:
+        from backend.pipeline import scripture_study_automatic as study_auto
+    except Exception:  # noqa: BLE001
+        study_auto = None
+
     units_summary: dict[str, dict[str, Any]] = {}
     for uid in unit_ids:
-        pub_ver = (pub_series.get(uid) or {}).get("version")
+        pub_row = pub_series.get(uid) or {}
+        pub_ver = pub_row.get("version")
         u_sum = _summarize_unit_state(raw_units.get(uid) or {}, pub_ver)
         if u_sum["status"] == "pending" and pub_ver:
             u_sum["status"] = "staged"
             u_sum["preview_version"] = pub_ver
+        study_status: str | None = None
+        study_detail: str | None = None
+        if pub_ver:
+            if pub_row.get("study"):
+                study_status = "published"
+            elif pub_row.get("study_prepare") and study_auto is not None:
+                try:
+                    st = study_auto.state(data, study_auto.StudyRelease(series_id, uid, pub_ver))
+                    study_status = str(st.get("status") or "queued")
+                    study_detail = st.get("detail") or None
+                except Exception:  # noqa: BLE001
+                    study_status = "queued"
+            elif pub_row.get("study_prepare"):
+                study_status = "queued"
+        u_sum["study_status"] = study_status
+        u_sum["study_detail"] = study_detail
         units_summary[uid] = u_sum
 
     unit_count = len(unit_ids)
@@ -155,6 +177,15 @@ def series_slides_status(data: Path, series_id: str) -> dict[str, Any]:
     published_count = sum(1 for u in units_summary.values() if u["published_version"])
     stage_blocked_count = sum(1 for u in units_summary.values() if u["status"] == "stage_blocked")
     needs_attention_count = sum(1 for u in units_summary.values() if u["status"] == "needs_attention")
+    study_ready_count = sum(1 for u in units_summary.values() if u.get("study_status") in {"published", "no_entries"})
+    study_pending_count = sum(
+        1 for u in units_summary.values()
+        if u.get("study_status") in {"queued", "preparing", "retry_pending", "waiting_eval"}
+    )
+    study_review_required_count = sum(
+        1 for u in units_summary.values()
+        if u.get("study_status") in {"review_required", "call_unresolved", "source_changed"}
+    )
 
     if qdata:
         status = str(qdata.get("status") or "queued")
@@ -185,6 +216,9 @@ def series_slides_status(data: Path, series_id: str) -> dict[str, Any]:
         "published_count": published_count,
         "stage_blocked_count": stage_blocked_count,
         "needs_attention_count": needs_attention_count,
+        "study_ready_count": study_ready_count,
+        "study_pending_count": study_pending_count,
+        "study_review_required_count": study_review_required_count,
         "started_at": qdata.get("started_at") if qdata else None,
         "finished_at": qdata.get("finished_at") if qdata else None,
         "error": qdata.get("error") if qdata else None,

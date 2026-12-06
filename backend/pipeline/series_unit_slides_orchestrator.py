@@ -452,6 +452,34 @@ def _classify_failure(
     return "needs_rca", findings
 
 
+def _scripture_normalization_diffs(run_dir: str | None) -> list[str]:
+    """Compare raw writer scriptures vs normalized scriptures to surface timing/drop bugs fast."""
+    if not run_dir:
+        return []
+    rd = Path(run_dir)
+    if not rd.is_dir():
+        return []
+    calls_dir = rd / "calls"
+    data_dir = rd / "data" / "chapter_slides"
+    if not calls_dir.is_dir() or not data_dir.is_dir():
+        return []
+    ans_path = next(calls_dir.rglob("answer.json"), None)
+    slide_path = next((p for p in data_dir.rglob("*.json") if p.name.count(".") == 1), None)
+    if not ans_path or not slide_path:
+        return []
+    try:
+        raw_slides = {s["first"]: s.get("scriptures") or [] for s in json.loads(ans_path.read_text()).get("slides", [])}
+        norm_slides = {s["first"]: s.get("scriptures") or [] for s in json.loads(slide_path.read_text()).get("slides", [])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    diffs: list[str] = []
+    for first, raw_sc in raw_slides.items():
+        norm_sc = norm_slides.get(first, [])
+        if len(raw_sc) != len(norm_sc):
+            diffs.append(f"{first}: writer={len(raw_sc)} ({[x.get('ref') for x in raw_sc]}) vs norm={len(norm_sc)} ({[x.get('slug') for x in norm_sc]})")
+    return diffs
+
+
 def render_report(state: dict[str, Any]) -> str:
     """Render deterministic failure/RCA markdown report."""
     lines = [
@@ -462,11 +490,16 @@ def render_report(state: dict[str, Any]) -> str:
     units = state.get("units") or {}
     passed_units = 0
     issue_rows: list[str] = []
+    norm_diffs: list[str] = []
     for uid in sorted(units):
         u = units[uid]
         recs = u.get("recordings") or {}
         if recs and all(r.get("status") == "passed" for r in recs.values()):
             passed_units += 1
+        preview = u.get("preview") or {}
+        if preview.get("status") == "stage_blocked":
+            err = str(preview.get("error") or "").replace("|", "/").replace("\n", " ")
+            issue_rows.append(f"| {uid} | `__preview__` | `stage_blocked` | stage | `major` | {err} | `` |")
         for source_id, r in recs.items():
             st = r.get("status")
             if st == "passed":
@@ -482,6 +515,8 @@ def render_report(state: dict[str, Any]) -> str:
                 f"| {uid} | {source_id} | `{st}` | {gate} | `{','.join(severities)}` | "
                 f"{verbatim.replace('|', '/').replace(chr(10), ' ')} | `{r.get('run_dir', '')}` |"
             )
+            for diff in _scripture_normalization_diffs(r.get("run_dir")):
+                norm_diffs.append(f"- **{uid}** (`{source_id}`): {diff}")
 
     lines.extend([
         f"- 單元進度：**{passed_units} / {len(units)}** 全部通過",
@@ -496,6 +531,13 @@ def render_report(state: dict[str, Any]) -> str:
             "| 單元 | 堂次 | 狀態 | 卡關處 | Severity | 評審／錯誤原文 | 資料夾路徑 |",
             "| --- | --- | --- | --- | --- | --- | --- |",
             *issue_rows,
+        ])
+    if norm_diffs:
+        lines.extend([
+            "",
+            "## Writer vs 正規化經文差異（疑似 timing / reads_scripture 漏判）",
+            "",
+            *norm_diffs,
         ])
     return "\n".join(lines) + "\n"
 

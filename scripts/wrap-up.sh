@@ -45,9 +45,19 @@ if (( CLEANUP )); then
   [[ -x "$root/scripts/reconcile-closed-worktrees.sh" ]] \
     || fail "lifecycle reconciler is missing from $BRANCH"
   issue_state="$(gh issue view "$NUMBER" --json state -q .state 2>/dev/null || echo UNKNOWN)"
-  [[ "$issue_state" == "CLOSED" ]] \
-    || fail "issue #$NUMBER is $issue_state, not CLOSED — cleanup would hide a tracking error"
-  exec "$root/scripts/reconcile-closed-worktrees.sh" --issue "$NUMBER"
+  if [[ "$issue_state" == "CLOSED" ]]; then
+    exec "$root/scripts/reconcile-closed-worktrees.sh" --issue "$NUMBER"
+  fi
+  pr_body="$(gh pr view "$BRANCH" --json body -q .body 2>/dev/null || true)"
+  if (( PART_OF )) || grep -qE "(^|[[:space:]])Part of #${NUMBER}([^0-9]|$)" <<<"$pr_body"; then
+    [[ -z "$(git status --porcelain)" ]] || fail "dirty worktree — commit or clean before removing $root"
+    main_checkout="$(git worktree list --porcelain | awk '/^worktree /{print substr($0, 10); exit}')"
+    cd "$main_checkout"
+    git worktree remove "$root"
+    printf 'wrap-up: removed merged --part-of worktree %s (issue #%s remains %s)\n' "$root" "$NUMBER" "$issue_state"
+    exit 0
+  fi
+  fail "issue #$NUMBER is $issue_state, not CLOSED — cleanup would hide a tracking error (pass --part-of for merged iterative PRs)"
 fi
 
 [[ -z "$(git status --porcelain)" ]] || fail "uncommitted changes — commit them before opening the PR"
