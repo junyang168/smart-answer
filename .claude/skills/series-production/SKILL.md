@@ -1,0 +1,80 @@
+---
+name: series-production
+description: 端到端執行與運維一個講道系列的「論證層 → 逐節聆聽 PPT → 查經資料入口」三階段生產線，並落實跨三階段共通的 major issue RCA、系統修復、回歸測試、盲跑重驗與多系列迭代不急著關票紀律。Claude Code、Codex、Antigravity 共用。
+---
+
+# 系列端到端生產線（論證層 → 逐節聆聽 PPT → 查經入口）
+
+本 skill 統整三個首尾相連、結構同構的系列生產階段：
+
+```text
+階段 1：論證層生成（unit_argument → series_argument）
+   └─ 人工審閱核准（/admin/wang/series/[seriesId]）
+        ↓
+階段 2：逐節聆聽 PPT 生成（series_slides_automatic → /admin/wang/slide-previews）
+   └─ 人工抽查並發布（published/catalog.json）
+        ↓
+階段 3：查經資料入口生成（scripture_study_automatic → 公開查經工具）
+```
+
+每一階段都以「上一階段經過人工核准／發布的凍結快照」作為唯一輸入；任何一階段都不繞過獨立模型核對，也不得手改產物敷衍過關。
+
+## 一、三階段共通的 5 步閉環
+
+無論在哪一階段，只要出現失敗、`needs_attention`、`stage_blocked` 或獨立審核判定 `major`（`review_required`），一律走完整閉環：
+
+1. **跑批與獨立核對**：由維護中的自動排程跑生成＋獨立模型審核。`minor` 走有界自動修訂；`major` 或程式異常立刻 fail-closed 暫停，不盲目重試。
+2. **Triage & RCA（先找根因，不急著重跑）**：
+   - 讀回該單元實際保存的輸入快照、模型候選輸出、審核意見與對應程式／prompt。
+   - 明確區分三類根因：
+     - **系統／prompt 缺口**（例如分窗超長截斷、經文匹配漏判、prompt 規則張力導致切頭／留空／照抄投影片經節）；
+     - **上游來源／資料問題**（例如講次只在 `script_review/` 尚未進 `script_published/`）；
+     - **真正的內容裁決**（才需要交由負責人定奪）。
+   - 禁止手動修補產物文字或覆蓋舊審核收據。
+3. **在自己的 worktree 修系統並補回歸測試（不必關票、不必另開票）**：
+   - 沿用當前迭代票，在獨立 worktree（`scripts/work-on.sh <ticket> <slug>`）修改共用程式碼或 prompt，補上針對該失敗案例的回歸測試並用 `backend/.venv/bin/python -m pytest` 驗證。
+   - 多系列持續迭代的管線修復 PR 一律用 `scripts/wrap-up.sh --part-of`（寫 `Part of #N` 而非 `Closes #N`），合併後用 `./scripts/deploy.sh` 部署到正式機。
+4. **盲跑重驗（保留稽核紀錄）**：
+   - 部署完成後，只對受影響單元執行該階段的正式重跑入口（保留既有失敗紀錄，如新 `attempt` 或 `--retry`），驗證新版系統能在無人工介入下**盲跑過關**。
+   - 若仍暴露新缺陷，回到第 2 步直到該系列 100% 通過。
+5. **人工閘門交接下一環，且不急著關票**：
+   - 只有負責人完成人工核准／發布，才觸發下一階段（絕不自動發布到公開 `published/catalog.json`）。
+   - **即使單個系列重跑全數通過，也不要急著關掉管線票**：後續還有更多系列會持續暴露邊角案例，這是持續迭代過程；直到負責人明確同意才關票。
+
+---
+
+## 二、各階段入口、狀態檢查與重跑命令
+
+> 所有正式機執行都從當前 active release（`/opt/homebrew/var/www/smart-answer-deploy/releases/<sha>`）執行，並使用該 release 的 `backend/.venv/bin/python`。
+
+### 階段 1：論證層生成（`unit_argument` → `series_argument`）
+- **權威設計**：
+  - `docs/wang-knowledge-platform/10-extraction/unit_argument_design.md`
+  - `docs/wang-knowledge-platform/10-extraction/series_argument_design.md`
+- **重點規則**：任何單元重做或重新入庫，系列論證自動標為過期；重跑按請求 SHA 重放未變步驟。
+- **交接閘門**：所有單元入庫並通過檢核後，由負責人在 `/admin/wang/series/[seriesId]` 點擊「核准論證層並排隊生成 PPT」。
+
+### 階段 2：逐節聆聽 PPT 生成（`series_slides_automatic`）
+- **權威設計**：
+  - `docs/wang-knowledge-platform/30-authoring/series_approval_to_slides_queue_design.md`
+  - `docs/wang-knowledge-platform/30-authoring/series_unit_slides_orchestrator_design.md`
+- **核准後自動執行**：後端寫入 `slides-orchestrator/queue.json` 並喚醒 `series_slides_automatic`（含 LaunchAgent 恢復排程），以 `unit_mode=True`、`--review-model gemini-4-neon-high` 執行，每通過一單元即刻進預覽區。
+- **常見 RCA 檢查點**：
+  - `needs_attention`：查 `slides-orchestrator/<UNIT>/attempt-N/round1.semantic-eval.json` 與 `calls/*/answer.json`（對照 writer 原始輸出與正規化後差異，確認是 `reads_scripture`、分窗大小或模型本身）。
+  - `stage_blocked`：查 `state.json` 裡的 `preview.error`（例如 `script_published`／`script_review` 來源格式或音訊切分）。
+- **重跑方式**：修完系統並 `./scripts/deploy.sh` 後，由 `series_unit_slides_orchestrator` 對未過關單元跑新 `attempt` 並 `do_stage=True`；已過關單元自動跳過。
+- **交接閘門**：全部單元進 `/admin/wang/slide-previews` 後，由負責人抽查並點擊「發布」。
+
+### 階段 3：查經資料入口生成（`scripture_study_automatic`）
+- **權威設計**：
+  - `docs/wang-knowledge-platform/60-reference-commentary/bible_study_post_publication_automation.md`
+- **發布後自動執行**：`chapter_preview_publish.publish_request` 提交公開聆聽目錄後自動喚醒 `scripture_study_automatic`，對每個 `study_prepare: true` 的單元做 `extract_entries` → 獨立核對 `_run_review` → 發布並驗證公開 API。
+- **Triage & RCA 檢查點**：
+  - 查 `scripture_study_automatic.state(data, StudyRelease(series, unit, version))` 與對應工作目錄裡的 `inputs.json`、`selection/*/answer.json`。
+  - `minor` 會自動修訂 1 輪；`major` 立刻停在 `review_required` 供 RCA。
+- **標準重跑命令（歸檔舊紀錄、不覆蓋稽核）**：
+  ```bash
+  backend/.venv/bin/python -m backend.pipeline.scripture_study_automatic \
+    --data /opt/homebrew/var/www/church/web/data \
+    --retry <SERIES> <UNIT> [UNIT ...]
+  ```

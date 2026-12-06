@@ -274,6 +274,14 @@ name. That line has to exist before the merge — GitHub will not create the lin
 afterwards and `deployed-issues.sh` reports only real links. The board moves the
 card to Done by itself once the merge closes the issue; nobody sets it by hand.
 
+For iterative multi-series pipeline tickets (argument layer, listening slides,
+scripture-study automation), do not rush to close the ticket after a single
+series passes or a single RCA fix lands. Keep fixing system issues in your
+worktree and open PRs with `scripts/wrap-up.sh --part-of` (`Part of #N`) so the
+ticket stays open across series until the owner explicitly agrees to close it.
+See `.claude/skills/series-production/SKILL.md` for the shared triage → fix →
+test → deploy → blind-rerun loop across all three stages.
+
 `.claude/settings.json` carries two hooks that put these rules in front of an
 agent at the start of a task and warn when one stops with work uncommitted.
 They are reminders, not gates: choosing the epic and writing the card are
