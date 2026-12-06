@@ -41,6 +41,23 @@ def test_reference_install_and_read_do_not_change_editor_or_argument_sources(set
     assert store.document('a', ITEM) == before
 
 
+def test_reference_install_allows_authenticated_editor_on_unassigned_or_other_owner_item(setup, tmp_path):
+    store, root, before, run = saved_run(setup, tmp_path)
+    # Remove assignment so no one currently owns the sermon
+    sermons_path = root / 'config/sermon.json'
+    sermons = read(sermons_path)
+    for row in sermons:
+        if row['item'] == ITEM:
+            row['assigned_to'] = None
+            row['assignment_epoch'] = None
+    atomic(sermons_path, sermons)
+    result = install(store, ITEM, run, 'a')
+    assert result['references'] == 1
+    assert len(listing(store, ITEM, 'a')['references']) == 1
+    with pytest.raises(ReviewError):
+        install(store, ITEM, run, 'not-a-user')
+
+
 @pytest.mark.parametrize('fault', ['image', 'classification', 'video'])
 def test_tampered_saved_inputs_do_not_create_a_catalog(setup, tmp_path, fault):
     store, _, _, run = saved_run(setup, tmp_path)

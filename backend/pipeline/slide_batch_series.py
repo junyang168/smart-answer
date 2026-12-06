@@ -640,7 +640,7 @@ def run_single_full(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--phase", choices=("manifest", "prescan", "run"), default="prescan")
+    parser.add_argument("--phase", choices=("manifest", "prescan", "run", "backfill-scripture"), default="prescan")
     parser.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT)
     parser.add_argument("--out-root", type=Path, default=DEFAULT_OUT_ROOT)
     parser.add_argument("--transcription-manifest", type=Path, default=DEFAULT_TRANSCRIPTION_MANIFEST)
@@ -685,6 +685,40 @@ def main(argv: list[str] | None = None) -> int:
             limit=args.limit,
         )
         print(json.dumps(report["summary"], ensure_ascii=False, indent=2), flush=True)
+        return 0
+
+    if args.phase == "backfill-scripture":
+        from backend.api.sc_api.transcript_review import ReviewStore
+        from backend.pipeline.scripture_slide_references import install as install_scripture_references
+
+        store = ReviewStore(args.data_root.resolve())
+        entries = list(manifest["items"])
+        if items_filter:
+            entries = [e for e in entries if e["item"] in items_filter]
+        installed_items = []
+        total_refs = 0
+        for entry in entries:
+            out = Path(entry["work_dir"])
+            if not (out / "report.json").is_file():
+                continue
+            res = install_scripture_references(store, entry["item"], out, args.actor)
+            refs = res["references"]
+            total_refs += refs
+            installed_items.append({"item": entry["item"], "references": refs})
+            receipt_path = out / "batch-run-receipt.json"
+            if receipt_path.is_file():
+                rec = read_json(receipt_path)
+                rec["scripture_references"] = refs
+                rec["scripture_references_status"] = "installed"
+                save_json(receipt_path, rec)
+        print(
+            json.dumps(
+                {"items_checked": len(installed_items), "total_references": total_refs, "items": installed_items},
+                ensure_ascii=False,
+                indent=2,
+            ),
+            flush=True,
+        )
         return 0
 
     # --phase run: strict bounded Codex subscription pool (max 2)

@@ -76,8 +76,9 @@ def install(store, item, source_run, actor):
     catalog['operation_id'] = operation
     request = {'catalog_sha256': digest(catalog)}
     with store.lock(item):
-        meta = store.meta(item)[1]
-        store.require(actor, item, write=True, epoch=meta.get('assignment_epoch'))
+        _, permissions = store.require(actor, item, write=False)
+        if not permissions.intersection({'write_owned_item', 'write_any_item'}):
+            raise ReviewError(403, '沒有寫入經文參考頁的權限')
         rows, current = store.load(item)
         if snapshot and not current.get('source_video_sha256'):
             if rows != frozen_rows or current['paragraph_bindings'] != original['paragraph_bindings']:
