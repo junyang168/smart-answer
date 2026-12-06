@@ -69,8 +69,17 @@ def _row(data_root: Path, selection: dict, slides: dict) -> dict:
     return align_playback_intervals(audio._retimed(recording["retime"], row))
 
 
+def _series_source(series_hint: str) -> str:
+    lowered = series_hint.lower()
+    if "nysc" in lowered:
+        return "紐約靈命進深會"
+    if "dallas" in lowered:
+        return "達拉斯聖道教會"
+    return "Ruxin"
+
+
 def playback_index(data_root: Path, passage: str, unit_id: str, unit_title: str,
-                   runs: list[tuple[dict, dict]]) -> dict:
+                   runs: list[tuple[dict, dict]], *, source: str = "紐約靈命進深會") -> dict:
     """One section for the unit; a unit that spans several recordings of the series plays
     them in order, one sermon per recording."""
     section = {"passage": f"{passage}-unit-{unit_id}", "unit_id": unit_id,
@@ -80,7 +89,7 @@ def playback_index(data_root: Path, passage: str, unit_id: str, unit_title: str,
     from backend.api.scripture import format_chinese_reference
 
     index = {"schema_version": "wang_original_audio_index_v4", "passage": passage,
-             "label": format_chinese_reference(passage), "source": "紐約靈命進深會",
+             "label": format_chinese_reference(passage), "source": source,
              "title": "單元投影片預覽", "sermons": [], "sections": [section],
              "missing_lectures": [], "selection_preview": True}
     index = chapter_preview_audio.project(index, data_root)
@@ -208,7 +217,8 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path], *, 
     # A unit that spans chapters is filed under the chapter the owner names (U01, 太4:23–9:35, sits
     # at the front of 太5, where the structure of chapters 5–9 is taught); the files stay where they are.
     shown = as_chapter or passage
-    index = playback_index(data_root, shown, unit_id, unit_title, runs)
+    series_hint = str((runs[0][0].get("subunit") or {}).get("series") or run_dirs[0])
+    index = playback_index(data_root, shown, unit_id, unit_title, runs, source=_series_source(series_hint))
     from backend.api.scripture import format_chinese_reference
 
     snapshot = {"bundle": digest(files), "chapter": shown, "chapter_label": format_chinese_reference(shown),
