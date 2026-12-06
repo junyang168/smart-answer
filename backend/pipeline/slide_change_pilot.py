@@ -260,10 +260,47 @@ def hamming_distance(a: str, b: str) -> int:
     return (int(a, 16) ^ int(b, 16)).bit_count()
 
 
+def highpass_normalized(frame: np.ndarray) -> np.ndarray:
+    """Subtract smooth local luminance so camera auto-exposure and projector flicker cancel out."""
+    small = cv2.resize(frame, (320, 240), interpolation=cv2.INTER_AREA).astype(np.float32)
+    bg = cv2.GaussianBlur(small, (31, 31), 0)
+    return cv2.GaussianBlur(small - bg, (3, 3), 0)
+
+
+def highpass_difference(a: np.ndarray, b: np.ndarray, pixel_thresh: float = 22.0) -> float:
+    return float(np.mean(np.max(np.abs(a - b), axis=2) >= pixel_thresh))
+
+
+def _settled_median_roi(video: Path, start_ms: int, end_ms: int, samples: int = 25) -> tuple[int, int, int, int] | None:
+    """Sample middle 15%-85% of recording to lock onto the settled tripod projector ROI."""
+    cap = cv2.VideoCapture(str(video))
+    if not cap.isOpened():
+        return None
+    rois = []
+    try:
+        span = max(1, end_ms - start_ms)
+        for i in range(samples):
+            t_ms = start_ms + span * (0.15 + 0.70 * i / max(1, samples - 1))
+            cap.set(cv2.CAP_PROP_POS_MSEC, t_ms)
+            ok, frame = cap.read()
+            if ok and frame is not None:
+                rois.append(propose_roi(frame))
+    finally:
+        cap.release()
+    if not rois:
+        return None
+    med = np.median(np.array(rois), axis=0).astype(int)
+    return (int(med[0]), int(med[1]), max(16, int(med[2])), max(16, int(med[3])))
+
+
 def sample_and_detect(video: Path, out: Path, *, start_ms: int, end_ms: int,
                       interval_ms: int = 500, threshold: float = 0.0025,
-                      stable_ms: int = 500, include_initial: bool = False) -> tuple[dict, dict]:
+                      stable_ms: int = 500, include_initial: bool = False,
+                      camera_deflicker: bool = False) -> tuple[dict, dict]:
     """Decode sequentially in memory and persist only candidate/context frames to disk."""
+    if camera_deflicker:
+        threshold = 0.008 if threshold == 0.0025 else threshold
+        stable_ms = 1500 if stable_ms == 500 else stable_ms
     if interval_ms <= 0 or start_ms < 0 or end_ms <= start_ms or not 0 < threshold < 1 or stable_ms < 0:
         raise ValueError("Invalid sample or detector settings")
     manifest_path, cand_path = out / "manifest.json", out / "candidates.json"
@@ -275,6 +312,7 @@ def sample_and_detect(video: Path, out: Path, *, start_ms: int, end_ms: int,
         if saved["identity"] == identity:
             return saved, read_json(cand_path)
         raise ValueError("Output contains a different source/window; choose a new output directory")
+    fixed_roi = _settled_median_roi(video, start_ms, end_ms) if camera_deflicker else None
     started = time.perf_counter()
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
@@ -306,13 +344,20 @@ def sample_and_detect(video: Path, out: Path, *, start_ms: int, end_ms: int,
                 if not ok:
                     raise ValueError(f"Could not decode source frame {frame_no}")
                 ms = round(pts)
-                roi = propose_roi(frame)
+                roi = fixed_roi if fixed_roi is not None else propose_roi(frame)
                 scaled = cv2.resize(frame, (960, round(height * 960 / width)))
                 x, y, w, h = roi
-                sx, sy, sw, sh = (round(x * 960 / width), round(y * 960 / width),
-                                  max(1, round(w * 960 / width)), max(1, round(h * 960 / width)))
-                crop = scaled[sy:sy + sh, sx:sx + sw]
-                image = normalized(crop if crop.size else scaled)
+                if camera_deflicker:
+                    # Inset 3% on each edge for comparison to avoid bezel/border jitter while preserving full ROI for export
+                    mx, my = int(w * 0.03), int(h * 0.03)
+                    cx, cy, cw, ch = x + mx, y + my, max(16, w - 2 * mx), max(16, h - 2 * my)
+                    crop = frame[cy:cy + ch, cx:cx + cw]
+                    image = highpass_normalized(crop if crop.size else frame)
+                else:
+                    sx, sy, sw, sh = (round(x * 960 / width), round(y * 960 / width),
+                                      max(1, round(w * 960 / width)), max(1, round(h * 960 / width)))
+                    crop = scaled[sy:sy + sh, sx:sx + sw]
+                    image = normalized(crop if crop.size else scaled)
                 row = {"id": f"f-{ms:09d}", "time_ms": ms, "decoder_pts_ms": pts,
                        "source_frame_number": frame_no, "image": f"frames/f-{ms:09d}.jpg",
                        "roi_original_xywh": list(roi)}
@@ -324,7 +369,8 @@ def sample_and_detect(video: Path, out: Path, *, start_ms: int, end_ms: int,
                                            "change_from_ms": ms, "stable_ms": ms, "initial_acquisition": True,
                                            "changed_fraction": 0.0})
                 else:
-                    change, movement = difference(anchor, image), difference(previous, image)
+                    diff_fn = highpass_difference if camera_deflicker else difference
+                    change, movement = diff_fn(anchor, image), diff_fn(previous, image)
                     if change >= threshold:
                         if pending is None:
                             pending = {"from_ms": ms, "before": anchor_row}

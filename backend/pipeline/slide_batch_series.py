@@ -357,7 +357,7 @@ def prescan_bucket(non_initial_changes: int) -> str:
     return "81_plus_changes"
 
 
-def prescan_item(entry: dict[str, Any]) -> dict[str, Any]:
+def prescan_item(entry: dict[str, Any], *, camera_deflicker: bool = False) -> dict[str, Any]:
     """Run local-only ffprobe + sample_and_detect for one manifest item (0 model calls)."""
     item = entry["item"]
     video_str = entry.get("video_path")
@@ -372,18 +372,17 @@ def prescan_item(entry: dict[str, Any]) -> dict[str, Any]:
 
     video = Path(video_str)
     work_dir = Path(entry["work_dir"])
+    if camera_deflicker and work_dir.name == "editor-slides":
+        work_dir = work_dir.with_name("editor-slides-deflicker")
     summary_path = work_dir / "prescan-summary.json"
     started = time.perf_counter()
 
     duration_sec = probe_duration_seconds(video)
     end_ms = math.ceil(duration_sec * 1000)
-    manifest, candidates = sample_and_detect(
-        video,
-        work_dir / "slides",
-        start_ms=0,
-        end_ms=end_ms,
-        include_initial=True,
-    )
+    kwargs: dict[str, Any] = {"start_ms": 0, "end_ms": end_ms, "include_initial": True}
+    if camera_deflicker:
+        kwargs["camera_deflicker"] = True
+    manifest, candidates = sample_and_detect(video, work_dir / "slides", **kwargs)
     elapsed = round(time.perf_counter() - started, 2)
     cand_list = candidates.get("candidates", [])
     non_initial = sum(1 for c in cand_list if not c.get("initial_acquisition"))
@@ -541,6 +540,12 @@ def is_wave1_item(entry: dict[str, Any], prescan_by_item: dict[str, dict[str, An
     return True
 
 
+def is_wave2_2019_item(entry: dict[str, Any]) -> bool:
+    """Wave 2: 2019 tripod room-camera recordings."""
+    name = entry["item"]
+    return name.startswith("2019") or name.startswith("19")
+
+
 def run_single_full(
     entry: dict[str, Any],
     *,
@@ -548,6 +553,7 @@ def run_single_full(
     apply: bool = False,
     install_scripture_refs: bool = True,
     actor: str = "junyang168@gmail.com",
+    camera_deflicker: bool = False,
 ) -> dict[str, Any]:
     """Run original-png-markdown.v1 slide extraction for one video, handling 0-event videos safely."""
     from argparse import Namespace
@@ -560,6 +566,8 @@ def run_single_full(
     video = Path(entry["video_path"])
     source_sha = entry["video_sha256"]
     out = Path(entry["work_dir"])
+    if camera_deflicker and out.name == "editor-slides":
+        out = out.with_name("editor-slides-deflicker")
     out.mkdir(parents=True, exist_ok=True)
     receipt_path = out / "batch-run-receipt.json"
     if receipt_path.is_file():
@@ -571,7 +579,7 @@ def run_single_full(
 
     started = time.perf_counter()
     # Ensure Phase 0 prescan + classify_slides handles 0 teaching-slide videos cleanly
-    prescan = prescan_item(entry)
+    prescan = prescan_item(entry, camera_deflicker=camera_deflicker)
     if prescan.get("prescan_status") != "done":
         return {"item": item, "run_status": "prescan_failed", "prescan": prescan}
 
@@ -646,7 +654,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--transcription-manifest", type=Path, default=DEFAULT_TRANSCRIPTION_MANIFEST)
     parser.add_argument("--prescan-workers", type=int, default=4)
     parser.add_argument("--codex-workers", type=int, default=2)
-    parser.add_argument("--wave", choices=("all", "wave1"), default="all")
+    parser.add_argument("--wave", choices=("all", "wave1", "wave2"), default="all")
+    parser.add_argument("--camera-deflicker", action="store_true")
     parser.add_argument("--items", nargs="*", help="Optional explicit item names to filter")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--skip-legacy-upgrades", action="store_true")
@@ -807,12 +816,16 @@ def main(argv: list[str] | None = None) -> int:
     entries = list(manifest["items"])
     if args.wave == "wave1":
         entries = [e for e in entries if is_wave1_item(e, prescan_by_item)]
+    elif args.wave == "wave2":
+        entries = [e for e in entries if is_wave2_2019_item(e)]
     if items_filter:
         entries = [e for e in entries if e["item"] in items_filter]
     if args.limit is not None:
         entries = entries[: args.limit]
 
-    run_status_path = args.out_root / "batch_run_status.json"
+    run_status_path = args.out_root / (
+        "wave2_run_status.json" if args.wave == "wave2" else "batch_run_status.json"
+    )
     lock = threading.Lock()
     results_by_item: dict[str, dict[str, Any]] = {}
     started_at = _now_iso()
@@ -843,6 +856,7 @@ def main(argv: list[str] | None = None) -> int:
                 apply=args.apply,
                 install_scripture_refs=not args.no_scripture_refs,
                 actor=args.actor,
+                camera_deflicker=args.camera_deflicker or args.wave == "wave2",
             )
         except Exception as exc:
             return {
