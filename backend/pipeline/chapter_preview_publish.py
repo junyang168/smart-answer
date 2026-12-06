@@ -161,9 +161,10 @@ def promote(data, series, selected, *, whole, previous, expected_study=None, app
         return len(selected)
 
 
-def chapter_entries(passage, records):
+def chapter_entries(passage, records, source=None):
     return [(sid, uid, entry) for sid, units in sorted(records.items())
-            for uid, entry in sorted(units.items()) if entry["chapter"] == passage]
+            for uid, entry in sorted(units.items())
+            if entry["chapter"] == passage and (source is None or entry.get("source") == source)]
 
 
 def published_section(section, passage, series, unit, index, version, title, unit_passage=None):

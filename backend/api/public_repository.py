@@ -272,36 +272,93 @@ def _matthew_navigation(materials: list[dict[str, Any]], chapters: list[dict[str
     }
 
 
+def chapter_pages_by_source() -> dict[tuple[str, int], list[dict[str, Any]]]:
+    """每章支援多個講道來源的按章頁面（例如第 24、26 章同時有 NYSC 與 Ruxin）。"""
+    from backend.api.config import DATA_BASE_PATH
+    from backend.api.scripture import parse_reference
+    from backend.pipeline.chapter_preview_publish import catalog, chapter_entries
+
+    base = chapter_pages()
+    grouped: dict[tuple[str, int], list[dict[str, Any]]] = {
+        key: [page] for key, page in base.items()
+    }
+    root = Path(DATA_BASE_PATH)
+    records = catalog(root)
+    seen_pairs: set[tuple[str, int, str]] = set()
+    for units in records.values():
+        for entry in units.values():
+            passage = entry["chapter"]
+            src = entry.get("source") or "紐約靈命進深會"
+            reference = parse_reference(passage)
+            key = str(reference["slug"]).lower(), int(reference["chapter"])
+            triple = (key[0], key[1], src)
+            if triple in seen_pairs:
+                continue
+            seen_pairs.add(triple)
+            entries = chapter_entries(passage, records, source=src)
+            if not entries:
+                continue
+            existing_list = grouped.setdefault(key, [])
+            match = next((p for p in existing_list if p.get("source") == src), None)
+            if match is None:
+                match = {
+                    "kind": "chapter",
+                    "passage": passage,
+                    "source": src,
+                    "media": "audio",
+                    "title": "、".join(e["title"] for _, _, e in entries),
+                    "published_slides": True,
+                    "published_unit_count": len(entries),
+                }
+                existing_list.append(match)
+            else:
+                plan = root / "chapter_exposition" / passage / "listening-units.json"
+                has_plan = plan.is_file() and src == "紐約靈命進深會"
+                titles = [e["title"] for _, _, e in entries]
+                if has_plan and match.get("title"):
+                    # Keep legacy plan title if not already merged
+                    pass
+                match["published_slides"] = True
+                match["published_unit_count"] = len(entries)
+                match["title"] = "、".join(titles)
+    return grouped
+
+
 def book_chapters(materials: list[dict[str, Any]], slug: str, articles: list[dict[str, Any]]) -> dict[str, Any]:
     """第二层：这卷书有讲道的章，各来源各几篇，有什么页面，有没有综合文章。"""
 
-    pages = chapter_pages()
+    pages_by_key = chapter_pages_by_source()
     notes = notes_pages()
     by_chapter: dict[int, list[dict[str, Any]]] = {}
     for item in materials:
         for book, chapter in item["chapters"]:
             if book == slug:
                 by_chapter.setdefault(chapter, []).append(item)
-    numbers = set(by_chapter) | {n for (b, n), p in pages.items() if b == slug and p.get("published_unit_count")}
+    numbers = set(by_chapter) | {
+        n for (b, n), plist in pages_by_key.items()
+        if b == slug and any(p.get("published_unit_count") for p in plist)
+    }
     if slug == "mat":
         numbers.update(number for book, number in notes if book == slug)
     rows = []
     for number in sorted(numbers):
         key = slug, number
         sources = _count(by_chapter.get(number, []))
-        page = pages.get(key)
-        if page and page.get("published_unit_count") and not any(s["name"] == page["source"] for s in sources):
-            sources.append({"name": page["source"], "count": 0, "unit": "講"})
+        plist = pages_by_key.get(key) or []
+        for page in plist:
+            if page.get("published_unit_count") and not any(s["name"] == page["source"] for s in sources):
+                sources.append({"name": page["source"], "count": 0, "unit": "講"})
         if key in notes and not any(source["name"] == NOTES for source in sources):
             sources.append({"name": NOTES, "count": 0, "unit": "講"})
+        all_pages = [
+            {k: v for k, v in p.items() if k != "passages"}
+            for p in [*plist, *([notes[key]] if key in notes else [])]
+        ]
         rows.append({
             "chapter": number,
             "sources": sources,
-            "page": {k: v for k, v in pages[key].items() if k != "passages"} if key in pages else None,
-            "pages": [
-                {k: v for k, v in page.items() if k != "passages"}
-                for page in (pages.get(key), notes.get(key)) if page
-            ],
+            "page": {k: v for k, v in plist[0].items() if k != "passages"} if plist else None,
+            "pages": all_pages,
             "articles": [] if slug == "mat" else [article for article in articles if key in article["chapters"]],
         })
     sources = _count(list({(i["kind"], i["id"]): i for rows in by_chapter.values() for i in rows}.values()))
@@ -316,7 +373,8 @@ def book_chapters(materials: list[dict[str, Any]], slug: str, articles: list[dic
 def chapter(materials: list[dict[str, Any]], slug: str, number: int, articles: list[dict[str, Any]]) -> dict[str, Any]:
     """第三层：一章，按来源分开；有按章页面的来源给页面，其余列出讲道。"""
 
-    page = chapter_pages().get((slug, number))
+    plist = chapter_pages_by_source().get((slug, number)) or []
+    pages_by_src = {p["source"]: p for p in plist}
     notes = notes_pages()
     here = [item for item in materials if (slug, number) in item["chapters"]]
     sources = []
@@ -329,13 +387,14 @@ def chapter(materials: list[dict[str, Any]], slug: str, number: int, articles: l
             **entry,
             "items": [{k: item[k] for k in ("kind", "id", "title", "date", "href")} for item in listed],
         }
-        if page and page["source"] == entry["name"]:
-            source["page"] = page
+        if entry["name"] in pages_by_src:
+            source["page"] = pages_by_src[entry["name"]]
         elif entry["name"] == NOTES and (slug, number) in notes:
             source["page"] = notes[(slug, number)]
         sources.append(source)
-    if page and page.get("published_unit_count") and not any(s["name"] == page["source"] for s in sources):
-        sources.append({"name": page["source"], "count": 0, "unit": "講", "items": [], "page": page})
+    for page in plist:
+        if page.get("published_unit_count") and not any(s["name"] == page["source"] for s in sources):
+            sources.append({"name": page["source"], "count": 0, "unit": "講", "items": [], "page": page})
     if slug == "mat" and (slug, number) in notes and not any(source["name"] == NOTES for source in sources):
         sources.append({"name": NOTES, "count": 0, "unit": "講", "items": [], "page": notes[(slug, number)]})
     if not sources:
