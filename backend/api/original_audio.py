@@ -76,12 +76,12 @@ def index(passage: str, source: str | None = None, units: bool = False, legacy: 
         return result, held
 
     entries = []
-    if unit_source and not legacy:
+    if source != notes_chapter.NOTES_SOURCE and not legacy:
         from backend.pipeline.chapter_preview_publish import catalog, chapter_entries, chapter_playback
-        entries = chapter_entries(passage, catalog(data_root))
-        if entries and (units or not has_unit_plan):
+        entries = chapter_entries(passage, catalog(data_root), source=source)
+        if entries and (units or not has_unit_plan or not unit_source):
             previous = None
-            if has_unit_plan:
+            if has_unit_plan and unit_source:
                 selected, held = unit_index()
                 previous = chapter_listening_cuts.protect(selected, data_root, held_sources=held)
             return chapter_playback(data_root, passage, entries, previous)
