@@ -37,7 +37,8 @@ def classify_slides(out: Path, *, provider='gemini') -> dict:
             'config': adapter.config, 'images': [{'path': str(p), 'sha256': sha(p)} for p in paths]}
         parts = adapter.contents(ids, paths)
         reserve=.3 if provider=='openai' else .08
-        raw = saved_call(folder, request, reserve, lambda: adapter.generate(parts), max_calls=160, budget_usd=13)
+        budget=48 if provider=='openai' else 13
+        raw = saved_call(folder, request, reserve, lambda: adapter.generate(parts), max_calls=160, budget_usd=budget)
         cost = adapter.usage(raw)['estimated_usd_upper']
         try:
             validated = slides.validate_results(parse_slide_answer(adapter.text(raw), slides.REVIEW_SCHEMA, id_field="candidate_id", expected_ids=ids), ids)
@@ -51,7 +52,7 @@ def classify_slides(out: Path, *, provider='gemini') -> dict:
             else:
                 from google.genai import types
                 repair_parts=parts+[types.Part.from_text(text=repair_text)]
-            raw = saved_call(folder, repair, reserve, lambda: adapter.generate(repair_parts), max_calls=160, budget_usd=13)
+            raw = saved_call(folder, repair, reserve, lambda: adapter.generate(repair_parts), max_calls=160, budget_usd=budget)
             validated = slides.validate_results(parse_slide_answer(adapter.text(raw), slides.REVIEW_SCHEMA, id_field="candidate_id", expected_ids=ids), ids)
             cost += adapter.usage(raw)['estimated_usd_upper']
         decisions += validated

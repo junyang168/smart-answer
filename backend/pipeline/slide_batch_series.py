@@ -640,7 +640,7 @@ def run_single_full(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--phase", choices=("manifest", "prescan", "run", "backfill-scripture"), default="prescan")
+    parser.add_argument("--phase", choices=("manifest", "prescan", "run", "backfill-scripture", "upgrade-legacy"), default="prescan")
     parser.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT)
     parser.add_argument("--out-root", type=Path, default=DEFAULT_OUT_ROOT)
     parser.add_argument("--transcription-manifest", type=Path, default=DEFAULT_TRANSCRIPTION_MANIFEST)
@@ -685,6 +685,80 @@ def main(argv: list[str] | None = None) -> int:
             limit=args.limit,
         )
         print(json.dumps(report["summary"], ensure_ascii=False, indent=2), flush=True)
+        return 0
+
+    if args.phase == "upgrade-legacy":
+        import copy
+        from backend.api.sc_api.transcript_review import ReviewStore, digest
+        from backend.pipeline import slide_editor_alignment as alignment
+        from backend.pipeline.scripture_slide_references import install as install_scripture_references
+
+        store = ReviewStore(args.data_root.resolve())
+        entries = [e for e in manifest["items"] if e.get("mode") == "legacy_upgrade"]
+        if items_filter:
+            entries = [e for e in entries if e["item"] in items_filter]
+        upgraded = []
+        for entry in entries:
+            item = entry["item"]
+            out = Path(entry["work_dir"])
+            ev_path = out / "slide_evidence.json"
+            bd_path = out / "editor_slide_bindings.json"
+            if not (ev_path.is_file() and bd_path.is_file()):
+                upgraded.append({"item": item, "status": "missing_extracted_artifacts"})
+                continue
+            with store.lock(item):
+                rows, ctx = store.load(item)
+                if classify_existing_slides(ctx) == "current_png_markdown":
+                    upgraded.append({"item": item, "status": "already_current", "visual_assets": len(ctx.get("visual_assets", {}))})
+                    continue
+                if any(
+                    isinstance(v, dict) and (v.get("source_material") or v.get("manual_resolution"))
+                    for v in (ctx.get("visual_assets") or {}).values()
+                ):
+                    raise ValueError(f"Refusing to clear non-legacy visual assets for {item}")
+                revs = ctx.get("reviews") or {}
+                if any(str(k).startswith(("g-", "c-")) for k in revs):
+                    raise ValueError(f"Refusing to clear human slide reviews for {item}")
+                cleaned = copy.deepcopy(ctx)
+                cleaned["visual_assets"] = {}
+                cleaned["occurrences"] = {}
+                cleaned["groups"] = []
+                op_id = "clear-legacy-slides-" + file_sha(bd_path)[:16]
+                store.commit(
+                    item,
+                    args.actor,
+                    op_id,
+                    {
+                        "version": digest(store.document_value(rows, ctx)),
+                        "operations": [{"kind": "clear_legacy_slides_for_upgrade", "id": "legacy"}],
+                    },
+                    rows,
+                    cleaned,
+                    "clear_legacy_slides_for_upgrade",
+                )
+                rows_after, ctx_after = store.load(item)
+                new_ver = digest(store.document_value(rows_after, ctx_after))
+            imp = alignment.import_bindings_to_review(
+                out, bd_path, store.folder(item), expected_version=new_ver
+            )
+            sr = install_scripture_references(store, item, out, args.actor)["references"]
+            receipt_path = out / "batch-run-receipt.json"
+            if receipt_path.is_file():
+                rec = read_json(receipt_path)
+                rec["run_status"] = "applied"
+                rec["scripture_references"] = sr
+                rec["scripture_references_status"] = "installed"
+                save_json(receipt_path, rec)
+            upgraded.append(
+                {
+                    "item": item,
+                    "status": "upgraded",
+                    "visual_assets": imp["visual_assets"],
+                    "occurrences": imp["occurrences"],
+                    "scripture_references": sr,
+                }
+            )
+        print(json.dumps({"upgraded": upgraded}, ensure_ascii=False, indent=2), flush=True)
         return 0
 
     if args.phase == "backfill-scripture":
