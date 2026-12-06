@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Finish a card: open the pull request, and later clean the worktree away.
 #
-#   scripts/wrap-up.sh                      # open the PR for this branch
+#   scripts/wrap-up.sh                      # open the PR for this branch (Closes #N)
+#   scripts/wrap-up.sh --part-of            # link with Part of #N (keep iterative ticket open)
 #   scripts/wrap-up.sh --title "..." --body-file pr.md
 #   scripts/wrap-up.sh --cleanup            # after it merges
 #
@@ -18,13 +19,14 @@ set -Eeuo pipefail
 fail() { printf 'wrap-up: %s\n' "$*" >&2; exit 1; }
 command -v gh >/dev/null 2>&1 || fail "gh is required"
 
-CLEANUP=0 TITLE="" BODY_FILE=""
+CLEANUP=0 PART_OF=0 TITLE="" BODY_FILE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --cleanup)   CLEANUP=1; shift ;;
+    --part-of)   PART_OF=1; shift ;;
     --title)     TITLE="${2:-}"; shift 2 ;;
     --body-file) BODY_FILE="${2:-}"; shift 2 ;;
-    -h|--help)   sed -n '2,8p' "$0"; exit 0 ;;
+    -h|--help)   sed -n '2,9p' "$0"; exit 0 ;;
     *)           fail "unknown argument: $1" ;;
   esac
 done
@@ -70,6 +72,8 @@ if url="$(gh pr view "$BRANCH" --json url,state -q 'select(.state == "OPEN") | .
 fi
 
 [[ -n "$TITLE" ]] || TITLE="$(git log -1 --pretty=%s)"
-body="Closes #${NUMBER}"
-[[ -n "$BODY_FILE" ]] && body="$(printf 'Closes #%s\n\n%s' "$NUMBER" "$(cat "$BODY_FILE")")"
+link_verb="Closes"
+(( PART_OF )) && link_verb="Part of"
+body="${link_verb} #${NUMBER}"
+[[ -n "$BODY_FILE" ]] && body="$(printf '%s #%s\n\n%s' "$link_verb" "$NUMBER" "$(cat "$BODY_FILE")")"
 gh pr create --base main --head "$BRANCH" --title "$TITLE" --body "$body"
