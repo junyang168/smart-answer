@@ -41,9 +41,15 @@ function Listen() {
   const source =
     data?.sources.find((item) => item.name === wanted && item.page?.kind === "chapter") ??
     data?.sources.find((item) => item.page?.kind === "chapter");
-  const back = `/resources/wang-repository/books/${slug}/${number}${
-    source ? `?source=${encodeURIComponent(source.name)}` : ""
-  }`;
+  const fromStudy = params.get("from") === "study" || params.has("indexVersion");
+  const studyBook = params.get("studyBook") || slug;
+  const studyChapter = params.get("studyChapter") || number;
+  const back = fromStudy
+    ? `/resources/scripture-study#chapter/${encodeURIComponent(studyBook)}/${encodeURIComponent(studyChapter)}`
+    : `/resources/wang-repository/books/${slug}/${number}${
+        source ? `?source=${encodeURIComponent(source.name)}` : ""
+      }`;
+  const backLabel = fromStudy ? "回到查經章節" : undefined;
 
   if (error || (data && !source?.page?.passage)) {
     return <p className="mx-auto max-w-4xl px-5 py-16 text-rose-800">{error || "這一章還沒有按章的錄音頁面。"}</p>;
@@ -61,6 +67,7 @@ function Listen() {
       title={`${data.name} 第 ${data.chapter} 章`}
       source={source.name}
       backHref={back}
+      backLabel={backLabel}
       initialSection={params.get("section") ?? undefined}
       initialRecording={params.get("recording") ?? undefined}
       initialTime={params.has("at") ? Number(params.get("at")) : undefined}
