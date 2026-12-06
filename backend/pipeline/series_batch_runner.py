@@ -201,8 +201,9 @@ def run_series_batch(
     force: bool = False,
     stop_on_error: bool = False,
     loaded_series_ids: Optional[set[str]] = None,
-    phase_a_fn: Callable[..., dict[str, Any]] = sup.run_phase_a,
-    phase_b_fn: Callable[..., dict[str, Any]] = sup.run_phase_b,
+    phase_a_fn: Optional[Callable[..., dict[str, Any]]] = None,
+    phase_b_fn: Optional[Callable[..., dict[str, Any]]] = None,
+    pipelined_fn: Optional[Callable[..., dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """Run checkpointed multi-series argument-layer generation across ready catalog series."""
     data_dir = Path(data_base_dir)
@@ -261,24 +262,27 @@ def run_series_batch(
             "phase": phase,
         }
         try:
-            if phase in ("a", "all"):
-                res_a = phase_a_fn(
+            use_pipelined = (
+                phase == "all"
+                and phase_a_fn is None
+                and phase_b_fn is None
+            )
+            if use_pipelined:
+                pipe_fn = pipelined_fn or sup.run_series_pipelined
+                res_all = pipe_fn(
                     skey,
                     title=rec["catalog_id"],
                     data_base_dir=data_dir,
                     workers=workers,
-                    independent_lectures=rec["independent_lectures"],
-                )
-                entry_result["phase_a_units"] = res_a.get("unit_count")
-            if phase in ("b", "all"):
-                res_b = phase_b_fn(
-                    skey,
-                    data_base_dir=data_dir,
                     review_model=review_model,
                     wait_on_quota=wait_on_quota,
-                    workers=workers,
                     auto_load=auto_load,
+                    independent_lectures=rec["independent_lectures"],
                 )
+                res_a = res_all.get("phase_a") or {}
+                res_b = res_all.get("phase_b") or {}
+                entry_result["pipelined"] = True
+                entry_result["phase_a_units"] = res_a.get("unit_count")
                 triage = res_b.get("triage") or {}
                 blocked = int(triage.get("blocked_count") or 0)
                 entry_result["unit_count"] = res_b.get("unit_count")
@@ -288,7 +292,36 @@ def run_series_batch(
                 entry_result["report_path"] = triage.get("report_path")
                 entry_result["status"] = "completed_clean" if blocked == 0 else "needs_triage"
             else:
-                entry_result["status"] = "phase_a_done"
+                fn_a = phase_a_fn or sup.run_phase_a
+                fn_b = phase_b_fn or sup.run_phase_b
+                if phase in ("a", "all"):
+                    res_a = fn_a(
+                        skey,
+                        title=rec["catalog_id"],
+                        data_base_dir=data_dir,
+                        workers=workers,
+                        independent_lectures=rec["independent_lectures"],
+                    )
+                    entry_result["phase_a_units"] = res_a.get("unit_count")
+                if phase in ("b", "all"):
+                    res_b = fn_b(
+                        skey,
+                        data_base_dir=data_dir,
+                        review_model=review_model,
+                        wait_on_quota=wait_on_quota,
+                        workers=workers,
+                        auto_load=auto_load,
+                    )
+                    triage = res_b.get("triage") or {}
+                    blocked = int(triage.get("blocked_count") or 0)
+                    entry_result["unit_count"] = res_b.get("unit_count")
+                    entry_result["ready_for_db_count"] = triage.get("ready_for_db_count")
+                    entry_result["blocked_count"] = blocked
+                    entry_result["systemic_action_recommended"] = triage.get("systemic_action_recommended")
+                    entry_result["report_path"] = triage.get("report_path")
+                    entry_result["status"] = "completed_clean" if blocked == 0 else "needs_triage"
+                else:
+                    entry_result["status"] = "phase_a_done"
         except Exception as exc:
             entry_result["status"] = "failed"
             entry_result["error"] = f"{type(exc).__name__}: {exc}"
