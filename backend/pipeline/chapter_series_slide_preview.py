@@ -36,7 +36,9 @@ def _transcript_path(data_root: Path, title: str) -> Path:
 
 def _recording(data_root: Path, title: str, source: str) -> dict:
     transcript = _transcript_path(data_root, title)
-    projection = project_script(json.loads(transcript.read_text())["script"])
+    raw = json.loads(transcript.read_text())
+    script = raw["script"] if isinstance(raw, dict) else raw
+    projection = project_script(script)
     document = {"transcript_id": title, "title": title, "source_path": str(transcript),
                 "locator_space": LOCATOR_SPACE, "source_body_sha256": projection.body_sha256}
     sermon = audio.Sermons(data_root).load(source, document)

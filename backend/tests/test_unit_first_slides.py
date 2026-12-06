@@ -317,6 +317,8 @@ def test_reads_scripture_matches_embedded_verbatim_clause_and_greek_order():
         "許多已睡的聖徒的身體，已睡的聖體由起來的，他們出來從墳墓裏，他的復活以後，進入聖城，向許多人顯現。"
     )
     assert chapter_slide_eval.reads_scripture(s_greek, "mat-27-51-53", bible) is True
+    # Short 9-bigram verbatim CUV clause (2007 U31 S0220)
+    assert chapter_slide_eval.reads_scripture("我已將你的名指示他們了，可是還什麼？", "jhn-17-26", bible) is True
     # Paraphrase without verbatim clause must still return False
     assert chapter_slide_eval.reads_scripture("抹大拉的瑪麗亞還有幾個婦人看到墳墓在哪裡。", "mat-27-61", bible) is False
 
