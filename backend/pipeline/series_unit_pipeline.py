@@ -19,13 +19,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import queue
 import re
 import shutil
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from backend.pipeline import argument_source
 from backend.pipeline import argument_fidelity as fidelity
@@ -299,7 +300,11 @@ def prepare_series_units(
         cache_dir = series_dir / ".seg_cache"
         cards = seg.build_paragraph_cards(projected, gpt, cache_dir)
         segmentation = seg.segment_series(
-            projected, cards, gpt, cache_dir, independent_lectures=independent_lectures
+            projected,
+            cards,
+            gpt,
+            cache_dir,
+            **({"independent_lectures": True} if independent_lectures else {}),
         )
         if not independent_lectures:
             seam_findings = seg.verify_split_seams(projected, segmentation, cards, gpt, cache_dir)
@@ -323,6 +328,7 @@ def run_phase_a(
     workers: int = 1,
     unit_ids: Optional[list[str]] = None,
     independent_lectures: Optional[bool] = None,
+    on_unit_complete: Optional[Callable[[Path], None]] = None,
 ) -> dict[str, Any]:
     """Run Phase A (GPT + Jev only, zero Opus, zero Gemini) for one series, or only ``unit_ids``."""
     series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
@@ -367,6 +373,9 @@ def run_phase_a(
                 reuse_stage1=True,
                 reconstructor_client=unit_gpt,
             )
+
+        if on_unit_complete is not None:
+            on_unit_complete(unit_dir)
 
         return {
             "unit_id": unit_dir.name,
@@ -893,6 +902,200 @@ def run_phase_b(
     }
 
 
+def run_series_pipelined(
+    series_id: str,
+    *,
+    title: Optional[str] = None,
+    lecture_paths: Optional[list[Path]] = None,
+    data_base_dir: Path = DEFAULT_DATA_BASE_DIR,
+    gpt_client: Any = None,
+    opus_judge_client: Any = None,
+    opus_attr_client: Any = None,
+    review_model: str = DEFAULT_REVIEW_MODEL,
+    wait_on_quota: bool = False,
+    skip_roundtrip_stage1: bool = False,
+    workers: int = 2,
+    phase_b_workers: Optional[int] = None,
+    unit_ids: Optional[list[str]] = None,
+    auto_load: bool = True,
+    db_conn: Any = None,
+    independent_lectures: Optional[bool] = None,
+) -> dict[str, Any]:
+    """Run Phase A and Phase B as a unit-level producer-consumer pipeline.
+
+    As soon as any unit finishes Phase A (GPT+Jev), it is immediately enqueued for
+    Phase B (independent reviewer + clean auto-DB-load) without waiting for the rest
+    of the series' Phase A units to complete.
+    """
+    series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
+    b_workers = max(1, int(phase_b_workers if phase_b_workers is not None else workers))
+    work_q: queue.Queue[Optional[Path]] = queue.Queue()
+    b_summaries: list[dict[str, Any]] = []
+    b_errors: list[BaseException] = []
+    b_lock = threading.Lock()
+    db_lock = threading.Lock()
+
+    owned_conn = None
+    conn = db_conn
+    if auto_load and conn is None:
+        from backend.pipeline import argument_review
+
+        owned_conn = argument_review.connect()
+        conn = owned_conn
+
+    def make_review_clients() -> tuple[Any, Any]:
+        if opus_judge_client is None or opus_attr_client is None:
+            default_judge, default_attr = _build_review_clients(review_model)
+            judge = opus_judge_client or default_judge
+            attr = opus_attr_client or default_attr
+        else:
+            judge, attr = opus_judge_client, opus_attr_client
+        if wait_on_quota:
+            if not isinstance(judge, QuotaWaitingClient):
+                judge = QuotaWaitingClient(judge)
+            if not isinstance(attr, QuotaWaitingClient):
+                attr = QuotaWaitingClient(attr)
+        return judge, attr
+
+    def _run_phase_b_unit(unit_dir: Path) -> dict[str, Any]:
+        unit_arg_path = unit_dir / "unit-argument.json"
+        candidate = json.loads(unit_arg_path.read_text(encoding="utf-8"))
+        unit_judge, unit_attr = make_review_clients()
+
+        fid_dir = unit_dir / "fidelity"
+        fid_summary_path = unit_dir / "fidelity_summary.json"
+        if not fid_summary_path.exists():
+            t0 = time.time()
+            final_report = fidelity.run_judge(candidate, fid_dir, unit_judge)
+            _write_fidelity_summary(unit_dir, final_report, time.time() - t0)
+        fid_summary = json.loads(fid_summary_path.read_text(encoding="utf-8"))
+
+        rt_diff_path = unit_dir / "roundtrip_diff.json"
+        rt_attr_path = unit_dir / "roundtrip_attribution.json"
+        if not rt_diff_path.exists():
+            rt_dir = unit_dir / "roundtrip"
+            gpt = gpt_client or _build_gpt_client()
+            roundtrip.run_verification(
+                unit_arg_path,
+                rt_dir,
+                reuse_stage1=True,
+                reconstructor_client=gpt,
+                judge_client=unit_judge,
+                attributor_client=unit_attr,
+            )
+            shutil.copyfile(rt_dir / "04_structured_diff_report.json", rt_diff_path)
+            attr_src = rt_dir / "05_root_cause_attribution.json"
+            if attr_src.exists():
+                shutil.copyfile(attr_src, rt_attr_path)
+        rt_diff = json.loads(rt_diff_path.read_text(encoding="utf-8"))
+
+        clean, gate_reasons = unit_is_clean(fid_summary, rt_diff)
+        db_sync: Optional[dict[str, Any]] = None
+        if auto_load:
+            if clean:
+                from backend.pipeline import unit_argument_load as loader
+
+                with db_lock:
+                    db_sync = loader.sync_unit(
+                        conn,
+                        unit_dir,
+                        series_id=series_id,
+                        unit_id=unit_dir.name,
+                        data_base_dir=data_base_dir,
+                        allow_unapproved=True,
+                    )
+                    if owned_conn is not None:
+                        owned_conn.commit()
+            else:
+                db_sync = {"status": "skipped", "reasons": gate_reasons}
+
+        return {
+            "unit_id": unit_dir.name,
+            "fidelity_faithful": fid_summary.get("faithful"),
+            "fidelity_total": fid_summary.get("total_nodes"),
+            "fidelity_findings": len(fid_summary.get("findings") or []),
+            "roundtrip_diff": rt_diff_path.exists(),
+            "roundtrip_attribution": rt_attr_path.exists(),
+            "clean": clean,
+            **({"db_sync": db_sync} if db_sync is not None else {}),
+        }
+
+    def _consumer() -> None:
+        while True:
+            unit_dir = work_q.get()
+            if unit_dir is None:
+                work_q.task_done()
+                return
+            try:
+                summary = _run_phase_b_unit(unit_dir)
+                with b_lock:
+                    b_summaries.append(summary)
+            except BaseException as exc:  # noqa: BLE001
+                with b_lock:
+                    b_errors.append(exc)
+            finally:
+                work_q.task_done()
+
+    threads = [threading.Thread(target=_consumer, daemon=True) for _ in range(b_workers)]
+    for t in threads:
+        t.start()
+
+    try:
+        phase_a_out = run_phase_a(
+            series_id,
+            title=title,
+            lecture_paths=lecture_paths,
+            data_base_dir=data_base_dir,
+            gpt_client=gpt_client,
+            skip_roundtrip_stage1=skip_roundtrip_stage1,
+            workers=workers,
+            unit_ids=unit_ids,
+            independent_lectures=independent_lectures,
+            on_unit_complete=work_q.put,
+        )
+    finally:
+        for _ in threads:
+            work_q.put(None)
+        for t in threads:
+            t.join()
+        if owned_conn is not None:
+            owned_conn.close()
+
+    if b_errors:
+        raise b_errors[0]
+
+    b_summaries.sort(key=lambda r: r["unit_id"])
+    triage = series_review_triage(
+        series_id,
+        data_base_dir=data_base_dir,
+        unit_ids=unit_ids,
+        write_report=unit_ids is None,
+    )
+    phase_b_out = {
+        "phase": "b",
+        "series_id": series_id,
+        "series_dir": str(series_dir),
+        "unit_count": len(b_summaries),
+        "units": b_summaries,
+        "triage": {
+            "ready_for_db_count": triage["ready_for_db_count"],
+            "blocked_count": triage["blocked_count"],
+            "systemic_action_recommended": triage["systemic_action_recommended"],
+            "suspected_systemic_patterns": triage["suspected_systemic_patterns"],
+            "one_off_units": triage["one_off_units"],
+            **({"report_path": triage["report_path"]} if "report_path" in triage else {}),
+        },
+    }
+    return {
+        "phase": "all",
+        "pipelined": True,
+        "series_id": series_id,
+        "series_dir": str(series_dir),
+        "phase_a": phase_a_out,
+        "phase_b": phase_b_out,
+    }
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Two-phase series unit segmentation & argument pipeline")
     parser.add_argument("--series", required=True, help="Series ID, e.g. 2016-nysc-matthew-5")
@@ -938,7 +1141,23 @@ def main(argv: Optional[list[str]] = None) -> int:
                                          lecture_paths=args.lectures, offline_dir=args.offline_dir,
                                          include_unconfirmed=args.include_unconfirmed)
         out["manifests"] = {unit_id: str(path) for unit_id, path in manifests.items()}
-    if args.phase in {"a", "all"}:
+    if args.phase == "all":
+        pipelined = run_series_pipelined(
+            args.series,
+            title=args.title,
+            lecture_paths=args.lectures,
+            data_base_dir=args.data_base_dir,
+            skip_roundtrip_stage1=args.skip_roundtrip_stage1,
+            workers=args.workers,
+            unit_ids=args.units,
+            review_model=args.review_model,
+            wait_on_quota=args.wait_on_quota,
+            auto_load=not args.no_load,
+        )
+        out["pipelined"] = True
+        out["phase_a"] = pipelined["phase_a"]
+        out["phase_b"] = pipelined["phase_b"]
+    elif args.phase == "a":
         out["phase_a"] = run_phase_a(
             args.series,
             title=args.title,
@@ -948,7 +1167,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             workers=args.workers,
             unit_ids=args.units,
         )
-    if args.phase in {"b", "all"}:
+    elif args.phase == "b":
         out["phase_b"] = run_phase_b(
             args.series,
             data_base_dir=args.data_base_dir,

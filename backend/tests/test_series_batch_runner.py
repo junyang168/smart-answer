@@ -221,3 +221,71 @@ def test_run_series_batch_checkpoints_and_resumes(tmp_path: Path) -> None:
     )
     assert "bible-hermeneutics" in res2["skipped_checkpoint"]
     assert all(sid != "bible-hermeneutics" for sid, _ in ran_a)
+
+
+def test_run_series_pipelined_starts_phase_b_before_all_phase_a_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    from backend.pipeline import series_unit_pipeline as sup
+
+    series_id = "pipe-test"
+    units_root = tmp_path / "unit_argument_series" / series_id / "units"
+    for uid in ("U01", "U02"):
+        udir = units_root / uid
+        (udir / "fidelity").mkdir(parents=True)
+        (udir / "roundtrip").mkdir(parents=True)
+        (udir / "unit-manifest.json").write_text("{}", encoding="utf-8")
+        (udir / "unit-plan.json").write_text("{}", encoding="utf-8")
+        (udir / "unit-argument.json").write_text('{"nodes": {}}', encoding="utf-8")
+        (udir / "fidelity" / "prefilter.json").write_text(
+            '{"records": 1, "needs_look": []}', encoding="utf-8"
+        )
+
+    u01_b_started = threading.Event()
+    u02_a_unblocked = threading.Event()
+
+    def fake_run_phase_a(sid: str, **kw: Any) -> dict[str, Any]:
+        cb = kw["on_unit_complete"]
+        # U01 finishes Phase A immediately and is handed to Phase B
+        cb(units_root / "U01")
+        # U02's Phase A waits until U01 actually enters Phase B (proves concurrency!)
+        assert u01_b_started.wait(timeout=3.0), "Phase B did not start before all Phase A finished!"
+        u02_a_unblocked.set()
+        cb(units_root / "U02")
+        return {"phase": "a", "unit_count": 2, "units": [{"unit_id": "U01"}, {"unit_id": "U02"}]}
+
+    def fake_run_judge(candidate: dict[str, Any], fid_dir: Path, client: Any) -> dict[str, Any]:
+        if fid_dir.parent.name == "U01":
+            u01_b_started.set()
+        return {"records": 1, "findings": []}
+
+    def fake_roundtrip(unit_arg_path: Path, rt_dir: Path, **kw: Any) -> dict[str, Any]:
+        diff = {
+            "summary_metrics": {"core_units_missing": 0},
+            "core_argument_omissions": [],
+            "stance_and_logic_distortions": [],
+            "non_argument_noise": [],
+        }
+        (rt_dir / "04_structured_diff_report.json").write_text(json.dumps(diff), encoding="utf-8")
+        return diff
+
+    monkeypatch.setattr(sup, "run_phase_a", fake_run_phase_a)
+    monkeypatch.setattr(sup.fidelity, "run_judge", fake_run_judge)
+    monkeypatch.setattr(sup.roundtrip, "run_verification", fake_roundtrip)
+
+    out = sup.run_series_pipelined(
+        series_id,
+        data_base_dir=tmp_path,
+        gpt_client=object(),
+        opus_judge_client=object(),
+        opus_attr_client=object(),
+        workers=2,
+        auto_load=False,
+    )
+    assert out["pipelined"] is True
+    assert u02_a_unblocked.is_set()
+    assert out["phase_b"]["unit_count"] == 2
+    assert out["phase_b"]["triage"]["ready_for_db_count"] == 2
+    assert out["phase_b"]["triage"]["blocked_count"] == 0
+
