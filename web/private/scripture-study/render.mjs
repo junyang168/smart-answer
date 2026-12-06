@@ -43,7 +43,7 @@ async function loadPublishedStudy(root) {
     const row = JSON.parse(await readFile(path.join(root, "study", record.study + ".json"), "utf8"));
     if (row.series !== series || row.unit !== unit || row.index_version !== record.version || row.audio_passage !== record.chapter)
       throw new Error("Published study identity mismatch");
-    return {...row, namespace: series + "-" + unit};
+    return {...row, namespace: series + "-" + unit, ...(record.source ? {audio_source: record.source} : {})};
   }));
 }
 
@@ -88,6 +88,7 @@ async function loadStudyChapter(catalog, book, number, bundled, released, publis
         extension_of: entry.extension_of ? namespace + "-" + entry.extension_of : "",
         argument_unit: unit.unit, unit_revision: unit.unit_revision,
         audio_passage: unit.audio_passage, index_version: unit.index_version,
+        ...(unit.audio_source ? {audio_source: unit.audio_source} : {}),
         audio_book: audioBook, audio_chapter: Number(audioChapter)};
       section.entries.push(row);
     }

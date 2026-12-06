@@ -142,8 +142,9 @@ button{cursor:pointer}
   const link = add(body, 'a', '▶ 播放講解 · 約 ' + Math.max(1, Math.round(seconds / 60)) + ' 分', 'listen');
   const url = new URL('/resources/wang-repository/books/' + row.audio_book + '/' + row.audio_chapter + '/listen', document.baseURI);
   url.search = new URLSearchParams({
-   source: book.audioSource, section: row.section, recording: row.recording,
+   source: row.audio_source || book.audioSource, section: row.section, recording: row.recording,
    at: String(row.at), end: String(row.end), indexVersion: row.index_version,
+   from: 'study', studyBook: book.slug, studyChapter: String(chapter),
   }).toString();
   if (row.segments) url.searchParams.set('segments', JSON.stringify(row.segments));
   link.href = url.href;

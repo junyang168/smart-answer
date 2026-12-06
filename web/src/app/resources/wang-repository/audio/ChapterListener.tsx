@@ -97,6 +97,7 @@ export default function ChapterListener({
   title,
   source,
   backHref,
+  backLabel,
   initialSection,
   initialRecording,
   initialTime,
@@ -111,6 +112,7 @@ export default function ChapterListener({
   title: string;
   source: string;
   backHref: string;
+  backLabel?: string;
   initialSection?: string;
   initialRecording?: string;
   initialTime?: number;
@@ -643,7 +645,7 @@ export default function ChapterListener({
     <div className={frame}>
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-stone-200 bg-white px-4 py-2 sm:px-6 lg:col-span-2 lg:min-h-16">
         <Link href={backHref} className="text-sm font-semibold text-amber-800 hover:text-amber-900">
-          <span aria-hidden="true">←</span> {reviewPreview ? "回到單元審閱" : "本章總覽"}
+          <span aria-hidden="true">←</span> {backLabel ?? (reviewPreview ? "回到單元審閱" : "本章總覽")}
         </Link>
         <h1 className="font-serif text-lg font-bold">
           {title}
