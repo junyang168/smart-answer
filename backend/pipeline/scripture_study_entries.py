@@ -163,6 +163,8 @@ def study_packet(spec, graph, audio, verses, *, previous_unit=None):
     }
     if previous_unit:
         packet["previous_unit"] = previous_unit
+    if not packet["reading_matches"]:
+        packet["slide_verses_are_unit_hints"] = True
     omitted_positions, omitted_nodes = omitted_markers(graph, audio)
     if omitted_positions:
         packet["omitted_positions"] = omitted_positions

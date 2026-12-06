@@ -52,6 +52,8 @@ type SlidesUnitStatus = {
   published_version: string | null;
   run_dir: string | null;
   error: string | null;
+  study_status?: string | null;
+  study_detail?: string | null;
 };
 
 type SlidesPipeline = {
@@ -66,6 +68,9 @@ type SlidesPipeline = {
   published_count: number;
   stage_blocked_count: number;
   needs_attention_count: number;
+  study_ready_count?: number;
+  study_pending_count?: number;
+  study_review_required_count?: number;
   error: string | null;
   units: Record<string, SlidesUnitStatus>;
 };
@@ -312,6 +317,13 @@ export default function SeriesDetailPage() {
                             ? `已完成 ${sp.staged_count}/${sp.unit_count} 單元，另有 ${sp.needs_attention_count} 個單元需要檢視或重試。`
                             : "全系列論證層皆已入庫。確認無誤（含教授原圖）後，點擊核准即可自動背景生成 PPT 並進預覽。"}
             </p>
+            {sp && sp.published_count > 0 && (
+              <p className="mt-1 text-xs text-slate-600">
+                查經資料入口：已上線 {sp.study_ready_count ?? 0}/{sp.unit_count}
+                {(sp.study_pending_count ?? 0) > 0 ? `，生成中 ${sp.study_pending_count}` : ""}
+                {(sp.study_review_required_count ?? 0) > 0 ? `，待 RCA ${sp.study_review_required_count}` : ""}。
+              </p>
+            )}
             {sp?.argument_changed && (
               <p className="mt-1 text-xs font-medium text-amber-800">
                 論證層或教授圖表已有更新，重新核准將只針對變動的單元重跑 PPT。
@@ -415,6 +427,21 @@ export default function SeriesDetailPage() {
                   {sp?.units?.[u.unit_id]?.status === "needs_attention" && (
                     <span title={sp.units[u.unit_id].error ?? ""} className="rounded-full bg-rose-50 px-2.5 py-0.5 font-medium text-rose-700">
                       PPT 需處理
+                    </span>
+                  )}
+                  {(sp?.units?.[u.unit_id]?.study_status === "published" || sp?.units?.[u.unit_id]?.study_status === "no_entries") && (
+                    <span className="rounded-full bg-cyan-50 px-2.5 py-0.5 font-medium text-cyan-700">
+                      查經已上線
+                    </span>
+                  )}
+                  {(sp?.units?.[u.unit_id]?.study_status === "queued" || sp?.units?.[u.unit_id]?.study_status === "preparing" || sp?.units?.[u.unit_id]?.study_status === "retry_pending") && (
+                    <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800">
+                      查經生成中
+                    </span>
+                  )}
+                  {(sp?.units?.[u.unit_id]?.study_status === "review_required" || sp?.units?.[u.unit_id]?.study_status === "call_unresolved" || sp?.units?.[u.unit_id]?.study_status === "source_changed") && (
+                    <span title={sp.units[u.unit_id].study_detail ?? ""} className="rounded-full bg-rose-50 px-2.5 py-0.5 font-medium text-rose-700">
+                      查經待 RCA
                     </span>
                   )}
                   {u.ruling?.verdict === "approved" && (

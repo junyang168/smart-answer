@@ -211,3 +211,100 @@ def test_run_queue_preflight_requires_typesafe_api_key(tmp_path, monkeypatch):
     st = auto.series_slides_status(data, series_id)
     assert st["status"] == "needs_attention"
     assert "TYPESAFE_API_KEY" in (st.get("error") or "")
+
+
+def test_series_slides_status_reports_stage3_study_counts(tmp_path):
+    """series_slides_status surfaces Stage 3 study ready/pending/review_required counts."""
+    from backend.pipeline import scripture_study_automatic as study_auto
+
+    data = tmp_path / "data"
+    series_id = "2007-study-ui"
+    _make_series(data, series_id, ["U01", "U02", "U03"])
+    pub_dir = auto.preview_root(data) / "published"
+    pub_dir.mkdir(parents=True, exist_ok=True)
+    v1, v2, v3 = "a" * 64, "b" * 64, "c" * 64
+    (pub_dir / "catalog.json").write_text(json.dumps({
+        series_id: {
+            "U01": {"version": v1, "study": "donehash", "study_prepare": True},
+            "U02": {"version": v2, "study_prepare": True},
+            "U03": {"version": v3, "study_prepare": True},
+        }
+    }), encoding="utf-8")
+    study_auto.set_state(data, study_auto.StudyRelease(series_id, "U02", v2), "preparing")
+    study_auto.set_state(data, study_auto.StudyRelease(series_id, "U03", v3), "review_required", "major mismatch")
+
+    st = auto.series_slides_status(data, series_id)
+    assert st["study_ready_count"] == 1
+    assert st["study_pending_count"] == 1
+    assert st["study_review_required_count"] == 1
+    assert st["units"]["U01"]["study_status"] == "published"
+    assert st["units"]["U02"]["study_status"] == "preparing"
+    assert st["units"]["U03"]["study_status"] == "review_required"
+    assert st["units"]["U03"]["study_detail"] == "major mismatch"
+
+    summary_path = study_auto.write_triage_summary(data, series_id)
+    text = summary_path.read_text(encoding="utf-8")
+    assert "U03" in text and "major mismatch" in text and "U01" not in text
+
+
+def test_orchestrator_render_report_includes_stage_blocked_and_scripture_diff(tmp_path):
+    run_dir = tmp_path / "U18" / "attempt-4"
+    (run_dir / "calls" / "abc").mkdir(parents=True)
+    (run_dir / "data" / "chapter_slides" / "mat-27-1-66").mkdir(parents=True)
+    (run_dir / "calls" / "abc" / "answer.json").write_text(json.dumps({
+        "slides": [{"first": "S0102", "scriptures": [{"ref": "馬太福音 27:60"}]}]
+    }, ensure_ascii=False), encoding="utf-8")
+    (run_dir / "data" / "chapter_slides" / "mat-27-1-66" / "rec.json").write_text(json.dumps({
+        "slides": [{"first": "S0102", "scriptures": []}]
+    }, ensure_ascii=False), encoding="utf-8")
+
+    md = orch.render_report({
+        "series": "2007-test",
+        "updated_at": "2026-12-06T00:00:00Z",
+        "units": {
+            "U18": {"recordings": {"__unit__": {"status": "needs_attention", "run_dir": str(run_dir), "findings": []}}},
+            "U30": {"recordings": {"__unit__": {"status": "passed"}}, "preview": {"status": "stage_blocked", "error": "missing script"}},
+        },
+    })
+    assert "stage_blocked" in md
+    assert "missing script" in md
+    assert "Writer vs 正規化經文差異" in md
+    assert "馬太福音 27:60" in md
+
+
+def test_scripture_study_run_parallel_workers_and_triage_summary(tmp_path, monkeypatch):
+    import threading
+    from backend.pipeline import scripture_study_automatic as study_auto
+
+    data = tmp_path / "data"
+    series_id = "2007-parallel"
+    pub_dir = auto.preview_root(data) / "published"
+    pub_dir.mkdir(parents=True, exist_ok=True)
+    (pub_dir / "catalog.json").write_text(json.dumps({
+        series_id: {
+            "U01": {"version": "1" * 64, "study_prepare": True},
+            "U02": {"version": "2" * 64, "study_prepare": True},
+            "U03": {"version": "3" * 64, "study_prepare": True},
+        }
+    }), encoding="utf-8")
+
+    seen_threads: set[int] = set()
+    factory_calls = 0
+    lock = threading.Lock()
+
+    def fake_factory():
+        nonlocal factory_calls
+        with lock:
+            factory_calls += 1
+        return ("gen", "rev")
+
+    def fake_process(d, rel, gen, rev, verify):
+        with lock:
+            seen_threads.add(threading.get_ident())
+        study_auto.set_state(d, rel, "published")
+
+    monkeypatch.setattr(study_auto, "process", fake_process)
+    study_auto.run(data, client_factory=fake_factory, workers=3)
+    assert factory_calls >= 1
+    assert len(seen_threads) >= 1
+    assert (auto.preview_root(data) / "study" / series_id / "triage-summary.md").is_file()

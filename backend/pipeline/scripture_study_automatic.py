@@ -8,6 +8,8 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,6 +37,9 @@ REVIEW_PROMPT = """獨立核對候選查經入口。對照完整口述、經文�
 在合理連續譜內、不影響聽眾獨立聽懂與原話忠實度的細微偏好差異，不列為缺陷。
 只有完整候選能發布時，approved 為 true 且 findings、issues 皆為空。"""
 TERMINAL = {"published", "no_entries", "review_required", "source_changed"}
+DEFAULT_WORKERS = 3
+MAX_WORKERS = 3
+_CATALOG_THREAD_LOCK = threading.Lock()
 
 
 class ReviewFinding(BaseModel):
@@ -91,7 +96,7 @@ def current(data, release):
 def publish_study(data, release, compiled, receipt):
     """Only change the study fields of this still-current listening record."""
     dest = preview_root(data) / "published"
-    with (dest / "catalog.lock").open("a") as lock:
+    with _CATALOG_THREAD_LOCK, (dest / "catalog.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         records = catalog(data)
         row = records.get(release.series, {}).get(release.unit, {})
@@ -493,36 +498,134 @@ def process(data, release, generator, reviewer, verify):
         read_result(data, release, row, verify)
 
 
-def run(data, *, clients=None, verify=check_public):
+def write_triage_summary(data, series):
+    """Write a concise RCA triage summary for any non-published study units in `series`."""
+    rows = catalog(data).get(series, {})
+    issues = []
+    ready_count = 0
+    for unit, row in sorted(rows.items()):
+        if not row.get("study_prepare"):
+            continue
+        rel = StudyRelease(series, unit, row["version"])
+        st = state(data, rel)
+        status = st.get("status") or ("published" if row.get("study") else "queued")
+        if status in {"published", "no_entries"} or row.get("study"):
+            ready_count += 1
+            continue
+        directory = rel.directory(data)
+        candidate_note = ""
+        ans = next((directory / "selection").rglob("answer.json"), None) if (directory / "selection").is_dir() else None
+        if ans and ans.is_file():
+            try:
+                entries = json.loads(ans.read_text()).get("entries") or []
+                candidate_note = (
+                    f"{len(entries)} entries: "
+                    + ", ".join(f"{e.get('id')} v{e.get('verses')} p{e.get('positions')}" for e in entries[:4])
+                ) if entries else "0 entries (empty)"
+            except (OSError, ValueError):
+                candidate_note = "unreadable selection"
+        detail = str(st.get("detail") or "").replace("|", "/").replace("\n", " ")
+        issues.append(f"| {unit} | `{status}` | {candidate_note} | {detail} | `{directory}` |")
+
+    out_dir = preview_root(data) / "study" / series
+    out_dir.mkdir(mode=0o750, parents=True, exist_ok=True)
+    lines = [
+        f"# 查經入口自動生成 Triage 摘要：{series}",
+        "",
+        f"- 更新時間：`{datetime.now(timezone.utc).isoformat()}`",
+        f"- 完成進度：**{ready_count} / {sum(1 for r in rows.values() if r.get('study_prepare'))}**",
+        "",
+    ]
+    if not issues:
+        lines.append("所有單元皆已通過獨立核對並上線，無待 RCA 項目。")
+    else:
+        lines.extend([
+            "## 待 RCA / 未完成清單",
+            "",
+            "| 單元 | 狀態 | 候選摘要 | 審核／錯誤說明 | 工作目錄 |",
+            "| --- | --- | --- | --- | --- |",
+            *issues,
+        ])
+    out_path = out_dir / "triage-summary.md"
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return out_path
+
+
+def _clone_clients_for_thread(clients):
+    """Give each worker thread its own subscription client instances to avoid shared mutable state."""
+    if clients is None:
+        return None
+    gen, rev = clients
+    if getattr(rev, "backend", None) == "agy_subscription" and getattr(gen, "model", None):
+        return study_clients(rev.model)
+    return clients
+
+
+def run(data, *, clients=None, client_factory=None, verify=check_public, workers=DEFAULT_WORKERS):
     root = preview_root(data)
     if not (root / "published" / "catalog.json").is_file():
         return
+    workers = max(1, min(int(workers or 1), MAX_WORKERS))
     with (root / "study-worker.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         jobs = [StudyRelease(series, unit, row["version"]) for series, rows in catalog(data).items()
                 for unit, row in rows.items() if row.get("study_prepare")]
-        for release in jobs:
+        if not jobs:
+            return
+        thread_local = threading.local()
+
+        def _get_clients():
+            if client_factory is not None:
+                pair = getattr(thread_local, "clients", None)
+                if pair is None:
+                    pair = client_factory()
+                    thread_local.clients = pair
+                return pair
+            if workers > 1 and len(jobs) > 1:
+                pair = getattr(thread_local, "clients", None)
+                if pair is None:
+                    pair = _clone_clients_for_thread(clients)
+                    thread_local.clients = pair
+                return pair
+            return clients
+
+        def _run_one(release):
             if state(data, release)["status"] in TERMINAL:
-                continue
+                return
             row = current(data, release)
             if row is None:
-                continue
+                return
             try:
                 if row.get("study_receipt"):
                     read_result(data, release, row, verify)
-                elif clients is None:
-                    set_state(data, release, "waiting_eval", "自動查經入口 Eval 尚未啟用")
                 else:
-                    process(data, release, *clients, verify)
+                    pair = _get_clients()
+                    if pair is None:
+                        set_state(data, release, "waiting_eval", "自動查經入口 Eval 尚未啟用")
+                    else:
+                        process(data, release, *pair, verify)
             except Exception as exc:
                 LOG.exception("Study preparation failed for %s/%s/%s", release.series, release.unit, release.version)
                 set_state(data, release, "retry_pending", f"背景程序發生 {type(exc).__name__}，詳見工作日誌")
+
+        if workers == 1 or len(jobs) <= 1:
+            for release in jobs:
+                _run_one(release)
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(_run_one, jobs))
+
+        for series in sorted({j.series for j in jobs}):
+            try:
+                write_triage_summary(data, series)
+            except OSError:
+                LOG.exception("Failed writing study triage summary for %s", series)
 
 
 def backfill(data, series, chapters):
     """Enroll explicitly selected current chapters without changing listening data."""
     dest = preview_root(data) / "published"
-    with (dest / "catalog.lock").open("a") as lock:
+    with _CATALOG_THREAD_LOCK, (dest / "catalog.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         records = catalog(data)
         rows = records.get(series, {})
@@ -539,7 +642,7 @@ def retry_units(data, series, units):
     """Archive previous study attempts for selected units and re-queue them for fresh processing."""
     dest = preview_root(data) / "published"
     versions = {}
-    with (dest / "catalog.lock").open("a") as lock:
+    with _CATALOG_THREAD_LOCK, (dest / "catalog.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         records = catalog(data)
         rows = records.get(series, {})
@@ -586,6 +689,8 @@ def main():
     parser.add_argument("--data", type=Path)
     parser.add_argument("--backfill", nargs="+", metavar=("SERIES", "CHAPTER"))
     parser.add_argument("--retry", nargs="+", metavar=("SERIES", "UNIT"))
+    parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS,
+                        help=f"Parallel unit workers (1..{MAX_WORKERS}, default {DEFAULT_WORKERS})")
     args = parser.parse_args()
     data = (args.data or data_base_dir()).resolve()
     if args.backfill:
@@ -602,7 +707,10 @@ def main():
     reviewer = os.getenv("WANG_STUDY_EVAL_APPROVED_REVIEWER")
     if reviewer:
         clients = study_clients(reviewer)
-    run(data, clients=clients)
+    if args.workers == DEFAULT_WORKERS:
+        run(data, clients=clients)
+    else:
+        run(data, clients=clients, workers=args.workers)
 
 
 if __name__ == "__main__":
