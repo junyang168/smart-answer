@@ -290,28 +290,39 @@ def unit_argument_to_package(
 
     if any(src.get("preview") for src in sources):
         raise ValueError("offline preview sources cannot be loaded into the repository")
+    unit_source_type = str(unit_data.get("source_type") or "").strip()
     source_documents: list[dict[str, Any]] = []
     visual_by_key = {}
     source_body_sha_by_id: dict[str, str] = {}
     source_idx_by_id: dict[str, int] = {}
     for idx, src in enumerate(sources, start=1):
         sid = str(src["source_id"])
-        body_sha = str(src.get("body_sha256") or "")
+        src_type = str(src.get("source_type") or unit_source_type or "sermon_transcript").strip()
+        file_sha = str(src.get("file_sha256") or "")
+        body_sha = str(src.get("body_sha256") or file_sha or "")
         source_body_sha_by_id[sid] = body_sha
         source_idx_by_id[sid] = idx
-        source_documents.append(
-            {
-                "source_id": sid,
-                "source_type": "sermon_transcript",
-                "transcript_id": sid,
-                "title": sid,
-                "source_sha256": body_sha,
-                "source_body_sha256": body_sha,
-                "source_file_sha256": str(src.get("file_sha256") or ""),
-                "locator_space": "spoken_body_v1",
-                "review_status": review_status,
-            }
-        )
+        if src_type == "notes_manuscript":
+            transcript_id = sid if sid.startswith("notes_manuscript:") else f"notes_manuscript:{sid}"
+        else:
+            transcript_id = sid
+        doc_entry: dict[str, Any] = {
+            "source_id": sid,
+            "source_type": src_type,
+            "transcript_id": transcript_id,
+            "title": sid,
+            "source_sha256": body_sha,
+            "source_file_sha256": file_sha,
+            "review_status": review_status,
+        }
+        if src_type == "sermon_transcript":
+            doc_entry["source_body_sha256"] = body_sha
+            doc_entry["locator_space"] = "spoken_body_v1"
+        else:
+            doc_entry["project_id"] = sid
+        if src.get("source_url"):
+            doc_entry["source_url"] = str(src["source_url"])
+        source_documents.append(doc_entry)
 
         if src.get("visual_sources"):
             source_documents[-1].update(

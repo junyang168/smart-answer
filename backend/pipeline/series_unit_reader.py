@@ -293,6 +293,7 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
     root = _series_root(data_base_dir)
     loaded_keys = _loaded_unit_keys()
     staged_rows: list[dict[str, Any]] = []
+    staged_by_notes_project: dict[str, dict[str, Any]] = {}
     if root.exists():
         for folder in sorted(root.iterdir()):
             seg_file = folder / "segmentation.json"
@@ -311,20 +312,23 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
                 status = "in_progress"
             else:
                 status = "pending"
-            staged_rows.append(
-                {
-                    "id": folder.name,
-                    "title": seg.get("series") or folder.name,
-                    "lecture_count": len(seg.get("sources", [])),
-                    "unit_count": unit_count,
-                    "ready_count": ready,
-                    "loaded_count": loaded,
-                    "approved_count": approved,
-                    "has_run": True,
-                    "status": status,
-                    "slides_pipeline": _safe_slides_status(data_base_dir, folder.name),
-                }
-            )
+            row_obj = {
+                "id": folder.name,
+                "title": seg.get("series") or folder.name,
+                "lecture_count": len(seg.get("sources", [])),
+                "unit_count": unit_count,
+                "ready_count": ready,
+                "loaded_count": loaded,
+                "approved_count": approved,
+                "has_run": True,
+                "status": status,
+                "slides_pipeline": _safe_slides_status(data_base_dir, folder.name),
+            }
+            if seg.get("source_type") == "notes_manuscript":
+                srcs = seg.get("sources") or []
+                if srcs and srcs[0].get("source_id"):
+                    staged_by_notes_project[str(srcs[0]["source_id"])] = row_obj
+            staged_rows.append(row_obj)
 
     catalog_path = Path(data_base_dir) / "config" / "sermon_series.json"
     if not catalog_path.exists():
@@ -391,6 +395,54 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
                     "slides_pipeline": None,
                 }
             )
+
+    # Group Matthew exegesis notes manuscripts under "馬太福音釋經筆記" matching series_db.json lectures
+    notes_root = Path(data_base_dir) / "notes_to_surmon"
+    if (notes_root / "series_db.json").is_file():
+        try:
+            from backend.pipeline import notes_source as ns
+
+            disc = ns.discover_notes_projects(notes_root, series_id=ns.MATTHEW_NOTES_SERIES_ID)
+            for item in disc["included"]:
+                pid = item["project_id"]
+                matched = staged_by_notes_project.get(pid)
+                lecture_title = str(item.get("lecture_title") or "").strip()
+                if matched is not None:
+                    matched_ids.add(matched["id"])
+                    out.append(
+                        {
+                            **matched,
+                            "group": "馬太福音釋經筆記",
+                            "catalog_id": pid,
+                            "subtitle": lecture_title,
+                            "source_type": ns.SOURCE_TYPE,
+                            "independent_lectures": False,
+                            "argument_excluded": False,
+                        }
+                    )
+                else:
+                    out.append(
+                        {
+                            "id": f"notes-{pid}",
+                            "catalog_id": pid,
+                            "group": "馬太福音釋經筆記",
+                            "title": str(item.get("title") or pid),
+                            "subtitle": lecture_title,
+                            "source_type": ns.SOURCE_TYPE,
+                            "lecture_count": 1,
+                            "unit_count": 0,
+                            "ready_count": 0,
+                            "loaded_count": 0,
+                            "approved_count": 0,
+                            "has_run": False,
+                            "status": "pending",
+                            "independent_lectures": False,
+                            "argument_excluded": False,
+                            "slides_pipeline": None,
+                        }
+                    )
+        except Exception:  # noqa: BLE001
+            pass
 
     for row in staged_rows:
         if row["id"] not in matched_ids:
