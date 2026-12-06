@@ -21,7 +21,7 @@ def recording_edit(data: Path, title: str):
     if active.exists():
         return cuts._load(data, title, active)
     transcript = cuts._transcript(data, title)
-    if not cuts.deletion_marks(transcript):
+    if not transcript.is_file() or not cuts.deletion_marks(transcript):
         return None
     root = preview_root(data) / "audio"
     root.mkdir(mode=0o750, parents=True, exist_ok=True)

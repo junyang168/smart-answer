@@ -190,3 +190,24 @@ def test_c4_chapter_for_passage_ignores_cross_reference_after_semicolon():
         {"unit_id": "U09", "passage": "羅馬書6–8章、加拉太書3–5章；馬太福音5:17–18作旁證"},
     ]
     assert orch._infer_unit_chapters(units) == ["mat-26-1-75", "mat-26-1-75"]
+
+
+def test_run_queue_preflight_requires_typesafe_api_key(tmp_path, monkeypatch):
+    """Production queue runner fails fast if TYPESAFE_API_KEY is missing."""
+    data = tmp_path / "data"
+    series_id = "2007-test-missing-key"
+    _make_series(data, series_id, ["U01"])
+    auto.approve_and_enqueue(
+        data, series_id, approved_by="tester", wake_worker=False, unready_units_fn=lambda d, s: []
+    )
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+
+    res = auto.process_queue(data)
+    assert res["locked"] is False
+    assert len(res["processed"]) == 1
+    assert res["processed"][0]["series_id"] == series_id
+    assert res["processed"][0]["status"] == "needs_attention"
+    assert "TYPESAFE_API_KEY" in (res["processed"][0].get("error") or "")
+    st = auto.series_slides_status(data, series_id)
+    assert st["status"] == "needs_attention"
+    assert "TYPESAFE_API_KEY" in (st.get("error") or "")

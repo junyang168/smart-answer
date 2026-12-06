@@ -367,57 +367,88 @@ def semantic_packet(slide_record: dict, selection: dict) -> dict:
 
 
 WINDOW_SLIDES = 8
+WINDOW_MAX_BYTES = 165_000
 WINDOW_NOTE = ("這次只驗收 slides 裡列出的投影片。context_slides 是前後或被論證引用的其他張，"
                "只供對照前後文，不要為它們給任何判定。")
 
 
-def review_windows(packet: dict, size: int = WINDOW_SLIDES, *, scope_claims: bool = True) -> list[dict]:
-    """Split a long unit into consecutive review windows (U15 lecture 2: 436 sentences, ~25 slides).
+def _packet_bytes(payload: dict) -> int:
+    return len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+
+
+def _build_window(packet: dict, slides: list[dict], start: int, end: int, *, scope_claims: bool = True) -> dict:
+    window = slides[start:end]
+    firsts = {slide["first"] for slide in window}
+    routes = [route for route in packet.get("argument_requirements", []) if route["conclusion_slide"] in firsts]
+    cited = {first for route in routes for first in route.get("source_slides", {}).values()}
+    reference = [slide for slide in slides
+                 if slide["first"] not in firsts
+                 and (slide in slides[max(start - 1, 0):start] or slide in slides[end:end + 1]
+                      or slide["first"] in cited)]
+    shown = [*window, *reference]
+    low, high = min(s["first"] for s in shown), max(s["last"] for s in shown)
+    needed = {sid for route in routes for sid in route.get("source_sentences", [])}
+    window_source = [line for line in packet["source"] if low <= line["id"] <= high or line["id"] in needed]
+    window_sids = {line["id"] for line in window_source}
+    cited_sources = {pt.get("source") for s in shown for pt in s.get("points", []) if pt.get("source")}
+    window_claims = None
+    if scope_claims and isinstance(packet.get("claims"), list):
+        window_claims = [
+            claim for claim in packet["claims"]
+            if claim.get("claim_id") in cited_sources
+            or claim.get("stated") in window_sids
+            or any(sid in window_sids for p in claim.get("own_passages", []) for sid in p.get("sentences", []))
+            or any(
+                step.get("evidence_step_id") in cited_sources
+                or any(sid in window_sids for a in step.get("anchors", []) for sid in a.get("sentences", []))
+                for step in claim.get("evidence_steps", [])
+            )
+        ]
+    return {
+        **{key: value for key, value in packet.items()
+           if key not in ("argument_requirements", "source", "slides", *(() if not scope_claims else ("claims",)))},
+        **({"claims": window_claims} if window_claims is not None else {}),
+        **({"argument_requirements": routes} if routes else {}),
+        "source": window_source,
+        "slides": window,
+        "context_slides": reference,
+    }
+
+
+def review_windows(
+    packet: dict,
+    size: int = WINDOW_SLIDES,
+    *,
+    scope_claims: bool = True,
+    max_bytes: int | None = WINDOW_MAX_BYTES,
+) -> list[dict]:
+    """Split a long or byte-heavy unit into consecutive review windows.
 
     Each window judges its own slides. The neighbouring slides and any slide a planned inference
-    cites are shown for reference only. A unit of `size` slides or fewer stays one review."""
+    cites are shown for reference only. A unit of `size` slides or fewer stays one review unless
+    its serialized JSON exceeds `max_bytes` (staying under CLI prompt-size limits)."""
     slides = packet["slides"]
-    if len(slides) <= size:
+    if len(slides) <= 1:
         return []
-    by_first = {slide["first"]: slide for slide in slides}
-    windows = []
+    oversized_single = max_bytes is not None and _packet_bytes(packet) > max_bytes
+    if len(slides) <= size and not oversized_single:
+        return []
+
+    def _split(start: int, end: int) -> list[dict]:
+        win = _build_window(packet, slides, start, end, scope_claims=scope_claims)
+        if max_bytes is not None and (end - start) > 1 and _packet_bytes(win) > max_bytes:
+            mid = start + (end - start) // 2
+            return [*_split(start, mid), *_split(mid, end)]
+        return [win]
+
+    if len(slides) <= size:
+        mid = len(slides) // 2
+        return [*_split(0, mid), *_split(mid, len(slides))]
+
+    windows: list[dict] = []
     for start in range(0, len(slides), size):
-        window = slides[start:start + size]
-        firsts = {slide["first"] for slide in window}
-        routes = [route for route in packet.get("argument_requirements", []) if route["conclusion_slide"] in firsts]
-        cited = {first for route in routes for first in route.get("source_slides", {}).values()}
-        reference = [slide for slide in slides
-                     if slide["first"] not in firsts
-                     and (slide in slides[max(start - 1, 0):start] or slide in slides[start + size:start + size + 1]
-                          or slide["first"] in cited)]
-        shown = [*window, *reference]
-        low, high = min(s["first"] for s in shown), max(s["last"] for s in shown)
-        needed = {sid for route in routes for sid in route.get("source_sentences", [])}
-        window_source = [line for line in packet["source"] if low <= line["id"] <= high or line["id"] in needed]
-        window_sids = {line["id"] for line in window_source}
-        cited_sources = {pt.get("source") for s in shown for pt in s.get("points", []) if pt.get("source")}
-        window_claims = None
-        if scope_claims and isinstance(packet.get("claims"), list):
-            window_claims = [
-                claim for claim in packet["claims"]
-                if claim.get("claim_id") in cited_sources
-                or claim.get("stated") in window_sids
-                or any(sid in window_sids for p in claim.get("own_passages", []) for sid in p.get("sentences", []))
-                or any(
-                    step.get("evidence_step_id") in cited_sources
-                    or any(sid in window_sids for a in step.get("anchors", []) for sid in a.get("sentences", []))
-                    for step in claim.get("evidence_steps", [])
-                )
-            ]
-        windows.append({
-            **{key: value for key, value in packet.items()
-               if key not in ("argument_requirements", "source", "slides", *(() if not scope_claims else ("claims",)))},
-            **({"claims": window_claims} if window_claims is not None else {}),
-            **({"argument_requirements": routes} if routes else {}),
-            "source": window_source,
-            "slides": window,
-            "context_slides": reference,
-        })
+        end = min(start + size, len(slides))
+        windows.extend(_split(start, end))
     return windows
 
 
@@ -634,8 +665,9 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
                 # The windows are derived from the frozen packet; recompute them, never trust the receipt.
                 matched = next(v for v in variants if _raw_sha256(v) == run["packet_sha256"])
                 allowed_windows = (
-                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=True)],
-                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=False)],
+                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=True, max_bytes=WINDOW_MAX_BYTES)],
+                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=True, max_bytes=None)],
+                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=False, max_bytes=None)],
                 )
                 if run["window_packets"] not in allowed_windows:
                     return ["Semantic Eval windows do not match the frozen review packet"]
