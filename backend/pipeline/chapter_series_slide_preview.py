@@ -26,8 +26,16 @@ from backend.pipeline.chapter_subunit_publish import preview_root, supersede_old
 from backend.pipeline.source_projection import LOCATOR_SPACE, project_script
 
 
+def _transcript_path(data_root: Path, title: str) -> Path:
+    for folder in audio.TRANSCRIPT_DIRS:
+        candidate = data_root / folder / f"{title}.json"
+        if candidate.is_file():
+            return candidate
+    return data_root / "script_published" / f"{title}.json"
+
+
 def _recording(data_root: Path, title: str, source: str) -> dict:
-    transcript = data_root / "script_published" / f"{title}.json"
+    transcript = _transcript_path(data_root, title)
     projection = project_script(json.loads(transcript.read_text())["script"])
     document = {"transcript_id": title, "title": title, "source_path": str(transcript),
                 "locator_space": LOCATOR_SPACE, "source_body_sha256": projection.body_sha256}
