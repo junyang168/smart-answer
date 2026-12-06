@@ -126,10 +126,11 @@ def reads_scripture(text: str, slug: str, bible: Bible) -> bool:
     full = _bigrams(text)
     if any(len(full & verse) >= 20 and _share(full, verse) >= 0.55 for verse in verses):
         return True
-    for clause in re.split(r"[，、。；：？！]+", text):
-        cb = _bigrams(clause)
-        if len(cb) >= 10 and any(len(cb & verse) >= 10 and _share(cb, verse) >= 0.80 for verse in verses):
-            return True
+    if not re.search(r"…+|\.{3,}", text):
+        for clause in re.split(r"[，、。；：？！]+", text):
+            cb = _bigrams(clause)
+            if len(cb) >= 8 and any(len(cb & verse) >= 8 and _share(cb, verse) >= 0.80 for verse in verses):
+                return True
     return False
 
 
