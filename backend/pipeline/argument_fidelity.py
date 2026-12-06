@@ -363,7 +363,29 @@ def _unit_argument_records(candidate):
         words = '\n'.join(word_lines)
         touched = sorted({para_idx[(sents[i - 1]['source_id'], sents[i - 1]['paragraph'])] for i in at_positions})
         ctx_indices = {j for pi in touched for j in range(max(0, pi - 3), min(len(para_order), pi + 4))}
-        near = '\n'.join(by_para[para_order[j]] for j in sorted(ctx_indices))
+        ordered_ctx = sorted(ctx_indices)
+        para_chunks = [by_para[para_order[j]] for j in ordered_ctx]
+        near = '\n'.join(para_chunks)
+        if len(near) > MAX_WORDS:
+            # Center the window around the node's own sentence(s) so long preceding
+            # paragraphs never push the node's own paragraph past MAX_WORDS (#986).
+            first_anchor = sents[at_positions[0] - 1]['text']
+            last_anchor = sents[at_positions[-1] - 1]['text']
+            pos_start = near.find(first_anchor)
+            pos_end = near.rfind(last_anchor)
+            if pos_start != -1:
+                span_end = (pos_end + len(last_anchor)) if pos_end != -1 else (pos_start + len(first_anchor))
+                center = (pos_start + span_end) // 2
+                half = MAX_WORDS // 2
+                w_start = max(0, min(center - half, len(near) - MAX_WORDS))
+                w_end = min(len(near), w_start + MAX_WORDS)
+                prefix = '……' if w_start > 0 else ''
+                suffix = '……' if w_end < len(near) else ''
+                context_text = prefix + near[w_start:w_end] + suffix
+            else:
+                context_text = near[:MAX_WORDS] + '……'
+        else:
+            context_text = near
         # What the writing step was told to use but the judge was not shown: the Claim's related ranges outside the
         # paragraphs already in ``context`` (#913: 「希臘文只有這兩個字」 sat 14 paragraphs from its Claim). Kept apart
         # from his_words and context so the prefilter and the record binding see exactly what they always saw.
@@ -383,7 +405,7 @@ def _unit_argument_records(candidate):
                     'related_context': '\n'.join(extra),
                     'statement': node['statement'],
                     'his_words': words if len(words) <= MAX_WORDS else words[:MAX_WORDS] + '……',
-                    'context': near if len(near) <= MAX_WORDS else near[:MAX_WORDS] + '……',
+                    'context': context_text,
                     'group': 'unit', **({'requires_visual_judge': True} if has_png else {})})
     return out
 
