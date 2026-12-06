@@ -289,3 +289,43 @@ def test_run_series_pipelined_starts_phase_b_before_all_phase_a_finishes(
     assert out["phase_b"]["triage"]["ready_for_db_count"] == 2
     assert out["phase_b"]["triage"]["blocked_count"] == 0
 
+
+def test_fidelity_context_window_centers_on_target_paragraph_for_long_lectures() -> None:
+    """Regression (#986 / 聖經與解經（二）U02): long preceding paragraphs must not truncate the node's own paragraph."""
+    from backend.pipeline import argument_fidelity as fid
+    from backend.pipeline import claim_unit_argument as cua
+
+    long_filler = "前面的長段落內容。" * 400  # ~3600 chars each (> MAX_WORDS across 3 paragraphs)
+    target_anchor = "那這種文體要注重想像力、情感，也包括理性。"
+    target_followup = "事實上我們的理性在基督徒生活當中有非常重的地位。"
+    candidate = {
+        "version": "unit_argument_candidate_v1",
+        "sentences": [
+            {"source_id": "L1", "paragraph": "S0001", "text": long_filler},
+            {"source_id": "L1", "paragraph": "S0002", "text": long_filler},
+            {"source_id": "L1", "paragraph": "S0003", "text": long_filler},
+            {"source_id": "L1", "paragraph": "S0004", "text": target_anchor},
+            {"source_id": "L1", "paragraph": "S0004", "text": target_followup},
+        ],
+        "nodes": {
+            "C001": {
+                "kind": "claim",
+                "statement": "記敘文包括理性；理性在基督徒生活中有非常重要的地位。",
+                "at": [4],
+            }
+        },
+        "edges": [],
+    }
+    rows = fid.records(candidate)
+    assert len(rows) == 1
+    ctx = rows[0]["context"]
+    assert target_anchor in ctx
+    assert target_followup in ctx
+    assert len(ctx) <= fid.MAX_WORDS + 4  # +4 for optional leading/trailing ……
+
+    # Also verify anti-neutral-question, audience attribution, and structural bridge rules are present
+    assert '禁止建為 kind="question"' in cua.SPEAKER_RULE
+    assert "聽眾提問／質疑" in cua.SPEAKER_RULE
+    assert "凡教授先宣告多点框架" in cua.GRAPH_PROMPT
+
+
