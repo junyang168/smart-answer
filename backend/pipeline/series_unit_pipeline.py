@@ -250,10 +250,27 @@ def _write_fidelity_summary(unit_dir: Path, final_report: dict[str, Any], elapse
     return out_path
 
 
+def _catalog_series_entry(
+    series_id: str,
+    data_base_dir: Path = DEFAULT_DATA_BASE_DIR,
+    *,
+    title: Optional[str] = None,
+) -> Optional[dict[str, Any]]:
+    preset = SERIES_PRESETS.get(series_id, {})
+    catalog_id = preset.get("prefix") or preset.get("title") or title or series_id
+    catalog_path = data_base_dir / "config" / "sermon_series.json"
+    if not catalog_path.exists():
+        return None
+    catalog = json.loads(catalog_path.read_bytes())
+    matches = [entry for entry in catalog if entry["id"].strip("\u200b ") == catalog_id.strip("\u200b ")]
+    return matches[0] if len(matches) == 1 else None
+
+
 def prepare_series_units(
     series_id: str, *, data_base_dir: Path = DEFAULT_DATA_BASE_DIR, title: str | None = None,
     lecture_paths: list[Path] | None = None, gpt_client: Any = None,
     offline_dir: Path | None = None, include_unconfirmed: bool = False,
+    independent_lectures: bool | None = None,
 ) -> dict[str, Path]:
     """Segment the entire source series and return manifests for subsequent unit selection."""
     series_root = data_base_dir / "unit_argument_series"
@@ -267,6 +284,9 @@ def prepare_series_units(
         series_id, data_base_dir, title=title, lecture_paths=lecture_paths,
         snapshot_dir=series_dir / "sources", require_confirmed_visuals=not include_unconfirmed,
     )
+    if independent_lectures is None:
+        cat_entry = _catalog_series_entry(series_id, data_base_dir, title=title)
+        independent_lectures = bool(cat_entry.get("independent_lectures")) if cat_entry else False
     projected = seg.load_series(resolved_title, specs)
     if seg_path.exists():
         segmentation = json.loads(seg_path.read_bytes())
@@ -278,12 +298,15 @@ def prepare_series_units(
         gpt = gpt_client or _build_gpt_client()
         cache_dir = series_dir / ".seg_cache"
         cards = seg.build_paragraph_cards(projected, gpt, cache_dir)
-        segmentation = seg.segment_series(projected, cards, gpt, cache_dir)
-        seam_findings = seg.verify_split_seams(projected, segmentation, cards, gpt, cache_dir)
-        if seam_findings:
-            (series_dir / "seam_verify.json").write_text(
-                json.dumps(seam_findings, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+        segmentation = seg.segment_series(
+            projected, cards, gpt, cache_dir, independent_lectures=independent_lectures
+        )
+        if not independent_lectures:
+            seam_findings = seg.verify_split_seams(projected, segmentation, cards, gpt, cache_dir)
+            if seam_findings:
+                (series_dir / "seam_verify.json").write_text(
+                    json.dumps(seam_findings, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
         series_dir.mkdir(parents=True, exist_ok=True)
         _atomic_artifact_write(seg_path, json.dumps(segmentation, ensure_ascii=False, indent=2).encode())
     return seg.compile_unit_manifests(projected, segmentation, units_root)
@@ -299,11 +322,18 @@ def run_phase_a(
     skip_roundtrip_stage1: bool = False,
     workers: int = 1,
     unit_ids: Optional[list[str]] = None,
+    independent_lectures: Optional[bool] = None,
 ) -> dict[str, Any]:
     """Run Phase A (GPT + Jev only, zero Opus, zero Gemini) for one series, or only ``unit_ids``."""
     series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
-    manifests = prepare_series_units(series_id, data_base_dir=data_base_dir, title=title,
-                                     lecture_paths=lecture_paths, gpt_client=gpt_client)
+    manifests = prepare_series_units(
+        series_id,
+        data_base_dir=data_base_dir,
+        title=title,
+        lecture_paths=lecture_paths,
+        gpt_client=gpt_client,
+        independent_lectures=independent_lectures,
+    )
     # Step A2-A4: Unit plan, unit argument, fidelity prefilter, round-trip stage 1
     def process_unit(unit_dir: Path) -> dict[str, Any]:
         # Each worker thread uses its own client so call_artifacts never races.
