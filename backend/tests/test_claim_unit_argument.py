@@ -141,7 +141,7 @@ def test_connect_batches_when_unit_exceeds_payload_limit(tmp_path, monkeypatch):
                 gaps=[],
             )
 
-    monkeypatch.setattr(creation.f, "GPT_BYTES", 10500 + len(argument.SPEAKER_RULE.encode()) + len(argument.ENUMERATION_RULE.encode()))
+    monkeypatch.setattr(creation.f, "GPT_BYTES", 6500 + len(argument.CONNECTION_PROMPT.encode()))
     ports = BatchPorts(None)
     run = tmp_path / "batched_arg"
     run.mkdir()
@@ -209,7 +209,7 @@ def test_connect_batches_reject_node_id_collision_across_batches(tmp_path, monke
                 gaps=[],
             )
 
-    monkeypatch.setattr(creation.f, "GPT_BYTES", 10500 + len(argument.SPEAKER_RULE.encode()) + len(argument.ENUMERATION_RULE.encode()))
+    monkeypatch.setattr(creation.f, "GPT_BYTES", 6500 + len(argument.CONNECTION_PROMPT.encode()))
     run = tmp_path / "colliding_arg"
     run.mkdir()
     with pytest.raises(ValueError, match="redefined existing node N1"):
@@ -298,3 +298,14 @@ def test_scheduling_deferral_excluded_from_plan_and_connection_prompts():
 
     assert "课程进度安排" in plan.PROMPT and "列成questions" in plan.PROMPT
     assert "課程進度安排" in argument.CONNECTION_PROMPT and "不建 question" in argument.CONNECTION_PROMPT
+
+
+def test_romans_s2_rca_faithfulness_and_credibility_premise_invariants():
+    """#986 RCA (Ruxin Romans 2 U02/U03/U06/U12): rejected terms, modal/observation scope, credibility premises."""
+    assert "禁止在他的主張裡反過來用被他反對的舊詞" in argument.SPEAKER_RULE
+    assert "不把描述性或容許性陳述" in argument.SPEAKER_RULE
+    assert "個人經驗觀察與轉折" in argument.SPEAKER_RULE
+    assert "專家資歷" in argument.GRAPH_PROMPT or "专家资历" in argument.GRAPH_PROMPT
+    assert "反复强调的读经原则" in argument.GRAPH_PROMPT
+    assert "禁止在他的主張裡反過來用被他反對的舊詞" in argument.CONNECTION_PROMPT
+    assert "专家资历" in argument.CONNECTION_PROMPT
