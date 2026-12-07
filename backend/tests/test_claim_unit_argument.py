@@ -309,3 +309,12 @@ def test_romans_s2_rca_faithfulness_and_credibility_premise_invariants():
     assert "反复强调的读经原则" in argument.GRAPH_PROMPT
     assert "禁止在他的主張裡反過來用被他反對的舊詞" in argument.CONNECTION_PROMPT
     assert "专家资历" in argument.CONNECTION_PROMPT
+
+
+def test_romans_s3_and_ledger_rca_invariants():
+    """#986 RCA (Romans 3 U06/U14/U03/U12 + cross-series miswired_support ledger)."""
+    assert "保羅說／作者在某章說" in argument.SPEAKER_RULE
+    assert "代述軟弱良心" in argument.SPEAKER_RULE
+    assert "跳过其紧邻的实际结论" in argument.GRAPH_PROMPT
+    assert "串连跨章节或跨卷书论证" in argument.GRAPH_PROMPT
+    assert "跳过其紧邻的实际结论" in argument.CONNECTION_PROMPT
