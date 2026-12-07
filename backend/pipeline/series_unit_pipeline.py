@@ -528,6 +528,27 @@ def unit_is_clean(fid_summary: dict[str, Any], rt_diff: dict[str, Any]) -> tuple
     return (not reasons, reasons)
 
 
+def unit_is_verified_non_argument(fid_summary: dict[str, Any], rt_diff: dict[str, Any]) -> bool:
+    """Return True iff a 0-node housekeeping/greeting unit is independently confirmed empty by Round-trip."""
+    total_nodes = int(fid_summary.get("total_nodes") or 0)
+    if total_nodes != 0:
+        return False
+    if int(fid_summary.get("changed") or 0) != 0 or int(fid_summary.get("added") or 0) != 0:
+        return False
+    if fid_summary.get("findings"):
+        return False
+    metrics = rt_diff.get("summary_metrics") if isinstance(rt_diff, dict) else None
+    if not isinstance(metrics, dict) or not metrics:
+        return False
+    if int(metrics.get("core_units_missing") or 0) != 0:
+        return False
+    if _blocking_items(rt_diff.get("core_argument_omissions")):
+        return False
+    if _blocking_items(rt_diff.get("stance_and_logic_distortions")):
+        return False
+    return True
+
+
 def _contains_any(text: str, cues: tuple[str, ...]) -> bool:
     return any(cue in text for cue in cues)
 
@@ -556,6 +577,7 @@ def series_review_triage(
         units = [d for d in units if d.name in set(unit_ids)]
 
     ready_for_db: list[str] = []
+    non_argument_units: list[str] = []
     blocked_units: list[dict[str, Any]] = []
     unreviewed_units: list[str] = []
     per_unit: list[dict[str, Any]] = []
@@ -582,6 +604,7 @@ def series_review_triage(
         rt_attr = json.loads(attr_path.read_text(encoding="utf-8")) if attr_path.exists() else None
 
         clean, gate_reasons = unit_is_clean(fid_summary, rt_diff)
+        non_argument = (not clean) and unit_is_verified_non_argument(fid_summary, rt_diff)
         fid_findings = list(fid_summary.get("findings") or [])
         omissions = list(rt_diff.get("core_argument_omissions") or [])
         distortions = list(rt_diff.get("stance_and_logic_distortions") or [])
@@ -626,7 +649,8 @@ def series_review_triage(
         unit_row = {
             "unit_id": uid,
             "clean": clean,
-            "gate_reasons": gate_reasons,
+            "non_argument": non_argument,
+            "gate_reasons": [] if non_argument else gate_reasons,
             "fidelity_findings_count": len(fid_findings),
             "rt_high_med_omissions_count": len(blocking_omissions),
             "rt_high_med_distortions_count": len(blocking_distortions),
@@ -638,6 +662,8 @@ def series_review_triage(
         per_unit.append(unit_row)
         if clean:
             ready_for_db.append(uid)
+        elif non_argument:
+            non_argument_units.append(uid)
         else:
             blocked_units.append({
                 "unit_id": uid,
@@ -729,8 +755,10 @@ def series_review_triage(
         "reviewed_count": len(per_unit),
         "unreviewed_units": unreviewed_units,
         "ready_for_db_count": len(ready_for_db),
+        "non_argument_count": len(non_argument_units),
         "blocked_count": len(blocked_units),
         "ready_for_db": ready_for_db,
+        "non_argument_units": non_argument_units,
         "blocked_units": blocked_units,
         "suspected_systemic_patterns": suspected_systemic_patterns,
         "systemic_action_recommended": bool(suspected_systemic_patterns),
@@ -855,6 +883,7 @@ def run_phase_b(
         rt_diff = json.loads(rt_diff_path.read_text(encoding="utf-8"))
 
         clean, gate_reasons = unit_is_clean(fid_summary, rt_diff)
+        non_argument = (not clean) and unit_is_verified_non_argument(fid_summary, rt_diff)
         db_sync: Optional[dict[str, Any]] = None
         if auto_load:
             if clean:
@@ -1008,6 +1037,7 @@ def run_series_pipelined(
         rt_diff = json.loads(rt_diff_path.read_text(encoding="utf-8"))
 
         clean, gate_reasons = unit_is_clean(fid_summary, rt_diff)
+        non_argument = (not clean) and unit_is_verified_non_argument(fid_summary, rt_diff)
         db_sync: Optional[dict[str, Any]] = None
         if auto_load:
             if clean:
