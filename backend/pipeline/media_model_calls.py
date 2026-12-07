@@ -28,11 +28,15 @@ def _saved_call(out: Path, request: dict, reserved_usd: float, invoke, *, max_ca
         if file_sha(folder / 'response.json') != state['response_sha256']:
             raise ValueError('Saved model response changed')
         return read_json(folder / 'response.json')
-    states = [read_json(p) for p in (out / 'calls').glob('*/state.json')]
     from backend.pipeline.media_batch.timeout_recovery import covered
+    states = []
     for p in (out / 'calls').glob('*/state.json'):
-        if read_json(p)['status'] == 'sent_outcome_unknown' and not covered(out, p.parent, request):
-            raise ValueError('Previous call outcome unknown; reconcile before another model call')
+        st = read_json(p)
+        if st['status'] == 'sent_outcome_unknown':
+            if not covered(out, p.parent, request):
+                raise ValueError('Previous call outcome unknown; reconcile before another model call')
+            continue
+        states.append(st)
     if len(states) >= max_calls or sum(s['reserved_usd'] for s in states) + reserved_usd > budget_usd:
         raise ValueError('Pilot call or cost reservation limit exhausted')
     from backend.pipeline import media_call_mirror
