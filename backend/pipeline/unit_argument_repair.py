@@ -1,0 +1,510 @@
+"""Bounded 1-round targeted repair for one-off blocked argument units + cross-series ledger.
+
+When a series completes Phase B and systemic defects have been triaged/fixed, any
+remaining blocked unit with isolated one-off medium findings can undergo at most ONE
+bounded targeted repair round:
+
+1. Fail-closed cap: refuses if ``repair-r1-receipt.json`` already exists.
+2. Immutable archive: moves pre-repair argument and review artifacts into
+   ``.repair_r1_before/`` before writing the repaired candidate.
+3. Surgical patch: asks the model for minimal patch ops (update/add/remove specific
+   nodes or edges) rather than regenerating untouched nodes.
+4. Strict validation: checks every ``at`` sentence index, single-lecture Claim rule,
+   and edge endpoint integrity.
+5. Independent full re-review: runs fresh prefilter, Stage 1 blind reconstruction,
+   full Phase B Fidelity + Round-trip verification, and fail-closed PostgreSQL sync.
+6. Cross-series ledger: appends every repaired finding to
+   ``<series_root>/one_off_repair_ledger.jsonl`` so recurring patterns across series
+   can be promoted to systemic code/prompt fixes.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from copy import deepcopy
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import shutil
+from typing import Any, Optional
+
+from backend.pipeline import argument_fidelity as fidelity
+from backend.pipeline import argument_roundtrip_verify as roundtrip
+from backend.pipeline import claim_creation_flash as creation
+from backend.pipeline import claim_unit_argument as unit_arg
+from backend.pipeline import evidence_refresh as artifacts
+from backend.pipeline import series_unit_pipeline as sup
+
+LEDGER_FILENAME = "one_off_repair_ledger.jsonl"
+RECEIPT_FILENAME = "repair-r1-receipt.json"
+ARCHIVE_DIRNAME = ".repair_r1_before"
+
+VALID_KINDS = ("evidence", "observation", "example", "position", "question", "claim")
+VALID_ATTRIBUTIONS = ("explicit", "direct_inference", "editorial")
+
+PATCH_SCHEMA = creation.schema(
+    "unit_argument_repair_patch",
+    {
+        "update_nodes": creation.array(
+            creation.object_schema(
+                {
+                    "id": {"type": "string"},
+                    "kind": {"type": "string", "enum": list(VALID_KINDS)},
+                    "statement": {"type": "string"},
+                    "at": creation.array({"type": "integer"}),
+                }
+            )
+        ),
+        "add_nodes": creation.array(
+            creation.object_schema(
+                {
+                    "id": {"type": "string"},
+                    "kind": {"type": "string", "enum": list(VALID_KINDS)},
+                    "statement": {"type": "string"},
+                    "at": creation.array({"type": "integer"}),
+                }
+            )
+        ),
+        "remove_node_ids": creation.array({"type": "string"}),
+        "update_edges": creation.array(
+            creation.object_schema(
+                {
+                    "edge_index": {"type": "integer"},
+                    "from_id": {"type": "string"},
+                    "to_id": {"type": "string"},
+                    "relation": {"type": "string", "enum": list(unit_arg.EDGE_TYPES)},
+                    "reason": {"type": "string"},
+                    "at": creation.array({"type": "integer"}),
+                    "attribution": {"type": "string", "enum": list(VALID_ATTRIBUTIONS)},
+                }
+            )
+        ),
+        "add_edges": creation.array(
+            creation.object_schema(
+                {
+                    "from_id": {"type": "string"},
+                    "to_id": {"type": "string"},
+                    "relation": {"type": "string", "enum": list(unit_arg.EDGE_TYPES)},
+                    "reason": {"type": "string"},
+                    "at": creation.array({"type": "integer"}),
+                    "attribution": {"type": "string", "enum": list(VALID_ATTRIBUTIONS)},
+                }
+            )
+        ),
+        "remove_edge_indices": creation.array({"type": "integer"}),
+        "notes": {"type": "string"},
+    },
+)
+
+REPAIR_PROMPT = (
+    "你是讲课论证图的定点修补者。输入包含：原始逐句编号的讲道原文（sentences）、当前论证图（nodes 与带 1-based edge_index 的 edges），"
+    "以及独立审阅发现的具体问题（fidelity_findings、roundtrip_omissions、roundtrip_distortions）。"
+    "请**只针对列出的具体问题**给出最小补丁（update_nodes / add_nodes / remove_node_ids / update_edges / add_edges / remove_edge_indices），"
+    "不要改动未报错的正常节点与边。\n"
+    "硬性规则：\n"
+    "1. 每个节点的 statement 必须完全忠于原文：不编造未说内容、不拔高语气、不把讲员明确否定或反对的词/判断写成中性疑问或正面主张；\n"
+    "2. 若审阅指出漏掉承重前提、中间桥接步骤或核心教导，用 add_nodes（取未用过的 N 编号）和 add_edges 补齐并连向所支撑的节点；\n"
+    "3. 若审阅指出某条边错连（miswired_support），用 update_edges 或 remove_edge_indices + add_edges 修正端点与 reason；\n"
+    "4. 所有 at 必须是输入 sentences 中存在的 1-based 整数句号；kind=\"claim\" 的节点其 at 只能来自同一讲（同一 source_id）；\n"
+    "5. 每条边的 from_id 和 to_id 必须存在于修补后的节点集合中且不能自指。"
+) + unit_arg.SPEAKER_RULE
+
+
+def _extract_blocking_findings(
+    fid_summary: dict[str, Any],
+    rt_diff: dict[str, Any],
+) -> dict[str, Any]:
+    fid_findings = list(fid_summary.get("findings") or [])
+    omissions = sup._blocking_items(rt_diff.get("omissions") or rt_diff.get("missing") or [])
+    distortions = sup._blocking_items(rt_diff.get("distortions") or [])
+    return {
+        "fidelity_findings": fid_findings,
+        "roundtrip_omissions": omissions,
+        "roundtrip_distortions": distortions,
+    }
+
+
+def apply_patch(candidate: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """Deterministically apply a validated patch to a unit-argument candidate."""
+    updated = deepcopy(candidate)
+    sentences = updated["sentences"]
+    n_sentences = len(sentences)
+    nodes: dict[str, dict[str, Any]] = updated["nodes"]
+    claims: dict[str, dict[str, Any]] = updated.get("claims") or {}
+    edges: list[dict[str, Any]] = list(updated["edges"])
+
+    removed_nodes = set(patch.get("remove_node_ids") or [])
+    for nid in removed_nodes:
+        nodes.pop(nid, None)
+        claims.pop(nid, None)
+
+    for item in patch.get("update_nodes") or []:
+        nid = item["id"]
+        if nid not in nodes:
+            raise ValueError(f"update_nodes references unknown node {nid}")
+        stmt = item["statement"].strip()
+        if not stmt:
+            raise ValueError(f"empty statement for updated node {nid}")
+        unit_arg.check_positions(item["at"], n_sentences)
+        if item["kind"] == "claim" and len({sentences[i - 1]["source_id"] for i in item["at"]}) != 1:
+            raise ValueError(f"Claim {nid} spans multiple lecture identities")
+        nodes[nid] = {"kind": item["kind"], "statement": stmt, "at": list(item["at"])}
+        if nid in claims:
+            claims[nid]["statement"] = stmt
+            claims[nid]["at"] = list(item["at"])
+
+    for item in patch.get("add_nodes") or []:
+        nid = item["id"].strip()
+        if not nid or nid in nodes:
+            raise ValueError(f"invalid or duplicate added node id {nid!r}")
+        stmt = item["statement"].strip()
+        if not stmt:
+            raise ValueError(f"empty statement for added node {nid}")
+        unit_arg.check_positions(item["at"], n_sentences)
+        if item["kind"] == "claim" and len({sentences[i - 1]["source_id"] for i in item["at"]}) != 1:
+            raise ValueError(f"Claim {nid} spans multiple lecture identities")
+        nodes[nid] = {"kind": item["kind"], "statement": stmt, "at": list(item["at"])}
+
+    # Apply edge updates & removals using original 1-based edge indices
+    remove_edge_idx = set(patch.get("remove_edge_indices") or [])
+    updates_by_idx: dict[int, dict[str, Any]] = {}
+    for item in patch.get("update_edges") or []:
+        idx = int(item["edge_index"])
+        if idx < 1 or idx > len(edges):
+            raise ValueError(f"update_edges index out of range: {idx}")
+        updates_by_idx[idx] = {
+            "from_id": item["from_id"],
+            "to_id": item["to_id"],
+            "relation": item["relation"],
+            "reason": item["reason"].strip(),
+            "at": list(item["at"]),
+            "attribution": item["attribution"],
+        }
+
+    new_edges: list[dict[str, Any]] = []
+    for idx, edge in enumerate(edges, 1):
+        if idx in remove_edge_idx:
+            continue
+        cur = updates_by_idx.get(idx, edge)
+        if cur["from_id"] in removed_nodes or cur["to_id"] in removed_nodes:
+            continue
+        new_edges.append(cur)
+
+    for item in patch.get("add_edges") or []:
+        new_edges.append(
+            {
+                "from_id": item["from_id"],
+                "to_id": item["to_id"],
+                "relation": item["relation"],
+                "reason": item["reason"].strip(),
+                "at": list(item["at"]),
+                "attribution": item["attribution"],
+            }
+        )
+
+    # Validate all final edges
+    for edge in new_edges:
+        if edge["from_id"] not in nodes:
+            raise ValueError(f"edge from_id not in nodes: {edge['from_id']}")
+        if edge["to_id"] not in nodes:
+            raise ValueError(f"edge to_id not in nodes: {edge['to_id']}")
+        if edge["from_id"] == edge["to_id"]:
+            raise ValueError(f"self-loop edge on {edge['from_id']}")
+        if edge["relation"] not in unit_arg.EDGE_TYPES:
+            raise ValueError(f"invalid edge relation: {edge['relation']}")
+        if edge["attribution"] not in VALID_ATTRIBUTIONS:
+            raise ValueError(f"invalid edge attribution: {edge['attribution']}")
+        if not edge["reason"]:
+            raise ValueError(f"empty edge reason on {edge['from_id']} -> {edge['to_id']}")
+        unit_arg.check_positions(edge["at"], n_sentences)
+
+    updated["nodes"] = nodes
+    updated["claims"] = claims
+    updated["edges"] = new_edges
+    updated["question_states"] = [
+        qs for qs in (updated.get("question_states") or []) if qs.get("question_id") in nodes
+    ]
+    return updated
+
+
+def _archive_pre_repair(unit_dir: Path) -> Path:
+    archive_dir = unit_dir / ARCHIVE_DIRNAME
+    if archive_dir.exists():
+        raise RuntimeError(f"Pre-repair archive already exists at {archive_dir}; max 1 repair round allowed")
+    archive_dir.mkdir(parents=True, exist_ok=False)
+    to_move = [
+        "unit-argument.json",
+        "unit-argument-reading.json",
+        "unit-argument-receipt.json",
+        "unit-argument.md",
+        "fidelity_summary.json",
+        "fidelity",
+        "roundtrip_diff.json",
+        "roundtrip_attribution.json",
+        "roundtrip",
+    ]
+    for name in to_move:
+        src = unit_dir / name
+        if src.exists():
+            shutil.move(str(src), str(archive_dir / name))
+    return archive_dir
+
+
+def append_repair_ledger(ledger_path: Path, entry: dict[str, Any]) -> None:
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    with ledger_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def summarize_repair_ledger(ledger_path: Path) -> dict[str, Any]:
+    """Summarize repaired one-off findings across series to detect emerging systemic issues."""
+    if not ledger_path.exists():
+        return {"total_repairs": 0, "passed_after_repair": 0, "recurring_cross_series": []}
+    entries = [
+        json.loads(line)
+        for line in ledger_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    pattern_series: dict[str, set[str]] = defaultdict(set)
+    pattern_examples: dict[str, list[dict[str, Any]]] = defaultdict(list)
+
+    for e in entries:
+        sid = e.get("series_id", "")
+        uid = e.get("unit_id", "")
+        findings = e.get("findings_addressed") or {}
+        for f in findings.get("fidelity_findings") or []:
+            key = f"fidelity:{f.get('verdict')}:{f.get('kind')}"
+            pattern_series[key].add(sid)
+            pattern_examples[key].append({"series_id": sid, "unit_id": uid, "detail": str(f.get("detail", ""))[:180]})
+        for o in findings.get("roundtrip_omissions") or []:
+            key = f"rt_omission:{o.get('category')}"
+            pattern_series[key].add(sid)
+            pattern_examples[key].append({"series_id": sid, "unit_id": uid, "detail": str(o.get("explanation", ""))[:180]})
+        for d in findings.get("roundtrip_distortions") or []:
+            key = f"rt_distortion:{d.get('subtype')}"
+            pattern_series[key].add(sid)
+            pattern_examples[key].append({"series_id": sid, "unit_id": uid, "detail": str(d.get("explanation", ""))[:180]})
+
+    recurring = [
+        {
+            "pattern": key,
+            "series_count": len(sids),
+            "series_ids": sorted(sids),
+            "total_occurrences": len(pattern_examples[key]),
+            "examples": pattern_examples[key][:5],
+        }
+        for key, sids in sorted(pattern_series.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        if len(sids) >= 2
+    ]
+    return {
+        "total_repairs": len(entries),
+        "passed_after_repair": sum(1 for e in entries if e.get("post_repair_clean")),
+        "recurring_cross_series": recurring,
+    }
+
+
+def repair_unit_once(
+    series_id: str,
+    unit_id: str,
+    *,
+    data_base_dir: Path = sup.DEFAULT_DATA_BASE_DIR,
+    gpt_client: Any = None,
+    review_model: str = sup.DEFAULT_REVIEW_MODEL,
+    auto_load: bool = True,
+    skip_review: bool = False,
+) -> dict[str, Any]:
+    """Run at most 1 bounded targeted repair round on a blocked unit, then independently re-review."""
+    series_root = Path(data_base_dir) / "unit_argument_series"
+    series_dir = series_root / series_id
+    unit_dir = series_dir / "units" / unit_id
+    receipt_path = unit_dir / RECEIPT_FILENAME
+    if receipt_path.exists():
+        raise RuntimeError(f"{series_id}/{unit_id} already used its 1 bounded repair round ({receipt_path})")
+
+    arg_path = unit_dir / "unit-argument.json"
+    fid_path = unit_dir / "fidelity_summary.json"
+    rt_path = unit_dir / "roundtrip_diff.json"
+    if not (arg_path.exists() and fid_path.exists() and rt_path.exists()):
+        raise FileNotFoundError(f"{series_id}/{unit_id} missing unit-argument/fidelity/roundtrip artifacts")
+
+    candidate = json.loads(arg_path.read_text(encoding="utf-8"))
+    fid_summary = json.loads(fid_path.read_text(encoding="utf-8"))
+    rt_diff = json.loads(rt_path.read_text(encoding="utf-8"))
+
+    clean_before, gate_reasons_before = sup.unit_is_clean(fid_summary, rt_diff)
+    if clean_before:
+        return {"unit_id": unit_id, "status": "already_clean", "gate_reasons": []}
+
+    findings = _extract_blocking_findings(fid_summary, rt_diff)
+    before_sha = artifacts.digest(candidate)
+
+    # Build compact, exact repair request
+    sentence_lines = [
+        [i, row["source_id"], row["paragraph"], row["text"]]
+        for i, row in enumerate(candidate["sentences"], 1)
+    ]
+    indexed_edges = [
+        {"edge_index": i, **edge}
+        for i, edge in enumerate(candidate["edges"], 1)
+    ]
+    request_content = {
+        "unit_id": unit_id,
+        "sentences": sentence_lines,
+        "nodes": candidate["nodes"],
+        "edges": indexed_edges,
+        "fidelity_findings": findings["fidelity_findings"],
+        "roundtrip_omissions": findings["roundtrip_omissions"],
+        "roundtrip_distortions": findings["roundtrip_distortions"],
+    }
+
+    unit_gpt = gpt_client or sup._build_gpt_client()
+    ports = artifacts.Models(unit_gpt, unit_dir)
+    call_dir = unit_dir / "repair-r1-call"
+    patch = creation.call(
+        call_dir,
+        ports,
+        "unit_argument_targeted_repair",
+        request_content,
+        PATCH_SCHEMA,
+        REPAIR_PROMPT,
+        lambda: None,
+    )
+
+    repaired = apply_patch(candidate, patch)
+    after_sha = artifacts.digest(repaired)
+
+    # Archive immutable pre-repair artifacts BEFORE overwriting
+    _archive_pre_repair(unit_dir)
+
+    artifacts.save(unit_dir / "unit-argument.json", repaired)
+    artifacts.save(unit_dir / "unit-argument-reading.json", unit_arg.blind_reading(repaired))
+    arg_receipt = {
+        "candidate_sha256": after_sha,
+        "nodes": len(repaired["nodes"]),
+        "edges": len(repaired["edges"]),
+        "claims": sum(n["kind"] == "claim" for n in repaired["nodes"].values()),
+        "sentences_read": len(repaired["sentences"]),
+        "groups_read": len({r["group"] for r in (repaired.get("group_runs") or [])}),
+        "status": repaired.get("status", "candidate"),
+        "repaired_from_sha256": before_sha,
+    }
+    artifacts.save(unit_dir / "unit-argument-receipt.json", arg_receipt)
+    (unit_dir / "unit-argument.md").write_text(unit_arg.render(repaired, arg_receipt), encoding="utf-8")
+
+    repair_receipt = {
+        "version": "unit_argument_repair_r1_v1",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "series_id": series_id,
+        "unit_id": unit_id,
+        "before_sha256": before_sha,
+        "after_sha256": after_sha,
+        "gate_reasons_before": gate_reasons_before,
+        "findings_addressed": findings,
+        "patch": patch,
+    }
+    artifacts.save(receipt_path, repair_receipt)
+
+    post_clean = False
+    post_reasons: list[str] = []
+    db_sync_status: Optional[str] = None
+
+    if not skip_review:
+        # Fresh prefilter + Stage 1 blind reconstruction + independent Phase B + fail-closed DB load
+        fid_dir = unit_dir / "fidelity"
+        rows = fidelity.records(repaired)
+        risk = fidelity.prefilter(rows, fid_dir, ports)
+        pre = fidelity.prefilter_report(rows, risk, candidate=repaired)
+        pre["usage"] = fidelity.usage(fid_dir)
+        fid_dir.mkdir(parents=True, exist_ok=True)
+        (fid_dir / "prefilter.json").write_text(json.dumps(pre, ensure_ascii=False, indent=1), encoding="utf-8")
+
+        roundtrip.run_verification(
+            unit_dir / "unit-argument.json",
+            unit_dir / "roundtrip",
+            stage1_only=True,
+            reuse_stage1=False,
+            reconstructor_client=unit_gpt,
+        )
+
+        phase_b = sup.run_phase_b(
+            series_id,
+            data_base_dir=data_base_dir,
+            unit_ids=[unit_id],
+            workers=1,
+            review_model=review_model,
+            auto_load=auto_load,
+        )
+        unit_res = (phase_b.get("units") or [{}])[0]
+        post_clean = bool(unit_res.get("clean"))
+        db_sync = unit_res.get("db_sync") or {}
+        db_sync_status = db_sync.get("status")
+        post_reasons = list(db_sync.get("reasons") or [])
+
+    ledger_entry = {
+        "timestamp": repair_receipt["timestamp"],
+        "series_id": series_id,
+        "unit_id": unit_id,
+        "before_sha256": before_sha,
+        "after_sha256": after_sha,
+        "gate_reasons_before": gate_reasons_before,
+        "findings_addressed": findings,
+        "patch_notes": patch.get("notes", ""),
+        "post_repair_clean": post_clean,
+        "post_repair_gate_reasons": post_reasons,
+        "db_sync_status": db_sync_status,
+    }
+    append_repair_ledger(series_root / LEDGER_FILENAME, ledger_entry)
+
+    return {
+        "unit_id": unit_id,
+        "status": "repaired_clean" if post_clean else "repaired_still_blocked",
+        "before_sha256": before_sha,
+        "after_sha256": after_sha,
+        "post_repair_clean": post_clean,
+        "post_repair_gate_reasons": post_reasons,
+        "db_sync_status": db_sync_status,
+        "patch_notes": patch.get("notes", ""),
+    }
+
+
+def repair_series_blocked(
+    series_id: str,
+    *,
+    data_base_dir: Path = sup.DEFAULT_DATA_BASE_DIR,
+    unit_ids: Optional[list[str]] = None,
+    review_model: str = sup.DEFAULT_REVIEW_MODEL,
+    auto_load: bool = True,
+) -> dict[str, Any]:
+    """Run 1 bounded targeted repair round on blocked units of a series, then refresh triage."""
+    series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
+    if unit_ids:
+        targets = list(unit_ids)
+    else:
+        triage = sup.series_review_triage(series_id, data_base_dir=data_base_dir, write_report=True)
+        targets = [b["unit_id"] for b in triage.get("blocked_units") or []]
+
+    results = []
+    for uid in targets:
+        receipt = series_dir / "units" / uid / RECEIPT_FILENAME
+        if receipt.exists():
+            results.append({"unit_id": uid, "status": "skipped_already_repaired"})
+            continue
+        results.append(
+            repair_unit_once(
+                series_id,
+                uid,
+                data_base_dir=data_base_dir,
+                review_model=review_model,
+                auto_load=auto_load,
+            )
+        )
+
+    triage_after = sup.series_review_triage(series_id, data_base_dir=data_base_dir, write_report=True)
+    ledger_summary = summarize_repair_ledger(Path(data_base_dir) / "unit_argument_series" / LEDGER_FILENAME)
+    return {
+        "phase": "repair",
+        "series_id": series_id,
+        "results": results,
+        "ready_for_db_count": triage_after.get("ready_for_db_count"),
+        "blocked_count": triage_after.get("blocked_count"),
+        "ledger_summary": ledger_summary,
+    }
