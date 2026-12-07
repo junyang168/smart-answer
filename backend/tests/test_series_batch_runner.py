@@ -329,3 +329,14 @@ def test_fidelity_context_window_centers_on_target_paragraph_for_long_lectures()
     assert "凡教授先宣告多点框架" in cua.GRAPH_PROMPT
 
 
+def test_visual_unit_auto_routes_from_gemini_to_claude_opus() -> None:
+    from backend.pipeline import series_unit_pipeline as sup
+
+    text_only = {"native_slide_sources": [{"input_form": "markdown"}]}
+    with_png = {"native_slide_sources": [{"input_form": "original_png"}]}
+    assert sup._resolve_unit_review_model("gemini-4-neon-high", text_only) == "gemini-4-neon-high"
+    assert sup._resolve_unit_review_model("gemini-4-neon-high", with_png) == sup.DEFAULT_OPUS_MODEL
+    assert sup._resolve_unit_review_model("failover", with_png) == "failover"
+
+
+
