@@ -755,12 +755,8 @@ def _candidate_requires_visual_reviewer(candidate: dict[str, Any]) -> bool:
 
 
 def _resolve_unit_review_model(review_model: str, candidate: Optional[dict[str, Any]]) -> str:
-    if (
-        candidate is not None
-        and _candidate_requires_visual_reviewer(candidate)
-        and review_model.startswith("gemini")
-    ):
-        return DEFAULT_OPUS_MODEL
+    """Return the reviewer model for a unit (AgySubscriptionClient now supports PNG via --add-dir)."""
+    del candidate
     return review_model
 
 

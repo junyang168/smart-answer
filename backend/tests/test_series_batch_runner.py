@@ -329,14 +329,33 @@ def test_fidelity_context_window_centers_on_target_paragraph_for_long_lectures()
     assert "凡教授先宣告多点框架" in cua.GRAPH_PROMPT
 
 
-def test_visual_unit_auto_routes_from_gemini_to_claude_opus() -> None:
+def test_agy_subscription_client_supports_png_attachments_via_add_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+    from backend.pipeline import agy_subscription_client as agy
     from backend.pipeline import series_unit_pipeline as sup
 
-    text_only = {"native_slide_sources": [{"input_form": "markdown"}]}
+    img = tmp_path / "slide.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n")
+    captured_cmd: list[str] = []
+
+    def fake_run(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        captured_cmd.extend(cmd)
+        out = json.dumps({"status": "SUCCESS", "structured_output": {"ok": True}})
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(agy.subprocess, "run", fake_run)
+    client = agy.AgySubscriptionClient(model="gemini-4-neon-high", executable="/usr/bin/true")
+    res = client.generate_json(
+        "sys", "user", {"type": "object"}, image_paths=[img]
+    )
+    assert res == {"ok": True}
+    assert "--add-dir" in captured_cmd
+    assert str(tmp_path.resolve()) in captured_cmd
+    assert any(str(img.resolve()) in arg for arg in captured_cmd)
     with_png = {"native_slide_sources": [{"input_form": "original_png"}]}
-    assert sup._resolve_unit_review_model("gemini-4-neon-high", text_only) == "gemini-4-neon-high"
-    assert sup._resolve_unit_review_model("gemini-4-neon-high", with_png) == sup.DEFAULT_OPUS_MODEL
-    assert sup._resolve_unit_review_model("failover", with_png) == "failover"
+    assert sup._resolve_unit_review_model("gemini-4-neon-high", with_png) == "gemini-4-neon-high"
 
 
 

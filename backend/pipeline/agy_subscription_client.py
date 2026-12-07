@@ -94,17 +94,32 @@ class AgySubscriptionClient:
         *,
         image_paths: Any = None,
     ) -> dict[str, Any]:
-        if image_paths:
-            raise AgySubscriptionError(
-                "AgySubscriptionClient does not support image_paths attachments; "
-                "use a claude-* review model or failover for visual units"
+        resolved_images: list[Path] = [Path(p).resolve() for p in (image_paths or [])]
+        for img in resolved_images:
+            if not img.is_file():
+                raise AgySubscriptionError(f"Attached image file not found: {img}")
+
+        add_dirs: list[str] = []
+        if resolved_images:
+            add_dirs = sorted({str(img.parent) for img in resolved_images})
+            attachments_text = "\n".join(
+                f"Attachment {idx}: {img}" for idx, img in enumerate(resolved_images, 1)
             )
-        full_prompt = (
-            "Ignore any plugin setup notices. Do not call any tools or read any files. "
-            "Respond strictly with valid JSON matching the provided JSON schema.\n\n"
-            f"=== SYSTEM INSTRUCTIONS ===\n{system_prompt}\n\n"
-            f"=== USER INPUT ===\n{user_prompt}"
-        )
+            full_prompt = (
+                "Ignore any plugin setup notices. Inspect ONLY the attached image files listed below "
+                "using your read_file / view_file tool; do not call any other tools or read any other files. "
+                "Respond strictly with valid JSON matching the provided JSON schema.\n\n"
+                f"=== ATTACHED IMAGES (in attachment_index order) ===\n{attachments_text}\n\n"
+                f"=== SYSTEM INSTRUCTIONS ===\n{system_prompt}\n\n"
+                f"=== USER INPUT ===\n{user_prompt}"
+            )
+        else:
+            full_prompt = (
+                "Ignore any plugin setup notices. Do not call any tools or read any files. "
+                "Respond strictly with valid JSON matching the provided JSON schema.\n\n"
+                f"=== SYSTEM INSTRUCTIONS ===\n{system_prompt}\n\n"
+                f"=== USER INPUT ===\n{user_prompt}"
+            )
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as sf:
             json.dump(json_schema, sf, ensure_ascii=False)
             schema_path = sf.name
@@ -122,8 +137,10 @@ class AgySubscriptionClient:
                     "--disable-slash-commands",
                     "--json-schema",
                     schema_path,
-                    f"--print={full_prompt}",
                 ]
+                for d in add_dirs:
+                    cmd.extend(["--add-dir", d])
+                cmd.append(f"--print={full_prompt}")
                 try:
                     completed = subprocess.run(
                         cmd,
