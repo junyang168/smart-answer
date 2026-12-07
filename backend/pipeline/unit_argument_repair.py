@@ -19,6 +19,7 @@ bounded targeted repair round:
 """
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -114,13 +115,144 @@ def _extract_blocking_findings(
     rt_diff: dict[str, Any],
 ) -> dict[str, Any]:
     fid_findings = list(fid_summary.get("findings") or [])
-    omissions = sup._blocking_items(rt_diff.get("omissions") or rt_diff.get("missing") or [])
-    distortions = sup._blocking_items(rt_diff.get("distortions") or [])
+    raw_omissions = (
+        rt_diff.get("core_argument_omissions")
+        if isinstance(rt_diff.get("core_argument_omissions"), list)
+        else rt_diff.get("omissions") or rt_diff.get("missing") or []
+    )
+    raw_distortions = (
+        rt_diff.get("stance_and_logic_distortions")
+        if isinstance(rt_diff.get("stance_and_logic_distortions"), list)
+        else rt_diff.get("distortions") or []
+    )
+    omissions = sup._blocking_items(raw_omissions)
+    distortions = sup._blocking_items(raw_distortions)
     return {
         "fidelity_findings": fid_findings,
         "roundtrip_omissions": omissions,
         "roundtrip_distortions": distortions,
     }
+
+
+def _request_bytes(ports: Any, content: dict[str, Any]) -> int:
+    payload = {
+        "model": ports.identity["gpt"]["model"],
+        "prompt": REPAIR_PROMPT,
+        "schema": PATCH_SCHEMA,
+        "input": content,
+    }
+    return len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+
+
+def _build_repair_request(
+    unit_id: str,
+    candidate: dict[str, Any],
+    findings: dict[str, Any],
+    ports: Any,
+    *,
+    window: int = 15,
+) -> dict[str, Any]:
+    """Build repair request; if full unit exceeds GPT_BYTES, scope to finding neighborhoods."""
+    sentences = candidate["sentences"]
+    nodes = candidate["nodes"]
+    edges = candidate["edges"]
+
+    sentence_lines = [
+        [i, row["source_id"], row["paragraph"], row["text"]]
+        for i, row in enumerate(sentences, 1)
+    ]
+    indexed_edges = [{"edge_index": i, **edge} for i, edge in enumerate(edges, 1)]
+    full_req = {
+        "unit_id": unit_id,
+        "sentences": sentence_lines,
+        "nodes": nodes,
+        "edges": indexed_edges,
+        "fidelity_findings": findings["fidelity_findings"],
+        "roundtrip_omissions": findings["roundtrip_omissions"],
+        "roundtrip_distortions": findings["roundtrip_distortions"],
+    }
+    if _request_bytes(ports, full_req) <= creation.f.GPT_BYTES - 2048:
+        return full_req
+
+    # Identify referenced node IDs, edge indices, and paragraph IDs from all findings
+    target_nodes: set[str] = set()
+    target_edge_indices: set[int] = set()
+    target_paragraphs: set[str] = set()
+
+    for f in findings["fidelity_findings"]:
+        if f.get("id") in nodes:
+            target_nodes.add(f["id"])
+
+    blob = json.dumps(findings, ensure_ascii=False)
+    for m in re.findall(r"\b([CNQ]\d+)\b", blob):
+        if m in nodes:
+            target_nodes.add(m)
+    for m in re.findall(r"\bE(\d+)\b", blob):
+        idx = int(m)
+        if 1 <= idx <= len(edges):
+            target_edge_indices.add(idx)
+    for m in re.findall(r"S\d{4}", blob):
+        target_paragraphs.add(m)
+
+    # Expand 1-hop edges connected to target nodes/edges
+    for idx, edge in enumerate(edges, 1):
+        if idx in target_edge_indices or edge["from_id"] in target_nodes or edge["to_id"] in target_nodes:
+            target_edge_indices.add(idx)
+            target_nodes.add(edge["from_id"])
+            target_nodes.add(edge["to_id"])
+
+    # Collect target sentence positions from paragraphs, nodes, and edges
+    seed_positions: set[int] = set()
+    for i, row in enumerate(sentences, 1):
+        if str(row.get("paragraph") or "") in target_paragraphs:
+            seed_positions.add(i)
+    for nid in target_nodes:
+        seed_positions.update(nodes[nid].get("at") or [])
+    for idx in target_edge_indices:
+        seed_positions.update(edges[idx - 1].get("at") or [])
+
+    # Fallback if findings had no explicit refs: take first & last slices
+    if not seed_positions:
+        seed_positions = set(range(1, min(len(sentences), 40) + 1))
+
+    # Iteratively shrink window if needed to fit comfortably under GPT_BYTES
+    for cur_window in (window, 8, 3, 0):
+        keep_pos: set[int] = set()
+        for pos in seed_positions:
+            lo = max(1, pos - cur_window)
+            hi = min(len(sentences), pos + cur_window)
+            keep_pos.update(range(lo, hi + 1))
+
+        scoped_nodes = {
+            nid: node
+            for nid, node in nodes.items()
+            if nid in target_nodes or any(p in keep_pos for p in (node.get("at") or []))
+        }
+        scoped_edges = [
+            {"edge_index": idx, **edge}
+            for idx, edge in enumerate(edges, 1)
+            if idx in target_edge_indices
+            or (edge["from_id"] in scoped_nodes and edge["to_id"] in scoped_nodes)
+        ]
+        scoped_sentences = [
+            [i, sentences[i - 1]["source_id"], sentences[i - 1]["paragraph"], sentences[i - 1]["text"]]
+            for i in sorted(keep_pos)
+        ]
+        scoped_req = {
+            "unit_id": unit_id,
+            "scoped_neighborhood": True,
+            "existing_node_ids": sorted(nodes.keys()),
+            "sentences": scoped_sentences,
+            "nodes": scoped_nodes,
+            "edges": scoped_edges,
+            "fidelity_findings": findings["fidelity_findings"],
+            "roundtrip_omissions": findings["roundtrip_omissions"],
+            "roundtrip_distortions": findings["roundtrip_distortions"],
+        }
+        if _request_bytes(ports, scoped_req) <= creation.f.GPT_BYTES - 2048:
+            return scoped_req
+
+    return scoped_req
 
 
 def apply_patch(candidate: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
@@ -335,29 +467,19 @@ def repair_unit_once(
         return {"unit_id": unit_id, "status": "already_clean", "gate_reasons": []}
 
     findings = _extract_blocking_findings(fid_summary, rt_diff)
+    if not (
+        findings["fidelity_findings"]
+        or findings["roundtrip_omissions"]
+        or findings["roundtrip_distortions"]
+    ):
+        raise ValueError(
+            f"{series_id}/{unit_id} is blocked ({gate_reasons_before}) but no actionable findings were extracted"
+        )
     before_sha = artifacts.digest(candidate)
-
-    # Build compact, exact repair request
-    sentence_lines = [
-        [i, row["source_id"], row["paragraph"], row["text"]]
-        for i, row in enumerate(candidate["sentences"], 1)
-    ]
-    indexed_edges = [
-        {"edge_index": i, **edge}
-        for i, edge in enumerate(candidate["edges"], 1)
-    ]
-    request_content = {
-        "unit_id": unit_id,
-        "sentences": sentence_lines,
-        "nodes": candidate["nodes"],
-        "edges": indexed_edges,
-        "fidelity_findings": findings["fidelity_findings"],
-        "roundtrip_omissions": findings["roundtrip_omissions"],
-        "roundtrip_distortions": findings["roundtrip_distortions"],
-    }
 
     unit_gpt = gpt_client or sup._build_gpt_client()
     ports = artifacts.Models(unit_gpt, unit_dir)
+    request_content = _build_repair_request(unit_id, candidate, findings, ports)
     call_dir = unit_dir / "repair-r1-call"
     patch = creation.call(
         call_dir,
