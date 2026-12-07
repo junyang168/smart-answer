@@ -357,7 +357,12 @@ def prescan_bucket(non_initial_changes: int) -> str:
     return "81_plus_changes"
 
 
-def prescan_item(entry: dict[str, Any], *, camera_deflicker: bool = False) -> dict[str, Any]:
+def prescan_item(
+    entry: dict[str, Any],
+    *,
+    camera_deflicker: bool = False,
+    work_subdir: str | None = None,
+) -> dict[str, Any]:
     """Run local-only ffprobe + sample_and_detect for one manifest item (0 model calls)."""
     item = entry["item"]
     video_str = entry.get("video_path")
@@ -372,7 +377,9 @@ def prescan_item(entry: dict[str, Any], *, camera_deflicker: bool = False) -> di
 
     video = Path(video_str)
     work_dir = Path(entry["work_dir"])
-    if camera_deflicker and work_dir.name == "editor-slides":
+    if work_subdir:
+        work_dir = work_dir.with_name(work_subdir)
+    elif camera_deflicker and work_dir.name == "editor-slides":
         work_dir = work_dir.with_name("editor-slides-deflicker")
     summary_path = work_dir / "prescan-summary.json"
     started = time.perf_counter()
@@ -554,11 +561,15 @@ def run_single_full(
     install_scripture_refs: bool = True,
     actor: str = "junyang168@gmail.com",
     camera_deflicker: bool = False,
+    work_subdir: str | None = None,
+    replace_existing: bool = False,
 ) -> dict[str, Any]:
     """Run original-png-markdown.v1 slide extraction for one video, handling 0-event videos safely."""
+    import copy
     from argparse import Namespace
-    from backend.api.sc_api.transcript_review import ReviewError, ReviewStore
+    from backend.api.sc_api.transcript_review import ReviewError, ReviewStore, digest
     from backend.pipeline import editor_slide_runner
+    from backend.pipeline import slide_editor_alignment as alignment
     from backend.pipeline.media_operations import classify_slides
     from backend.pipeline.scripture_slide_references import install as install_scripture_references
 
@@ -566,20 +577,22 @@ def run_single_full(
     video = Path(entry["video_path"])
     source_sha = entry["video_sha256"]
     out = Path(entry["work_dir"])
-    if camera_deflicker and out.name == "editor-slides":
+    if work_subdir:
+        out = out.with_name(work_subdir)
+    elif camera_deflicker and out.name == "editor-slides":
         out = out.with_name("editor-slides-deflicker")
     out.mkdir(parents=True, exist_ok=True)
     receipt_path = out / "batch-run-receipt.json"
     if receipt_path.is_file():
         prior = read_json(receipt_path)
-        if prior.get("run_status") in ("applied", "no_slides") and (
-            not apply or prior.get("run_status") == "applied" or prior.get("run_status") == "no_slides"
+        if prior.get("run_status") in ("applied", "replaced", "no_slides") and (
+            not apply or prior.get("run_status") in ("applied", "replaced", "no_slides")
         ):
             return {**prior, "cached_skip": True}
 
     started = time.perf_counter()
     # Ensure Phase 0 prescan + classify_slides handles 0 teaching-slide videos cleanly
-    prescan = prescan_item(entry, camera_deflicker=camera_deflicker)
+    prescan = prescan_item(entry, camera_deflicker=camera_deflicker, work_subdir=work_subdir)
     if prescan.get("prescan_status") != "done":
         return {"item": item, "run_status": "prescan_failed", "prescan": prescan}
 
@@ -600,8 +613,8 @@ def run_single_full(
         save_json(receipt_path, receipt)
         return receipt
 
-    # Legacy items already have visual_assets; run dry-run extraction here and flag for slide_refresh
-    effective_apply = apply and entry.get("mode") != "legacy_upgrade"
+    # When replacing existing slides (e.g. padded-ROI rerun), extract dry-run first then version-replace under lock
+    effective_apply = apply and entry.get("mode") != "legacy_upgrade" and not replace_existing
     result = editor_slide_runner.run(
         Namespace(
             root=data_root,
@@ -616,7 +629,41 @@ def run_single_full(
     )
     scripture_refs = 0
     scripture_refs_status = "skipped"
-    if effective_apply and install_scripture_refs and result.get("selected", 0) > 0:
+    if apply and replace_existing and result.get("selected", 0) > 0:
+        store = ReviewStore(data_root.resolve())
+        bd_path = out / "editor_slide_bindings.json"
+        with store.lock(item):
+            rows, ctx = store.load(item)
+            revs = ctx.get("reviews") or {}
+            if any(str(k).startswith(("g-", "c-")) for k in revs):
+                raise ValueError(f"Refusing to replace slides with human reviews for {item}")
+            cleaned = copy.deepcopy(ctx)
+            cleaned["visual_assets"] = {}
+            cleaned["occurrences"] = {}
+            cleaned["groups"] = []
+            op_id = "replace-slides-padded-" + file_sha(bd_path)[:16]
+            store.commit(
+                item,
+                actor,
+                op_id,
+                {
+                    "version": digest(store.document_value(rows, ctx)),
+                    "operations": [{"kind": "replace_slides_padded_roi", "id": "padded"}],
+                },
+                rows,
+                cleaned,
+                "replace_slides_padded_roi",
+            )
+            rows_after, ctx_after = store.load(item)
+            new_ver = digest(store.document_value(rows_after, ctx_after))
+        alignment.import_bindings_to_review(out, bd_path, store.folder(item), expected_version=new_ver)
+        if install_scripture_refs:
+            try:
+                scripture_refs = install_scripture_references(store, item, out, actor)["references"]
+                scripture_refs_status = "installed"
+            except ReviewError as exc:
+                scripture_refs_status = f"deferred:{exc}"
+    elif effective_apply and install_scripture_refs and result.get("selected", 0) > 0:
         store = ReviewStore(data_root.resolve())
         try:
             scripture_refs = install_scripture_references(store, item, out, actor)["references"]
@@ -625,9 +672,13 @@ def run_single_full(
             scripture_refs_status = f"deferred:{exc}"
 
     run_status = (
-        "legacy_extracted_pending_refresh"
-        if (apply and entry.get("mode") == "legacy_upgrade")
-        else ("applied" if effective_apply else "dry_run_done")
+        "replaced"
+        if (apply and replace_existing and result.get("selected", 0) > 0)
+        else (
+            "legacy_extracted_pending_refresh"
+            if (apply and entry.get("mode") == "legacy_upgrade")
+            else ("applied" if effective_apply else "dry_run_done")
+        )
     )
     rec = {
         "item": item,
@@ -656,6 +707,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--codex-workers", type=int, default=2)
     parser.add_argument("--wave", choices=("all", "wave1", "wave2"), default="all")
     parser.add_argument("--camera-deflicker", action="store_true")
+    parser.add_argument("--work-subdir", default=None)
+    parser.add_argument("--replace-existing", action="store_true")
     parser.add_argument("--items", nargs="*", help="Optional explicit item names to filter")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--skip-legacy-upgrades", action="store_true")
@@ -824,7 +877,9 @@ def main(argv: list[str] | None = None) -> int:
         entries = entries[: args.limit]
 
     run_status_path = args.out_root / (
-        "wave2_run_status.json" if args.wave == "wave2" else "batch_run_status.json"
+        "wave2_padded_run_status.json"
+        if args.replace_existing
+        else ("wave2_run_status.json" if args.wave == "wave2" else "batch_run_status.json")
     )
     lock = threading.Lock()
     results_by_item: dict[str, dict[str, Any]] = {}
@@ -857,6 +912,8 @@ def main(argv: list[str] | None = None) -> int:
                 install_scripture_refs=not args.no_scripture_refs,
                 actor=args.actor,
                 camera_deflicker=args.camera_deflicker or args.wave == "wave2",
+                work_subdir=args.work_subdir,
+                replace_existing=args.replace_existing,
             )
         except Exception as exc:
             return {
