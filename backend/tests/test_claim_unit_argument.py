@@ -297,6 +297,7 @@ def test_scheduling_deferral_excluded_from_plan_and_connection_prompts():
     from backend.pipeline import claim_unit_plan as plan
 
     assert "课程进度安排" in plan.PROMPT and "列成questions" in plan.PROMPT
+    assert "玩笑式打赌" in plan.PROMPT and "中性questions" in plan.PROMPT
     assert "課程進度安排" in argument.CONNECTION_PROMPT and "不建 question" in argument.CONNECTION_PROMPT
 
 
