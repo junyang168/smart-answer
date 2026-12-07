@@ -165,3 +165,45 @@ def test_repair_unit_once_archives_caps_at_one_round_and_logs_ledger(tmp_path, m
     assert len(summary["recurring_cross_series"]) == 1
     assert summary["recurring_cross_series"][0]["pattern"] == "fidelity:changed:Question"
     assert summary["recurring_cross_series"][0]["series_count"] == 2
+
+
+def test_extract_blocking_findings_reads_core_argument_omissions_and_stance_distortions():
+    fid = {"total_nodes": 5, "faithful": 5, "changed": 0, "added": 0, "findings": []}
+    rt = {
+        "summary_metrics": {"core_units_missing": 0},
+        "core_argument_omissions": [
+            {"omission_id": "O1", "severity": "medium", "category": "missing_premise", "explanation": "missing X"},
+            {"omission_id": "O2", "severity": "low", "category": "minor", "explanation": "ignored"},
+        ],
+        "stance_and_logic_distortions": [
+            {"distortion_id": "D1", "severity": "medium", "subtype": "miswired_support", "explanation": "bad E5"},
+        ],
+    }
+    got = repair._extract_blocking_findings(fid, rt)
+    assert len(got["roundtrip_omissions"]) == 1
+    assert got["roundtrip_omissions"][0]["omission_id"] == "O1"
+    assert len(got["roundtrip_distortions"]) == 1
+    assert got["roundtrip_distortions"][0]["distortion_id"] == "D1"
+
+
+def test_build_repair_request_scopes_large_unit_under_payload_limit(monkeypatch):
+    from types import SimpleNamespace
+
+    cand = _sample_candidate()
+    # Inflate candidate with 60 long sentences so full payload exceeds a tight GPT_BYTES
+    cand["sentences"] = [
+        {"source_id": "L1", "paragraph": f"S{i:04d}", "time": "00:01", "sentence_id": f"S{i:04d}#001", "text": "長句子內容" * 40}
+        for i in range(1, 61)
+    ]
+    findings = {
+        "fidelity_findings": [{"id": "N1", "kind": "Question", "verdict": "changed", "detail": "S0001 N1"}],
+        "roundtrip_omissions": [],
+        "roundtrip_distortions": [],
+    }
+    fake_ports = SimpleNamespace(identity={"gpt": {"model": "gpt-5.4"}})
+    monkeypatch.setattr(repair.creation.f, "GPT_BYTES", 22000)
+    req = repair._build_repair_request("U99", cand, findings, fake_ports)
+    assert req.get("scoped_neighborhood") is True
+    assert len(req["sentences"]) < len(cand["sentences"])
+    assert "N1" in req["nodes"]
+    assert "existing_node_ids" in req
