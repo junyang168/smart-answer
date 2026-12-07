@@ -360,4 +360,29 @@ def test_agy_subscription_client_supports_png_attachments_via_add_dir(
     assert sup._resolve_unit_review_model("gemini-4-neon-high", with_png) == "gemini-4-neon-high"
 
 
+def test_housekeeping_greeting_exclusion_and_verified_non_argument_unit() -> None:
+    from backend.pipeline import series_unit_pipeline as sup
+    from backend.pipeline import series_unit_segmentation as seg
+
+    assert "结语问候" in seg.STEP1_PROMPT
+    assert "结语问候/场务段" in seg.STEP2_PROMPT
+
+    empty_fid = {"total_nodes": 0, "faithful": 0, "changed": 0, "added": 0, "findings": []}
+    clean_rt = {
+        "summary_metrics": {"core_units_missing": 0},
+        "core_argument_omissions": [],
+        "stance_and_logic_distortions": [],
+    }
+    clean, _ = sup.unit_is_clean(empty_fid, clean_rt)
+    assert clean is False  # Never auto-load 0-node units into PostgreSQL
+    assert sup.unit_is_verified_non_argument(empty_fid, clean_rt) is True
+
+    missed_rt = {
+        "summary_metrics": {"core_units_missing": 1},
+        "core_argument_omissions": [{"severity": "high", "category": "missing_claim"}],
+        "stance_and_logic_distortions": [],
+    }
+    assert sup.unit_is_verified_non_argument(empty_fid, missed_rt) is False
+
+
 
