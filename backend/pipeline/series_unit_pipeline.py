@@ -1119,7 +1119,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--series", required=True, help="Series ID, e.g. 2016-nysc-matthew-5")
     parser.add_argument("--title", default=None, help="Optional display title for the series")
     parser.add_argument("--lectures", nargs="*", type=Path, default=None, help="Optional lecture filenames identifying API items (contents are not read)")
-    parser.add_argument("--phase", choices=["segment", "a", "b", "all", "recheck", "triage"], default="a", help="Pipeline phase to run")
+    parser.add_argument("--phase", choices=["segment", "a", "b", "all", "recheck", "triage", "repair"], default="a", help="Pipeline phase to run")
     parser.add_argument("--data-base-dir", type=Path, default=DEFAULT_DATA_BASE_DIR)
     parser.add_argument("--skip-roundtrip-stage1", action="store_true", help="Skip Stage 1 blind reconstruction in Phase A")
     parser.add_argument("--offline-dir", type=Path, help="Store segmentation and API packages for an offline unit trial")
@@ -1140,6 +1140,18 @@ def main(argv: Optional[list[str]] = None) -> int:
             data_base_dir=args.data_base_dir,
             unit_ids=args.units,
             write_report=args.units is None,
+        )
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+    if args.phase == "repair":
+        from backend.pipeline import unit_argument_repair as repair_mod
+
+        out["repair"] = repair_mod.repair_series_blocked(
+            args.series,
+            data_base_dir=args.data_base_dir,
+            unit_ids=args.units,
+            review_model=args.review_model,
+            auto_load=not args.no_load,
         )
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
