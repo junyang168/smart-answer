@@ -271,13 +271,16 @@ def highpass_difference(a: np.ndarray, b: np.ndarray, pixel_thresh: float = 22.0
     return float(np.mean(np.max(np.abs(a - b), axis=2) >= pixel_thresh))
 
 
-def _settled_median_roi(video: Path, start_ms: int, end_ms: int, samples: int = 25) -> tuple[int, int, int, int] | None:
-    """Sample middle 15%-85% of recording to lock onto the settled tripod projector ROI."""
+def _settled_median_roi(video: Path, start_ms: int, end_ms: int, samples: int = 25, pad_fraction: float = 0.08) -> tuple[int, int, int, int] | None:
+    """Sample middle 15%-85% of recording to lock onto the settled tripod projector ROI with outward safety padding."""
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
         return None
     rois = []
+    frame_w, frame_h = 0, 0
     try:
+        frame_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        frame_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         span = max(1, end_ms - start_ms)
         for i in range(samples):
             t_ms = start_ms + span * (0.15 + 0.70 * i / max(1, samples - 1))
@@ -290,7 +293,14 @@ def _settled_median_roi(video: Path, start_ms: int, end_ms: int, samples: int = 
     if not rois:
         return None
     med = np.median(np.array(rois), axis=0).astype(int)
-    return (int(med[0]), int(med[1]), max(16, int(med[2])), max(16, int(med[3])))
+    rx, ry, rw, rh = int(med[0]), int(med[1]), max(16, int(med[2])), max(16, int(med[3]))
+    # Expand outward by pad_fraction on each side so tilted/keystoned projector screens never clip edge text
+    px, py = int(round(rw * pad_fraction)), int(round(rh * pad_fraction))
+    x0 = max(0, rx - px)
+    y0 = max(0, ry - py)
+    x1 = min(frame_w, rx + rw + px) if frame_w > 0 else rx + rw + px
+    y1 = min(frame_h, ry + rh + py) if frame_h > 0 else ry + rh + py
+    return (x0, y0, max(16, x1 - x0), max(16, y1 - y0))
 
 
 def sample_and_detect(video: Path, out: Path, *, start_ms: int, end_ms: int,
@@ -348,8 +358,8 @@ def sample_and_detect(video: Path, out: Path, *, start_ms: int, end_ms: int,
                 scaled = cv2.resize(frame, (960, round(height * 960 / width)))
                 x, y, w, h = roi
                 if camera_deflicker:
-                    # Inset 3% on each edge for comparison to avoid bezel/border jitter while preserving full ROI for export
-                    mx, my = int(w * 0.03), int(h * 0.03)
+                    # Inset 10% on each edge for comparison to stay inside the padded screen while preserving full ROI for export
+                    mx, my = int(w * 0.10), int(h * 0.10)
                     cx, cy, cw, ch = x + mx, y + my, max(16, w - 2 * mx), max(16, h - 2 * my)
                     crop = frame[cy:cy + ch, cx:cx + cw]
                     image = highpass_normalized(crop if crop.size else frame)
