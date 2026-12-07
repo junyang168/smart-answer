@@ -744,6 +744,26 @@ def series_review_triage(
     return report
 
 
+def _candidate_requires_visual_reviewer(candidate: dict[str, Any]) -> bool:
+    """Return True when the unit carries image attachments unsupported by agy/Gemini CLI."""
+    if any(
+        s.get("input_form") == "original_png"
+        for s in (candidate.get("native_slide_sources") or [])
+    ):
+        return True
+    return bool(candidate.get("visual_blocks"))
+
+
+def _resolve_unit_review_model(review_model: str, candidate: Optional[dict[str, Any]]) -> str:
+    if (
+        candidate is not None
+        and _candidate_requires_visual_reviewer(candidate)
+        and review_model.startswith("gemini")
+    ):
+        return DEFAULT_OPUS_MODEL
+    return review_model
+
+
 def run_phase_b(
     series_id: str,
     *,
@@ -775,9 +795,10 @@ def run_phase_b(
             raise ValueError(f"unknown units: {unknown}")
         units = [d for d in units if d.name in set(unit_ids)]
 
-    def make_review_clients() -> tuple[Any, Any]:
+    def make_review_clients(candidate: Optional[dict[str, Any]] = None) -> tuple[Any, Any]:
+        effective_model = _resolve_unit_review_model(review_model, candidate)
         if opus_judge_client is None or opus_attr_client is None:
-            default_judge, default_attr = _build_review_clients(review_model)
+            default_judge, default_attr = _build_review_clients(effective_model)
             judge = opus_judge_client or default_judge
             attr = opus_attr_client or default_attr
         else:
@@ -804,7 +825,7 @@ def run_phase_b(
             raise FileNotFoundError(f"Missing {unit_arg_path}; run --phase a first")
         candidate = json.loads(unit_arg_path.read_text(encoding="utf-8"))
 
-        unit_judge, unit_attr = make_review_clients()
+        unit_judge, unit_attr = make_review_clients(candidate)
 
         # Step B1: Fidelity judge (only on prefilter needs_look)
         fid_dir = unit_dir / "fidelity"
@@ -943,9 +964,10 @@ def run_series_pipelined(
         owned_conn = argument_review.connect()
         conn = owned_conn
 
-    def make_review_clients() -> tuple[Any, Any]:
+    def make_review_clients(candidate: Optional[dict[str, Any]] = None) -> tuple[Any, Any]:
+        effective_model = _resolve_unit_review_model(review_model, candidate)
         if opus_judge_client is None or opus_attr_client is None:
-            default_judge, default_attr = _build_review_clients(review_model)
+            default_judge, default_attr = _build_review_clients(effective_model)
             judge = opus_judge_client or default_judge
             attr = opus_attr_client or default_attr
         else:
@@ -960,7 +982,7 @@ def run_series_pipelined(
     def _run_phase_b_unit(unit_dir: Path) -> dict[str, Any]:
         unit_arg_path = unit_dir / "unit-argument.json"
         candidate = json.loads(unit_arg_path.read_text(encoding="utf-8"))
-        unit_judge, unit_attr = make_review_clients()
+        unit_judge, unit_attr = make_review_clients(candidate)
 
         fid_dir = unit_dir / "fidelity"
         fid_summary_path = unit_dir / "fidelity_summary.json"
