@@ -466,6 +466,18 @@ def test_inline_note_dropped_when_scripture_timing_strips_slide_verse(tmp_path):
     problems, _, slides = chapter_slides.check([draft], KEPT, CHAPTER, cuv_root=tmp_path, verified_scriptures=verified)
     assert not problems
     assert "inline_notes" not in slides[0]
+    # Cross-reference (e.g. jhn-5-24 on a rom-6-23 continuation slide, Ruxin Romans 8 U18) read earlier in the unit is also cleanly dropped.
+    draft_xref = slide("S0001", scriptures=[])
+    draft_xref["verses"] = "5:3"
+    draft_xref["inline_notes"] = [{
+        "sentence": "S0002", "scripture": "jhn-5-24", "verse": 24, "span": "聽我話",
+        "original": "ἀκούω", "reading": "", "explanation": "現在分詞，表繼續聽。",
+    }]
+    problems_xref, _, slides_xref = chapter_slides.check(
+        [draft_xref], KEPT, CHAPTER, cuv_root=tmp_path, verified_scriptures=[{"sentence": "S0099", "slug": "jhn-5-24"}]
+    )
+    assert not problems_xref
+    assert "inline_notes" not in slides_xref[0]
     # Without verified_scriptures, an unshown scripture note still fails validation.
     problems_no_timing, _, _ = chapter_slides.check([draft], KEPT, CHAPTER, cuv_root=tmp_path)
     assert problems_no_timing

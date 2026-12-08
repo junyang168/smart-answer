@@ -792,9 +792,12 @@ def check(
                   and wanted is not None
                   and wanted["start"] <= note["verse"] <= wanted["end"]
                   and note["span"].strip()
-                  and verses
-                  and _covers([parse_reference(v) for v in verses], wanted)):
-                # 經文對時未在本張顯示此經節（例如前一張已讀出、本張僅口頭延續說明），略過無法掛載的行內註解，不因此退回整份投影片。
+                  and _covers(
+                      [parse_reference(v) for v in (verses or [])]
+                      + [parse_reference(item["slug"]) for item in verified_scriptures],
+                      wanted,
+                  )):
+                # 經文對時未在本張顯示此經節（例如前一張已讀出本段經文或引用經文、本張僅口頭延續說明），略過無法掛載的行內註解，不因此退回整份投影片。
                 continue
             ref = parse_reference(scripture["slug"]) if scripture else None
             if (note["sentence"] not in own_ids or ref is None
