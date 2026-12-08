@@ -162,10 +162,21 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
         if len(leaves) >= 2:
             first = min(min(span) for _, span in leaves.values())
             last = max(max(span) for _, span in leaves.values())
-            t0 = sentences[first - 1].get("start")
-            t1 = sentences[last - 1].get("end")
+            s0 = sentences[first - 1]
+            s1 = sentences[last - 1]
+            t0 = s0.get("start")
+            t1 = s1.get("end")
             listed = len(set(leaves) & examples) >= 2
-            too_long = isinstance(t0, (int, float)) and isinstance(t1, (int, float)) and t1 - t0 > 300.0
+            different_source = bool(
+                s0.get("source_id") and s1.get("source_id") and s0.get("source_id") != s1.get("source_id")
+            )
+            # Never force a one_slide constraint across two recordings (timestamps reset per recording)
+            # or across >80 sentences (U09 N17 spanned S0248..S0849 across 2 lectures, forcing 84 points onto 1 slide).
+            too_long = (
+                different_source
+                or (isinstance(t0, (int, float)) and isinstance(t1, (int, float)) and (t1 < t0 or t1 - t0 > 300.0))
+                or (last - first > 80)
+            )
             if not too_long and (listed or (len(leaves) <= 6 and last - first <= 50)):
                 cases.append({
                     "kind": "one_slide", "owner": "argument", "node": parent,

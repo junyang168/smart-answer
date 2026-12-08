@@ -127,10 +127,17 @@ def reads_scripture(text: str, slug: str, bible: Bible) -> bool:
     if any(len(full & verse) >= 20 and _share(full, verse) >= 0.55 for verse in verses):
         return True
     if not re.search(r"…+|\.{3,}", text):
-        for clause in re.split(r"[，、。；：？！]+", text):
+        clauses = [c for c in re.split(r"[，、。；：？！]+", text) if c.strip()]
+        for i, clause in enumerate(clauses):
             cb = _bigrams(clause)
             if len(cb) >= 8 and any(len(cb & verse) >= 8 and _share(cb, verse) >= 0.80 for verse in verses):
                 return True
+            # A spoken reference or intro prefix (e.g. 「第一章19節，羅馬書一章19節，神的事人所能知道的，原顯明在人心裏。」)
+            # can precede an unquoted multi-clause verbatim reading.
+            if i > 0:
+                tail = _bigrams("".join(clauses[i:]))
+                if len(tail) >= 10 and any(len(tail & verse) >= 10 and _share(tail, verse) >= 0.70 for verse in verses):
+                    return True
     return False
 
 
@@ -390,7 +397,15 @@ def _packet_bytes(payload: dict) -> int:
     return len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
 
 
-def _build_window(packet: dict, slides: list[dict], start: int, end: int, *, scope_claims: bool = True) -> dict:
+def _build_window(
+    packet: dict,
+    slides: list[dict],
+    start: int,
+    end: int,
+    *,
+    scope_claims: bool = True,
+    span_mode: str = "slides",
+) -> dict:
     window = slides[start:end]
     firsts = {slide["first"] for slide in window}
     routes = [route for route in packet.get("argument_requirements", []) if route["conclusion_slide"] in firsts]
@@ -400,9 +415,16 @@ def _build_window(packet: dict, slides: list[dict], start: int, end: int, *, sco
                  and (slide in slides[max(start - 1, 0):start] or slide in slides[end:end + 1]
                       or slide["first"] in cited)]
     shown = [*window, *reference]
-    low, high = min(s["first"] for s in shown), max(s["last"] for s in shown)
     needed = {sid for route in routes for sid in route.get("source_sentences", [])}
-    window_source = [line for line in packet["source"] if low <= line["id"] <= high or line["id"] in needed]
+    if span_mode == "envelope":
+        low, high = min(s["first"] for s in shown), max(s["last"] for s in shown)
+        window_source = [line for line in packet["source"] if low <= line["id"] <= high or line["id"] in needed]
+    else:
+        spans = [(s["first"], s["last"]) for s in shown]
+        window_source = [
+            line for line in packet["source"]
+            if line["id"] in needed or any(a <= line["id"] <= b for a, b in spans)
+        ]
     window_sids = {line["id"] for line in window_source}
     cited_sources = {pt.get("source") for s in shown for pt in s.get("points", []) if pt.get("source")}
     window_claims = None
@@ -435,6 +457,7 @@ def review_windows(
     *,
     scope_claims: bool = True,
     max_bytes: int | None = WINDOW_MAX_BYTES,
+    span_mode: str = "slides",
 ) -> list[dict]:
     """Split a long or byte-heavy unit into consecutive review windows.
 
@@ -449,7 +472,7 @@ def review_windows(
         return []
 
     def _split(start: int, end: int) -> list[dict]:
-        win = _build_window(packet, slides, start, end, scope_claims=scope_claims)
+        win = _build_window(packet, slides, start, end, scope_claims=scope_claims, span_mode=span_mode)
         if max_bytes is not None and (end - start) > 1 and _packet_bytes(win) > max_bytes:
             mid = start + (end - start) // 2
             return [*_split(start, mid), *_split(mid, end)]
@@ -679,9 +702,10 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
                 # The windows are derived from the frozen packet; recompute them, never trust the receipt.
                 matched = next(v for v in variants if _raw_sha256(v) == run["packet_sha256"])
                 allowed_windows = (
-                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=True, max_bytes=WINDOW_MAX_BYTES)],
-                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=True, max_bytes=None)],
-                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=False, max_bytes=None)],
+                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=True, max_bytes=WINDOW_MAX_BYTES, span_mode="slides")],
+                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=True, max_bytes=WINDOW_MAX_BYTES, span_mode="envelope")],
+                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=True, max_bytes=None, span_mode="envelope")],
+                    [_raw_sha256(w) for w in review_windows(matched, scope_claims=False, max_bytes=None, span_mode="envelope")],
                 )
                 if run["window_packets"] not in allowed_windows:
                     return ["Semantic Eval windows do not match the frozen review packet"]
