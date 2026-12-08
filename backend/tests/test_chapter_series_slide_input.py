@@ -288,6 +288,23 @@ def test_compile_recording_clamps_small_asr_boundary_overlap():
     assert selection["pieces"][1]["start"] == 110.0
     assert selection["pieces"][1]["end"] == 120.0
 
+    # 7s overlap (e.g. Dallas Romans 6 S 200719/S0017: 1417..1516 after 1259..1424) is clamped when end > prev_end.
+    proj_7s = project_script([
+        {"index": 1, "start_time": 1259.0, "end_time": 1424.0, "text": "第一段十個字。"},
+        {"index": 2, "start_time": 1417.0, "end_time": 1516.0, "text": "第二段十個字。"},
+    ])
+    sel_7s, _ = _compile_recording(rows, proj_7s, "L1", "rom-13-1-14", "U01", "T", "sha", ["13:1-7"])
+    assert sel_7s["pieces"][1]["start"] == 1424.0
+    assert sel_7s["pieces"][1]["end"] == 1516.0
+
+    # >10s overlap still fails closed.
+    proj_bad = project_script([
+        {"index": 1, "start_time": 100.0, "end_time": 200.0, "text": "第一段十個字。"},
+        {"index": 2, "start_time": 185.0, "end_time": 250.0, "text": "第二段十個字。"},
+    ])
+    with pytest.raises(ValueError, match="Overlapping source times"):
+        _compile_recording(rows, proj_bad, "L1", "rom-13-1-14", "U01", "T", "sha", ["13:1-7"])
+
 
 def test_context_survives_a_json_round_trip_for_a_resumed_run():
     """A resumed run compares the saved outline with a fresh compile; tuples would never match."""
