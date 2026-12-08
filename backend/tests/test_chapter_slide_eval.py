@@ -594,3 +594,41 @@ def test_grammar_words_and_editorial_greek_glosses_in_fidelity_check():
     ]
     result = chapter_slide_eval.evaluate(slides, lines, candidates=["rom-13-1-14"])
     assert not any("他在講原文或文法" in p for p in result["problems"])
+
+
+def test_parallel_gospel_reading_does_not_flip_back_to_lower_overlap_active_verse():
+    """Ruxin Romans 8 U18 S0154: full reading of Mark 5:22-23 after Matthew 9:18 must match mrk-5-22-23, not stay hijacked by mat-9-18."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    known = {"mat-9-18", "mrk-5-22-23"}
+    source = {
+        "S0141": "耶穌說這話的時候，有一個管會堂的來拜他說，我女兒剛纔死了，求你去按手在他身上，他就必活了。",
+        "S0151": "馬可說什麼？",
+        "S0154": "有一個管會堂的名叫睚魯來見耶穌，就俯伏在他腳前，再三的求他說，我的小女兒快要死了，求你去按手在她身上，使她痊癒得以活了。",
+    }
+    placements, problems = _readings_for_slide({"title": "福音書對照"}, source, known, set(), Bible(), ask=None)
+    assert not problems
+    assert ("S0141", "mat-9-18") in placements
+    assert ("S0154", "mrk-5-22-23") in placements
+    assert ("S0154", "mat-9-18") not in placements
+
+
+def test_piecemeal_clause_by_clause_reading_places_wanted_verse_at_first_clause():
+    """Ruxin Romans 8 U18 S0492-S0502: expounding John 5:24 clause by clause with Greek notes places jhn-5-24 at S0492."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0490": "還重要，這還沒有，再講下面講清楚一點怎麼樣？",
+        "S0492": "阿門阿門我告訴你們，不是我是阿門阿門，耶穌說阿門是什麼？",
+        "S0494": "那繼續聽我話的人，又是現在分詞。",
+        "S0498": "所以 ἀκούω 應該翻成聽從。",
+        "S0502": "那繼續信纔有來生就有永生，今天就有了。",
+    }
+    # Simulate Jev returning no single-sentence "start"
+    placements, problems = _readings_for_slide(
+        {"title": "持續信從與得救"}, source, {"jhn-5-24"}, set(), Bible(), ask=lambda *a, **kw: {}
+    )
+    assert not problems
+    assert ("S0492", "jhn-5-24") in placements
