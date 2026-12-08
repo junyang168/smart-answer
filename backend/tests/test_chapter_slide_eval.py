@@ -570,3 +570,27 @@ def test_explicit_chapter_verse_not_widened_by_bare_book_slugs():
     assert ("S0128", "exo-7-22") not in placements
     assert ("S0139", "exo-11-10") in placements
     assert ("S0139", "exo-10-20") not in placements
+
+
+def test_grammar_words_and_editorial_greek_glosses_in_fidelity_check():
+    """Dallas Romans 6 U08: 文法/語法 in slide point satisfies grammar check, and editorial parenthetical Greek glosses in verse quote do not false-trigger."""
+    from backend.pipeline import chapter_slide_eval
+
+    slides = [
+        {
+            "first": "S0001", "last": "S0001", "title": "不可虧欠並非禁止借貸",
+            "points": [{"sentence": "S0001", "text": "不可虧欠人並非禁止貸款經營事業。"}],
+            "scriptures": [{"sentence": "S0001", "slug": "rom-13-8"}],
+        },
+        {
+            "first": "S0002", "last": "S0002", "title": "相愛之債與兩種讀法",
+            "points": [{"sentence": "S0002", "text": "兩讀法文法皆通，卻不能並存；不能單憑文法，須按脈絡抉擇。"}],
+            "scriptures": [],
+        },
+    ]
+    lines = [
+        {"id": "U001", "start": 0.0, "end": 10.0, "text": "羅13:8 『凡事都不可虧欠人（Μηδενὶ μηδὲν ὀφείλετε），惟有彼此相愛要常以為虧欠 （εἰ μὴ τὸ ἀλλήλους ἀγαπᾶν）。』"},
+        {"id": "U002", "start": 10.0, "end": 20.0, "text": "希臘原文：ὁ γὰρ ἀγαπῶν τὸν ἕτερον νόμον πεπλήρωκεν ，這句話有兩個可能。"},
+    ]
+    result = chapter_slide_eval.evaluate(slides, lines, candidates=["rom-13-1-14"])
+    assert not any("他在講原文或文法" in p for p in result["problems"])

@@ -30,7 +30,8 @@ READING_SHARE = 0.7
 #: 已顯示的經文只要有一節與這句這麼相近，就算畫面上有他念的經文。
 SHOWN_SHARE = 0.5
 _ORIGINAL_SCRIPT = re.compile(r"[Ͱ-Ͽἀ-῿֐-׿]")
-_GRAMMAR_WORDS = re.compile(r"原文|希臘文|希伯來文|亞蘭文|時態|現在式|將來式|未來式|過去式|不定過去|複數|單數|後綴|字根|語態")
+_GRAMMAR_WORDS = re.compile(r"原文|希臘文|希伯來文|亞蘭文|文法|語法|時態|現在式|將來式|未來式|過去式|不定過去|複數|單數|後綴|字根|語態")
+_EDITORIAL_ORIGINAL_GLOSS = re.compile(r"[（(]\s*[Ͱ-Ͽἀ-῿֐-׿\s,.;:·]+\s*[）)]")
 # A language name alone is background, not a note to show (owner 2026-12-01, U11: 「只懂希臘文的人
 # 不會這樣講」 argues from the Aramaic setting). He is explaining the original only when the
 # sentence also talks about a word, its meaning or its grammar, or names a tense.
@@ -186,6 +187,7 @@ def evaluate(
         for slug in sorted(missing):
             problems.append(f"{slide['title']}（{line['id']}）: 他在念 {slug}，畫面沒有顯示這節經文")
         spoken_only = re.sub(r"（註：[^）]*）", "", line["text"])
+        spoken_only = _EDITORIAL_ORIGINAL_GLOSS.sub("", spoken_only)
         if _ORIGINAL_SCRIPT.search(spoken_only) or _EXPLAINS_ORIGINAL.search(spoken_only):
             notes = [n for n in slide.get("inline_notes", []) if n.get("original") or n.get("explanation")]
             mentioned = any(_ORIGINAL_SCRIPT.search(p["text"]) or _GRAMMAR_WORDS.search(p["text"])
