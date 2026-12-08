@@ -138,6 +138,12 @@ def reads_scripture(text: str, slug: str, bible: Bible) -> bool:
                 tail = _bigrams("".join(clauses[i:]))
                 if len(tail) >= 10 and any(len(tail & verse) >= 10 and _share(tail, verse) >= 0.70 for verse in verses):
                     return True
+        # Explicit spoken quote intro (e.g. 「羅馬第二章第六節告訴我們說，我們已經在罪上死了」)
+        # followed by a shorter core verse clause (Romans 7 U08 S0106).
+        for m in re.finditer(r"(?:告訴我們|這裏|這裡|聖經|經上|經文|保羅|耶穌)說[，,：:]\s*([^。？！]+)", text):
+            qb = _bigrams(m.group(1))
+            if len(qb) >= 5 and any(len(qb & verse) >= 5 and _share(qb, verse) >= 0.60 for verse in verses):
+                return True
     return False
 
 
