@@ -537,3 +537,12 @@ def test_bare_book_name_disambiguates_parallel_verses_on_same_slide():
     assert ("S0732", "exo-34-6-7") in placements
     assert ("S0761", "num-14-18") in placements
     assert ("S0761", "exo-34-6-7") not in placements
+
+
+def test_reads_scripture_matches_core_verse_clause_after_spoken_quote_intro():
+    """Romans 7 U08 S0106: speaker slipped chapter/verse number but quoted core clause after 告訴我們說，."""
+    from backend.pipeline.chapter_slide_eval import Bible, reads_scripture
+
+    bible = Bible()
+    assert reads_scripture("羅馬第二章第六節告訴我們說，我們已經在罪上死了", "rom-6-2", bible)
+    assert not reads_scripture("羅馬第二章第六節告訴我們說，今天天氣很好", "rom-6-2", bible)
