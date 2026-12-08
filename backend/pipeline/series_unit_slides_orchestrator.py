@@ -1030,7 +1030,7 @@ def repair_unit_once(
         except (OSError, ValueError):
             findings_before = []
 
-    runner = run_fn or chapter_subunit_slides.run
+    runner = run_fn or subunit_slides.run
     stager = stage_fn or slide_preview.stage
     prepared = (rec["selection"], rec["context"])
     res = runner(
