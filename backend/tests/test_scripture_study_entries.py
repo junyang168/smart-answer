@@ -254,3 +254,6 @@ def test_extract_prompt_carries_target_verse_and_thesis_invariants():
     assert "前堂先以他卷經文完整建立核心神學前提" in EXTRACT_PROMPT
     assert "不可因「不重列同題」或「前堂援引他卷」而遺漏" in EXTRACT_PROMPT
     assert "該段總體結構釋經本身必須另立涵蓋全段經節的總覽入口" in EXTRACT_PROMPT
+    assert "不可誤回空陣列" in EXTRACT_PROMPT
+    assert "把相鄰的他章獨立釋經" in EXTRACT_PROMPT
+    assert "不可借用下一段才區分的新概念或不同用語" in EXTRACT_PROMPT
