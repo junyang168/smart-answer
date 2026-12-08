@@ -395,3 +395,19 @@ def test_a_conclusion_written_as_its_sentence_text_is_read_as_that_sentence():
         pass
     else:
         raise AssertionError("unknown conclusion text must still be rejected")
+
+
+def test_bind_points_error_reports_invalid_and_available_point_sentences():
+    """Romans 3 U09 argument-7: error must name the invalid sentence ID and available points so writer retry can fix it."""
+    from backend.pipeline import chapter_slide_arguments as A
+
+    slides = [{"first": "S0133", "last": "S0157", "points": [{"sentence": "S0155", "text": "非後裔也蒙接納；出埃及時已有同行者。"}]}]
+    route = {
+        "id": "argument-7",
+        "source_sentences": ["S0155", "S0157"],
+        "source_slides": {"S0155": "S0133", "S0157": "S0133"},
+        "conclusion_sentence": "S0155",
+        "conclusion_slide": "S0133",
+    }
+    with pytest.raises(ValueError, match=r"invalid=\['S0157'\].*available=\['S0155'\]"):
+        A.bind_points([route], slides, [{"id": "argument-7", "point_sentences": ["S0155", "S0157"]}])

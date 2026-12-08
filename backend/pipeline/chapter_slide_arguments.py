@@ -298,7 +298,14 @@ def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dic
                 or not all(isinstance(sid, str) and points.get(sid) in allowed for sid in anchors)
                 or len(anchors) != len(set(anchors))
                 or not any(points[sid] == route["conclusion_slide"] for sid in anchors)):
-            raise ValueError(f"{route_id} must cite existing points in its source slides, including its conclusion slide")
+            bad = [sid for sid in (anchors if isinstance(anchors, list) else [])
+                   if not isinstance(sid, str) or points.get(sid) not in allowed]
+            avail = sorted(sid for sid, slide_first in points.items() if slide_first in allowed)
+            raise ValueError(
+                f"{route_id} must cite existing points in its source slides, including its conclusion slide"
+                + (f" (invalid={bad}, conclusion_slide={route['conclusion_slide']}, available={avail})"
+                   if bad or avail else "")
+            )
         bound_order = [order[points[sid]] for sid in anchors]
         if max(bound_order) - min(bound_order) > 1 and not spread_ok:
             local_repeats = {points[sid] for sid in anchors if sid in route.get("repeated_evidence_points", [])}
