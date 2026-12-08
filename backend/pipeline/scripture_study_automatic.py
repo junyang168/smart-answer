@@ -120,7 +120,7 @@ def publish_study(data, release, compiled, receipt):
         return row
 
 
-def check_public(release, compiled):
+def check_public(release, compiled, *, source=None):
     """Read the public reader and original-audio index for the exact release."""
     with httpx.Client(base_url=PUBLIC_URL, timeout=20) as client:
         page = client.get("/resources/scripture-study")
@@ -138,8 +138,9 @@ def check_public(release, compiled):
                 raise ValueError("公開查經頁仍有該版本的舊入口")
             return
         entries = {e["id"]: e for part in chapter for e in part["entries"]}
+        audio_source = source or compiled.get("audio_source") or "紐約靈命進深會"
         response = client.get("/api/public/original-audio/" + compiled["audio_passage"],
-                              params={"source": "紐約靈命進深會"})
+                              params={"source": audio_source})
         response.raise_for_status()
         sections = {s["passage"]: s for s in response.json()["sections"]}
         for entry in compiled["entries"]:
@@ -171,7 +172,10 @@ def read_result(data, release, row, verify):
     if digest(compiled) != row["study"]:
         raise ValueError("已發布的查經資料雜湊不符")
     try:
-        verify(release, compiled)
+        if verify is check_public:
+            check_public(release, compiled, source=row.get("source"))
+        else:
+            verify(release, compiled)
     except (httpx.HTTPError, ValueError) as exc:
         set_state(data, release, "verifying", str(exc))
         return

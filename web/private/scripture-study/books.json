@@ -7,5 +7,14 @@
     "legacyId": "39",
     "audioSource": "紐約靈命進深會",
     "chapterLabel": "章"
+  },
+  {
+    "code": "ROM",
+    "slug": "romans",
+    "name": "羅馬書",
+    "aliases": ["羅", "罗", "罗马书", "Romans", "Rom", "ROM"],
+    "legacyId": "44",
+    "audioSource": "Ruxin",
+    "chapterLabel": "章"
   }
 ]
