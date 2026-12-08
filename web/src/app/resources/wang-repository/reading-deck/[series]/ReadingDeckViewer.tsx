@@ -453,18 +453,27 @@ export default function ReadingDeckViewer({ deck, initialSlide, backHref, backLa
         {isSingleView && (
           <nav
             aria-label="投影片換頁"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 shadow-xs"
+            className="grid grid-cols-2 items-center gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 shadow-xs sm:flex sm:items-center sm:justify-between"
           >
             <button
               type="button"
               onClick={() => goTo(slide.index - 1)}
               disabled={slide.index === 0}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-800 transition hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-40"
+              className="order-1 justify-self-start inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-800 transition hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-40"
             >
               ← 上一頁
             </button>
 
-            <div className="flex flex-col items-center gap-1.5 text-center">
+            <button
+              type="button"
+              onClick={() => goTo(slide.index + 1)}
+              disabled={slide.index === total - 1}
+              className="order-2 justify-self-end sm:order-3 inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-amber-500 px-5 py-2 text-sm font-bold text-slate-950 shadow-xs transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-stone-200 disabled:text-stone-400"
+            >
+              下一頁 →
+            </button>
+
+            <div className="order-3 col-span-2 flex flex-col items-center gap-1.5 text-center sm:order-2 sm:col-span-1">
               <div className="flex flex-wrap items-center justify-center gap-1.5">
                 {deck.slides.map((s) => {
                   const active = s.index === slide.index;
@@ -489,15 +498,6 @@ export default function ReadingDeckViewer({ deck, initialSlide, backHref, backLa
                 {nextInView ? ` · 下一頁：${nextInView.title}` : " · 已到最後一頁"}
               </p>
             </div>
-
-            <button
-              type="button"
-              onClick={() => goTo(slide.index + 1)}
-              disabled={slide.index === total - 1}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-amber-500 px-5 py-2 text-sm font-bold text-slate-950 shadow-xs transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-stone-200 disabled:text-stone-400"
-            >
-              下一頁 →
-            </button>
           </nav>
         )}
 
