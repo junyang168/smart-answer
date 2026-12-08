@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -34,7 +35,36 @@ def _transcript_path(data_root: Path, title: str) -> Path:
     return data_root / "script_published" / f"{title}.json"
 
 
+def _ensure_media_available(data_root: Path, title: str) -> None:
+    """Publish playback.mp3 from transcript_review into web/video via hardlink if missing."""
+    if not title or Path(title).name != title or title in (".", ".."):
+        return
+    if audio.media_file(data_root, title) is not None:
+        return
+    src = data_root / "transcript_review" / title / "playback.mp3"
+    if not src.is_file():
+        return
+    dest_dir = Path(data_root).parent / audio.MEDIA_DIR_NAME
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"{title}.mp3"
+    if not dest.exists():
+        try:
+            os.link(src, dest)
+        except FileExistsError:
+            pass
+        except OSError:
+            with tempfile.NamedTemporaryFile(dir=dest_dir, prefix=".media-", suffix=".mp3", delete=False) as tmp:
+                tmp_path = Path(tmp.name)
+            shutil.copy2(src, tmp_path)
+            os.replace(tmp_path, dest)
+    try:
+        os.chmod(dest, 0o644)
+    except OSError:
+        pass
+
+
 def _recording(data_root: Path, title: str, source: str) -> dict:
+    _ensure_media_available(data_root, title)
     transcript = _transcript_path(data_root, title)
     raw = json.loads(transcript.read_text())
     script = raw["script"] if isinstance(raw, dict) else raw
