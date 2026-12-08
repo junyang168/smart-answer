@@ -747,6 +747,46 @@ def series_review_triage(
                 "summary": f"Recurring roundtrip attribution root cause ({cause}) across {len(matched)} units.",
             })
 
+    # Cross-series ledger red-flag check: compare THIS series's patterns against the
+    # entire historical repair ledger so single-series "one-offs" that recur across
+    # >= 3 series cannot be silently glossed over.
+    cross_series_red_flags: list[dict[str, Any]] = []
+    ledger_path = series_dir.parent / "one_off_repair_ledger.jsonl"
+    if ledger_path.exists():
+        from backend.pipeline import unit_argument_repair as repair_mod
+
+        ledger_summary = repair_mod.summarize_repair_ledger(ledger_path)
+        ledger_by_pattern = {
+            item["pattern"]: item
+            for item in (ledger_summary.get("recurring_cross_series") or [])
+        }
+        current_pattern_units: dict[str, set[str]] = {}
+        for key, matched in fid_verdict_clusters.items():
+            current_pattern_units[f"fidelity:{key}"] = set(matched)
+        for cat, matched in rt_omission_clusters.items():
+            current_pattern_units[f"rt_omission:{cat}"] = set(matched)
+        for cat, matched in rt_distortion_clusters.items():
+            current_pattern_units[f"rt_distortion:{cat}"] = set(matched)
+        for pat, matched in sorted(current_pattern_units.items()):
+            hist = ledger_by_pattern.get(pat)
+            if not hist:
+                continue
+            hist_series = set(hist.get("series_ids") or [])
+            total_series = len(hist_series | {series_id})
+            if total_series >= 3:
+                cross_series_red_flags.append({
+                    "pattern": pat,
+                    "this_series_units": sorted(matched),
+                    "historical_series_count": int(hist.get("series_count") or 0),
+                    "total_series_including_this": total_series,
+                    "historical_occurrences": int(hist.get("total_occurrences") or 0),
+                    "summary": (
+                        f"RED FLAG: {pat} hit {len(matched)} unit(s) here AND already recurred "
+                        f"{hist.get('total_occurrences', 0)} times across {hist.get('series_count', 0)} series."
+                    ),
+                })
+                systemic_unit_ids.update(matched)
+
     one_off_units = [b["unit_id"] for b in blocked_units if b["unit_id"] not in systemic_unit_ids]
 
     report = {
@@ -761,7 +801,8 @@ def series_review_triage(
         "non_argument_units": non_argument_units,
         "blocked_units": blocked_units,
         "suspected_systemic_patterns": suspected_systemic_patterns,
-        "systemic_action_recommended": bool(suspected_systemic_patterns),
+        "cross_series_red_flags": cross_series_red_flags,
+        "systemic_action_recommended": bool(suspected_systemic_patterns or cross_series_red_flags),
         "one_off_units": one_off_units,
         "units": per_unit,
     }
@@ -794,9 +835,36 @@ def maybe_auto_enqueue_slides(
     data_base_dir: Path = DEFAULT_DATA_BASE_DIR,
     approved_by: str = "auto_all_units_loaded",
 ) -> Optional[dict[str, Any]]:
-    """Auto-enqueue Stage 2 PPT generation once all units of a series are loaded in PostgreSQL."""
+    """Auto-enqueue Stage 2 PPT generation once all units of a series are verified on disk and loaded in PostgreSQL."""
     try:
         from backend.pipeline import series_slides_automatic as ssa
+
+        # End-to-end pre-check: every unit in segmentation.json must have a readable, non-empty
+        # unit-argument.json before handing off to Stage 2 (fail-closed).
+        series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
+        seg_path = series_dir / "segmentation.json"
+        if seg_path.exists():
+            seg = json.loads(seg_path.read_text(encoding="utf-8"))
+            missing_or_corrupt: list[str] = []
+            for u in seg.get("units") or []:
+                uid = u.get("unit_id")
+                if not uid:
+                    continue
+                arg_path = series_dir / "units" / uid / "unit-argument.json"
+                if not arg_path.exists() or arg_path.stat().st_size == 0:
+                    missing_or_corrupt.append(uid)
+                    continue
+                try:
+                    parsed = json.loads(arg_path.read_text(encoding="utf-8"))
+                    if not isinstance(parsed, dict) or not isinstance(parsed.get("nodes"), dict):
+                        missing_or_corrupt.append(uid)
+                except Exception:  # noqa: BLE001
+                    missing_or_corrupt.append(uid)
+            if missing_or_corrupt:
+                return {
+                    "status": "not_ready",
+                    "detail": f"missing or corrupt unit-argument.json: {', '.join(missing_or_corrupt)}",
+                }
 
         status = ssa.series_slides_status(Path(data_base_dir), series_id)
         if status.get("status") != "not_approved":
