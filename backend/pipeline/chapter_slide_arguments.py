@@ -67,21 +67,42 @@ def validate(routes: list[dict], source: list[dict]) -> list[dict]:
     # The planner sometimes writes the sentence text itself where its ID belongs (U13/U15).
     # An exact, unique match to one source line is the same sentence; the plan is internal data.
     by_text: dict[str, list[str]] = {}
+    text_by_id: dict[str, str] = {}
     for line in lines:
         by_text.setdefault(line["text"], []).append(line["id"])
+        text_by_id[line["id"]] = line["text"]
 
     def resolve_sid(value: Any) -> Any:
         if isinstance(value, str) and value not in source_ids and len(by_text.get(value, [])) == 1:
             return by_text[value][0]
         return value
 
-    routes = [({**route,
-                "conclusion_sentence": resolve_sid(route["conclusion_sentence"]),
-                "source_sentences": ([resolve_sid(s) for s in route["source_sentences"]]
-                                     if isinstance(route.get("source_sentences"), list)
-                                     else route.get("source_sentences"))}
-               if isinstance(route, dict) and "conclusion_sentence" in route else route)
-              for route in routes]
+    def resolve_conclusion(value: Any, anchors: Any) -> Any:
+        resolved = resolve_sid(value)
+        if (isinstance(resolved, str) and resolved not in source_ids
+                and isinstance(anchors, list) and len(anchors) >= 2
+                and all(isinstance(sid, str) and sid in text_by_id for sid in anchors)):
+            norm_val = re.sub(r"\s+", "", resolved)
+            for i in range(len(anchors)):
+                for j in range(i + 2, len(anchors) + 1):
+                    if re.sub(r"\s+", "", "".join(text_by_id[sid] for sid in anchors[i:j])) == norm_val:
+                        return anchors[j - 1]
+        return resolved
+
+    normalized_routes = []
+    for route in routes:
+        if isinstance(route, dict) and "conclusion_sentence" in route:
+            anchors = ([resolve_sid(s) for s in route["source_sentences"]]
+                       if isinstance(route.get("source_sentences"), list)
+                       else route.get("source_sentences"))
+            normalized_routes.append({
+                **route,
+                "source_sentences": anchors,
+                "conclusion_sentence": resolve_conclusion(route["conclusion_sentence"], anchors),
+            })
+        else:
+            normalized_routes.append(route)
+    routes = normalized_routes
     validated = []
     seen = set()
     for index, route in enumerate(routes, 1):

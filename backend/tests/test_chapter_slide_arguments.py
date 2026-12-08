@@ -411,3 +411,22 @@ def test_bind_points_error_reports_invalid_and_available_point_sentences():
     }
     with pytest.raises(ValueError, match=r"invalid=\['S0157'\].*available=\['S0155'\]"):
         A.bind_points([route], slides, [{"id": "argument-7", "point_sentences": ["S0155", "S0157"]}])
+
+
+def test_validate_resolves_concatenated_source_sentences_in_conclusion_sentence():
+    """Romans 6 U16: planner concatenated two consecutive source_sentences as conclusion_sentence."""
+    from backend.pipeline import chapter_slide_arguments as A
+
+    s1 = "過犯一增加，罪一定增加。"
+    s2 = "可是罪增加，過犯不一定增加。"
+    source = [{"id": "S0001", "text": s1}, {"id": "S0002", "text": s2}]
+    route = {
+        "conclusion": "過犯增加，罪一定增加；但罪增加，過犯不一定增加。",
+        "inference": "大小氣球包含關係。",
+        "reason": "過犯是大氣球裡的小氣球。",
+        "source_sentences": [s1, s2],
+        "conclusion_sentence": s1 + s2,
+    }
+    [checked] = A.validate([route], source)
+    assert checked["source_sentences"] == ["S0001", "S0002"]
+    assert checked["conclusion_sentence"] == "S0002"
