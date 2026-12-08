@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -36,31 +37,62 @@ def _transcript_path(data_root: Path, title: str) -> Path:
 
 
 def _ensure_media_available(data_root: Path, title: str) -> None:
-    """Publish playback.mp3 from transcript_review into web/video via hardlink if missing."""
+    """Ensure web/video/<title>.mp3 exists from transcript_review playback.mp3 or source.{mp3,mp4,m4a,wav,mov}."""
     if not title or Path(title).name != title or title in (".", ".."):
         return
     if audio.media_file(data_root, title) is not None:
         return
-    src = data_root / "transcript_review" / title / "playback.mp3"
-    if not src.is_file():
-        return
+    review_dir = data_root / "transcript_review" / title
     dest_dir = Path(data_root).parent / audio.MEDIA_DIR_NAME
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / f"{title}.mp3"
-    if not dest.exists():
-        try:
-            os.link(src, dest)
-        except FileExistsError:
-            pass
-        except OSError:
+
+    for mp3_name in ("playback.mp3", "source.mp3"):
+        src = review_dir / mp3_name
+        if src.is_file():
+            if not dest.exists():
+                try:
+                    os.link(src, dest)
+                except FileExistsError:
+                    pass
+                except OSError:
+                    with tempfile.NamedTemporaryFile(dir=dest_dir, prefix=".media-", suffix=".mp3", delete=False) as tmp:
+                        tmp_path = Path(tmp.name)
+                    shutil.copy2(src, tmp_path)
+                    os.replace(tmp_path, dest)
+            try:
+                os.chmod(dest, 0o644)
+            except OSError:
+                pass
+            return
+
+    for media_name in ("source.mp4", "source.m4a", "source.wav", "source.mov"):
+        src = review_dir / media_name
+        if src.is_file():
+            ffmpeg = shutil.which("ffmpeg")
+            if not ffmpeg:
+                return
             with tempfile.NamedTemporaryFile(dir=dest_dir, prefix=".media-", suffix=".mp3", delete=False) as tmp:
                 tmp_path = Path(tmp.name)
-            shutil.copy2(src, tmp_path)
-            os.replace(tmp_path, dest)
-    try:
-        os.chmod(dest, 0o644)
-    except OSError:
-        pass
+            try:
+                subprocess.run(
+                    [ffmpeg, "-y", "-i", str(src), "-vn", "-acodec", "libmp3lame", "-q:a", "4", str(tmp_path)],
+                    check=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                os.replace(tmp_path, dest)
+                try:
+                    os.chmod(dest, 0o644)
+                except OSError:
+                    pass
+            except (OSError, subprocess.CalledProcessError):
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return
 
 
 def _recording(data_root: Path, title: str, source: str) -> dict:
