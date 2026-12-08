@@ -1034,13 +1034,13 @@ def repair_unit_once(
     stager = stage_fn or slide_preview.stage
     prepared = (rec["selection"], rec["context"])
     res = runner(
+        resolved_data_dir,
         rec["passage"],
-        rec["source_id"],
+        unit_id,
         next_dir,
         prepared=prepared,
         revise_from=prev_dir,
         review_model=review_model or "gemini-4-neon-high",
-        unit_mode=True,
     )
     passed = res.get("status") == "passed"
     now = _now_iso()

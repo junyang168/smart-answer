@@ -389,7 +389,7 @@ def test_repair_unit_once_enforces_one_round_cap_and_writes_ledger(tmp_path, mon
 
     called_dirs: list[Path] = []
 
-    def fake_run(passage, source_id, out_dir, **kwargs):
+    def fake_run(data_root, passage, sub_id, out_dir, **kwargs):
         called_dirs.append(Path(out_dir))
         assert kwargs["revise_from"] == att3
         Path(out_dir).mkdir(parents=True, exist_ok=True)
@@ -438,3 +438,12 @@ def test_infer_unit_chapters_supports_non_matthew_books_and_intro_inheritance():
         "rom-3-1-31",
         "rom-3-1-31",
     ]
+
+
+def test_resolve_chapter_supports_non_matthew_books():
+    from backend.pipeline.chapter_material import resolve_chapter
+
+    ch = resolve_chapter("rom-1-1-32")
+    assert ch.passage == "rom-1-1-32"
+    with pytest.raises(KeyError):
+        resolve_chapter("rom-1-1-99")
