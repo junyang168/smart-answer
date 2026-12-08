@@ -581,3 +581,23 @@ def test_process_queue_auto_publishes_completed_series_and_fails_closed_on_error
     res2 = auto.process_queue(data, orchestrate_fn=fake_orch_fail, verify_previews=True, auto_publish=True)
     assert res2["processed"][0]["status"] == "stage_blocked"
     assert "Auto-publish failed" in (res2["processed"][0]["error"] or "")
+
+
+def test_cross_series_rejection_red_flags_and_render_report(tmp_path):
+    series_root = tmp_path / "unit_argument_series"
+    for s in ("s1", "s2", "s3"):
+        p = series_root / s / "slides-orchestrator" / "U01" / "attempt-1" / "data" / "chapter_slides" / "rom-1-1-32"
+        p.mkdir(parents=True)
+        (p / "rec.rejected.json").write_text(json.dumps({
+            "problems": ["T: 無法在和合本 rom-1-17 第 17 節唯一定位「以至於信」"]
+        }, ensure_ascii=False), encoding="utf-8")
+    flags = orch.cross_series_rejection_red_flags(series_root, min_series=3)
+    assert len(flags) == 1
+    assert flags[0]["category"] == "cuv_inline_note_span_mismatch"
+    assert flags[0]["series_count"] == 3
+    md = orch.render_report(
+        {"series": "s3", "updated_at": "2026-12-08T00:00:00Z", "units": {}},
+        ledger_path=series_root / orch.SLIDES_REPAIR_LEDGER,
+    )
+    assert "跨系列確定性退回紅燈" in md
+    assert "cuv_inline_note_span_mismatch" in md

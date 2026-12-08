@@ -471,6 +471,26 @@ def test_inline_note_dropped_when_scripture_timing_strips_slide_verse(tmp_path):
     assert problems_no_timing
 
 
+def test_locate_cuv_span_handles_variants_and_translator_brackets_fail_closed():
+    loc = chapter_slides._locate_cuv_span
+    # CUV 1-to-1 orthography variants (real failures across 9 series)
+    assert loc("所以，你們要儆醒，因為不知道你們的主是那一天來到。", "你們要警醒") == "你們要儆醒"
+    assert loc("所以，你們要儆醒，因為不知道你們的主是那一天來到。", "不知道你們的主是哪一天來到") == "不知道你們的主是那一天來到"
+    assert loc("這義是本於信，以致於信。", "以至於信") == "以致於信"
+    assert loc("記念你們因信心所作的工夫", "因信心所做的工夫") == "因信心所作的工夫"
+    assert loc("凡你在地上所捆綁的，在天上也要捆綁", "在天上也要綑綁") == "在天上也要捆綁"
+    # CUV inline translator brackets splitting an exact phrase (2 Cor 5:21, 3 real failures)
+    v2co = "神使那無罪〔無罪：原文作不知罪〕的，替我們成為罪，好叫我們在他裏面成為神的義。"
+    resolved = loc(v2co, "那無罪的")
+    assert resolved == "那無罪〔無罪：原文作不知罪〕的"
+    assert v2co.count(resolved) == 1
+    # Genuine non-match MUST remain rejected (fail-closed)
+    assert loc("不至於閒懶不結果子了。", "稱為閒懶不結果子") is None
+    # Ambiguous span appearing both inside and outside brackets where raw text.count > 1 stays fail-closed
+    vmat28 = "奉父、子、聖靈的名給他們施洗〔或作：給他們施洗，歸於父、子、聖靈的名〕。"
+    assert loc(vmat28, "名") is None
+
+
 def test_a_verse_read_again_later_on_the_slide_appears_again():
     kept = [{"id": "U001", "start": 0.0, "end": 100.0,
              "text": "以賽亞書六十一章七節。接著講別的。馬太五章五節。又是以賽亞六十一章第七節所預言的。"}]
