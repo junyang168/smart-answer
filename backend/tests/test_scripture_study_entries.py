@@ -257,3 +257,4 @@ def test_extract_prompt_carries_target_verse_and_thesis_invariants():
     assert "不可誤回空陣列" in EXTRACT_PROMPT
     assert "把相鄰的他章獨立釋經" in EXTRACT_PROMPT
     assert "不可借用下一段才區分的新概念或不同用語" in EXTRACT_PROMPT
+    assert "絕不可為了避開長例證而把例證前的總論與第一點前提切掉" in EXTRACT_PROMPT
