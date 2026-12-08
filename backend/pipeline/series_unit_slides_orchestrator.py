@@ -593,6 +593,56 @@ def _scripture_normalization_diffs(run_dir: str | None) -> list[str]:
     return diffs
 
 
+def _classify_rejection_problem(msg: str) -> str:
+    if "這一張沒有要點屬於它的 Claim" in msg:
+        return "missing_claim_on_slide"
+    if "他在講原文或文法" in msg:
+        return "missing_original_grammar_note"
+    if "無法在和合本" in msg:
+        return "cuv_inline_note_span_mismatch"
+    if "經文註解未對應本張已顯示的經節" in msg:
+        return "orphaned_inline_note_no_scripture"
+    if "要點" in msg and "但它的 source" in msg:
+        return "point_source_sentence_mismatch"
+    if "他在念" in msg or "它在念" in msg:
+        return "unshown_read_aloud_scripture"
+    if "綁同一句" in msg:
+        return "duplicate_point_same_sentence"
+    if "要點" in msg and "條" in msg:
+        return "slide_point_count_limit"
+    return "other"
+
+
+def cross_series_rejection_red_flags(series_root: Path, *, min_series: int = 3) -> list[dict[str, Any]]:
+    """Scan all series' rejected slide drafts and flag rejection patterns hitting >= `min_series` distinct series."""
+    if not series_root.is_dir():
+        return []
+    by_cat: dict[str, dict[str, Any]] = {}
+    for sdir in sorted(series_root.iterdir()):
+        orch_dir = sdir / "slides-orchestrator"
+        if not orch_dir.is_dir():
+            continue
+        for rf in orch_dir.rglob("*.rejected.json"):
+            try:
+                rd = json.loads(rf.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            for p in rd.get("problems") or []:
+                cat = _classify_rejection_problem(str(p))
+                if cat == "other":
+                    continue
+                entry = by_cat.setdefault(cat, {"category": cat, "count": 0, "series": set()})
+                entry["count"] += 1
+                entry["series"].add(sdir.name)
+    flags = [
+        {"category": e["category"], "count": e["count"], "series_count": len(e["series"]), "series": sorted(e["series"])}
+        for e in by_cat.values()
+        if len(e["series"]) >= min_series
+    ]
+    flags.sort(key=lambda item: (-item["series_count"], -item["count"], item["category"]))
+    return flags
+
+
 def render_report(state: dict[str, Any], *, ledger_path: Path | None = None) -> str:
     """Render deterministic failure/RCA markdown report with cross-series ledger alerts."""
     lines = [
@@ -674,6 +724,18 @@ def render_report(state: dict[str, Any], *, ledger_path: Path | None = None) -> 
                 "## 跨系列台帳升格警示（SYSTEMIC CANDIDATE）",
                 "",
                 *escalations,
+            ])
+    if ledger_path is not None and ledger_path.parent.is_dir():
+        red_flags = cross_series_rejection_red_flags(ledger_path.parent)
+        if red_flags:
+            lines.extend([
+                "",
+                "## 跨系列確定性退回紅燈（>= 3 系列）",
+                "",
+                *[
+                    f"- **`{rf['category']}`**：跨 **{rf['series_count']}** 個系列累計 **{rf['count']}** 次退回（優先做系統 RCA）"
+                    for rf in red_flags
+                ],
             ])
     return "\n".join(lines) + "\n"
 

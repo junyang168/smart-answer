@@ -813,10 +813,9 @@ def check(
                 except (OSError, ValueError):
                     verse_cache[path] = {}
             text = verse_cache[path].get(str(note["verse"]), "")
-            folded = _fold_variants(text).find(_fold_variants(note["span"]))
-            if folded >= 0 and _fold_variants(text).count(_fold_variants(note["span"])) == 1:
-                # 模型寫「得著」、和合本檔是「得着」：同一個字。存和合本的寫法，頁面才找得到。
-                note = {**note, "span": text[folded:folded + len(note["span"])]}
+            resolved_span = _locate_cuv_span(text, note["span"])
+            if resolved_span is not None:
+                note = {**note, "span": resolved_span}
             if text.count(note["span"]) != 1:
                 hint = f"（該節和合本原文：「{text}」，請改用其中完全相符且唯一出現的連續字串）" if text else ""
                 problems.append(f"{title}: 無法在和合本 {note['scripture']} 第 {note['verse']} 節唯一定位「{note['span']}」{hint}")
@@ -836,11 +835,52 @@ def check(
 
 
 #: 和合本檔與模型輸出常用不同寫法的同一個字；逐字等長替換，只用來定位。
-_VARIANTS = str.maketrans({"着": "著", "裏": "裡", "峯": "峰", "綫": "線", "麪": "麵", "衆": "眾", "爲": "為", "僞": "偽"})
+_VARIANTS = str.maketrans({
+    "着": "著", "裏": "裡", "峯": "峰", "綫": "線", "麪": "麵", "衆": "眾", "爲": "為", "僞": "偽",
+    "儆": "警", "綑": "捆", "哪": "那", "做": "作", "致": "至",
+})
 
 
 def _fold_variants(text: str) -> str:
     return text.translate(_VARIANTS)
+
+
+def _locate_cuv_span(text: str, span: str) -> str | None:
+    """Locate `span` uniquely in CUV `text`, tolerating 1-to-1 CUV orthography variants
+    and inline translator brackets `〔...〕` that split a phrase (e.g. `那無罪〔無罪：原文作不知罪〕的`).
+    Returns the exact substring of `text` whose `text.count(resolved) == 1`, or None."""
+    if not text or not span:
+        return None
+    if text.count(span) == 1:
+        return span
+    folded_text = _fold_variants(text)
+    folded_span = _fold_variants(span)
+    if folded_text.count(folded_span) == 1:
+        idx = folded_text.find(folded_span)
+        return text[idx:idx + len(span)]
+    # Strip CUV inline translator brackets 〔...〕 while preserving original character indices.
+    stripped_chars: list[str] = []
+    orig_indices: list[int] = []
+    depth = 0
+    for i, ch in enumerate(text):
+        if ch == "〔":
+            depth += 1
+        elif ch == "〕" and depth > 0:
+            depth -= 1
+        elif depth == 0:
+            stripped_chars.append(ch)
+            orig_indices.append(i)
+    if len(stripped_chars) < len(text):
+        stripped = "".join(stripped_chars)
+        folded_stripped = _fold_variants(stripped)
+        if folded_stripped.count(folded_span) == 1:
+            idx = folded_stripped.find(folded_span)
+            orig_start = orig_indices[idx]
+            orig_end = orig_indices[idx + len(span) - 1] + 1
+            resolved = text[orig_start:orig_end]
+            if text.count(resolved) == 1:
+                return resolved
+    return None
 
 
 def checked(
