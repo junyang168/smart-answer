@@ -157,12 +157,18 @@ def matthew_chapter_slug(chapter_number: int) -> str:
 
 
 def resolve_chapter(passage: str) -> Chapter:
-    """Look up ``passage`` in ``CHAPTERS``, synthesizing a minimal ``Chapter`` for Matthew 1–28."""
+    """Look up ``passage`` in ``CHAPTERS``, synthesizing a minimal ``Chapter`` for any valid Bible chapter."""
     if passage in CHAPTERS:
         return CHAPTERS[passage]
     book, number, start, end = verse_range(passage)
     if book == "mat" and 1 <= number <= len(MATTHEW_VERSES) and start == 1 and end == MATTHEW_VERSES[number - 1]:
         return Chapter(passage=passage, series="", lectures=(), sections=())
+    if start == 1:
+        from backend.bible_study.cuv import chapter as cuv_chapter
+
+        verses = cuv_chapter(book.upper(), number)
+        if verses and end == max(int(v) for v in verses if str(v).isdigit()):
+            return Chapter(passage=passage, series="", lectures=(), sections=())
     raise KeyError(passage)
 
 
