@@ -44,7 +44,7 @@ const seriesDetails: Record<string, { title: string; format: string; description
   },
   notes: {
     title: "馬太福音釋經課",
-    format: "圖文精讀・釋經筆記・AI 朗讀",
+    format: "圖文精讀・釋經筆記",
     description: "按章講解經文，細看篇章結構、原文字義和經文之間的關聯。",
   },
   "matthew-2007": {
@@ -247,8 +247,8 @@ export function MatthewBook({
                               圖文精讀
                             </Link>
                           )}
-                          {page && (page.ai_voice || !page.reading_deck) && <Link href={href} className={action} prefetch={false}>
-                            {page.ai_voice ? "AI 朗讀" : page.kind === "passages" ? "按段落聽原聲" : page.media === "video" ? "逐節觀看" : "聆聽原聲"}
+                          {page && !page.ai_voice && !page.reading_deck && <Link href={href} className={action} prefetch={false}>
+                            {page.kind === "passages" ? "按段落聽原聲" : page.media === "video" ? "逐節觀看" : "聆聽原聲"}
                           </Link>}
                           {notes && item.count > 0 && <Link href={`${href}&view=notes`} className={action} prefetch={false}>閱讀筆記</Link>}
                           {!notes && !page && <Link href={href} className={action} prefetch={false}>查看講道</Link>}
