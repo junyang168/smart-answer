@@ -12,9 +12,10 @@ description: 端到端執行與運維一個講道系列的「論證層 → 逐�
    └─ 人工審閱核准（/admin/wang/series/[seriesId]）
         ↓
 階段 2：逐節聆聽 PPT 生成（series_slides_automatic → /admin/wang/slide-previews）
-   └─ 人工抽查並發布（published/catalog.json）
+   ├─ 最後一單元進預覽（completed）→ 自動推進下一個 queued series
+   └─ 最後一單元進預覽（completed）→ 立即自動喚醒階段 3 查經入口預備（暫存於 study/）
         ↓
-階段 3：查經資料入口生成（scripture_study_automatic → 公開查經工具）
+階段 3：查經資料入口生成（scripture_study_automatic → 暫存／人工發布時原子上線）
 ```
 
 每一階段都以「上一階段經過人工核准／發布的凍結快照」作為唯一輸入；任何一階段都不繞過獨立模型核對，也不得手改產物敷衍過關。
@@ -82,7 +83,7 @@ description: 端到端執行與運維一個講道系列的「論證層 → 逐�
     ```
   - 每次 `--repair` 自動追加寫入跨系列台帳 `unit_argument_series/slides_one_off_repair_ledger.jsonl`；後續系列產出 `report.md` 時會自動比對台帳，凡跨 **≥2 個系列** 復現的同類問題立即升格為 **SYSTEMIC CANDIDATE**，必須改程式碼或 prompt＋補回歸測試根治。
 - **重跑方式**：修完系統並 `./scripts/deploy.sh` 後，由 `series_unit_slides_orchestrator` 對未過關單元跑新 `attempt` 並 `do_stage=True`；已過關單元自動跳過。
-- **交接閘門**：全部單元進 `/admin/wang/slide-previews` 後，由負責人抽查並點擊「發布」。
+- **交接閘門**：全部單元進 `/admin/wang/slide-previews`（`completed`）後，系統**立即自動喚醒階段 3 查經資料入口生成**（不必等待人工點擊發布），同時自動開跑下一個已入隊系列；最終仍由負責人在 `/admin/wang/slide-previews` 抽查並點擊「發布聆聽與已備妥的查經資料」一次原子上線（絕不自動發布到公開 `published/catalog.json`）。
 
 ### 階段 3：查經資料入口生成（`scripture_study_automatic`）
 - **權威設計**：

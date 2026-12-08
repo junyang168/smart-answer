@@ -37,7 +37,7 @@ REVIEW_PROMPT = """獨立核對候選查經入口。對照完整口述、經文�
 - minor（局部邊界微調，可給一次修正機會）：主解主題與經文方向正確，僅起聽或收束邊界差少許鋪墊句、相鄰過渡經節差一兩節、或標題導讀局部措辭需微調。
 在合理連續譜內、不影響聽眾獨立聽懂與原話忠實度的細微偏好差異，不列為缺陷。
 只有完整候選能發布時，approved 為 true 且 findings、issues 皆為空。"""
-TERMINAL = {"published", "no_entries", "review_required", "source_changed"}
+TERMINAL = {"published", "no_entries", "review_required", "source_changed", "staged"}
 DEFAULT_SELECT_WORKERS = 2
 DEFAULT_REVIEW_WORKERS = 2
 DEFAULT_WORKERS = 2
@@ -91,9 +91,71 @@ def wake(data):
         LOG.exception("Study work remains queued after listening publication")
 
 
+def _staged_release_row(data, release):
+    """Return a synthetic row when `release` is the current staged preview of a completed series."""
+    sdir = Path(data) / "unit_argument_series" / release.series / "slides-orchestrator"
+    qpath = sdir / "queue.json"
+    spath = sdir / "state.json"
+    if not (qpath.is_file() and spath.is_file()):
+        return None
+    try:
+        if json.loads(qpath.read_text(encoding="utf-8")).get("status") != "completed":
+            return None
+        u_state = (json.loads(spath.read_text(encoding="utf-8")).get("units") or {}).get(release.unit) or {}
+    except (OSError, ValueError):
+        return None
+    preview = u_state.get("preview") or {}
+    if not isinstance(preview, dict) or preview.get("version") != release.version:
+        return None
+    if not (preview_root(data) / (release.version + ".json")).is_file():
+        return None
+    return {"version": release.version, "staged_only": True}
+
+
+def _staged_jobs(data, allowed_series=None):
+    """Discover staged units from series whose Stage 2 preview staging reached `completed`."""
+    base = Path(data) / "unit_argument_series"
+    if not base.is_dir():
+        return []
+    published = catalog(data)
+    out = []
+    for qpath in sorted(base.glob("*/slides-orchestrator/queue.json")):
+        series = qpath.parent.parent.name
+        if allowed_series is not None and series not in allowed_series:
+            continue
+        try:
+            if json.loads(qpath.read_text(encoding="utf-8")).get("status") != "completed":
+                continue
+            spath = qpath.with_name("state.json")
+            if not spath.is_file():
+                continue
+            units = json.loads(spath.read_text(encoding="utf-8")).get("units") or {}
+        except (OSError, ValueError):
+            continue
+        pub_series = published.get(series, {})
+        for unit, u_state in sorted(units.items()):
+            preview = (u_state or {}).get("preview") or {}
+            version = preview.get("version") if isinstance(preview, dict) else None
+            if not version or not re.fullmatch(r"[a-f0-9]{64}", str(version)):
+                continue
+            pub_row = pub_series.get(unit, {})
+            if pub_row.get("version") == version and (pub_row.get("study") or pub_row.get("study_prepare")):
+                continue
+            if study_path(data, series, version).is_file():
+                continue
+            if not (preview_root(data) / (version + ".json")).is_file():
+                continue
+            out.append(StudyRelease(series, unit, version))
+    return out
+
+
 def current(data, release):
     row = catalog(data).get(release.series, {}).get(release.unit, {})
-    return row if row.get("version") == release.version and row.get("study_prepare") else None
+    if row.get("version") == release.version and row.get("study_prepare"):
+        return row
+    if row.get("version") == release.version and row.get("study"):
+        return None
+    return _staged_release_row(data, release)
 
 
 def publish_study(data, release, compiled, receipt):
@@ -472,8 +534,10 @@ def _saved_request_model(directory: Path, subdir: str) -> str | None:
 
 def _prepare_unit(data, release):
     directory = release.directory(data)
+    row = current(data, release)
+    is_published = not (row or {}).get("staged_only")
     try:
-        scope, graph, audio, verses = preview_inputs(data, release.series, release.version, published=True)
+        scope, graph, audio, verses = preview_inputs(data, release.series, release.version, published=is_published)
     except (ValueError, OSError, httpx.HTTPError) as exc:
         set_state(data, release, "waiting_source", str(exc))
         return None
@@ -570,10 +634,12 @@ def _review_stage(
             }
         set_state(data, prepared.release, "review_required", "；".join(verdict.issues) or "局部修正後獨立核對仍未通過")
         return "done", None
-    if current(data, prepared.release) is None:
+    row = current(data, prepared.release)
+    if row is None:
         return "done", None
+    is_published = not row.get("staged_only")
     new_scope, new_graph, new_audio, new_verses = preview_inputs(
-        data, prepared.release.series, prepared.release.version, published=True
+        data, prepared.release.series, prepared.release.version, published=is_published
     )
     if digest({"snapshot": prepared.release.version, "scope": new_scope, "graph": new_graph,
                "audio": new_audio, "verses": new_verses}) != prepared.fingerprint:
@@ -592,8 +658,13 @@ def _review_stage(
     if initial_verdict is not None:
         receipt["initial_review"] = initial_verdict.model_dump()
         receipt["revision_count"] = 1
-    if row := publish_study(data, prepared.release, compiled, receipt):
-        read_result(data, prepared.release, row, verify)
+    if is_published:
+        if published_row := publish_study(data, prepared.release, compiled, receipt):
+            read_result(data, prepared.release, published_row, verify)
+    else:
+        write_json(prepared.directory / "staged-review-receipt.json", receipt)
+        write_json(study_path(data, prepared.release.series, prepared.release.version), selection)
+        set_state(data, prepared.release, "staged")
     return "done", None
 
 
@@ -716,8 +787,7 @@ def run(
     if phase not in {"all", "select", "review"}:
         raise ValueError(f"Unsupported phase: {phase}")
     root = preview_root(data)
-    if not (root / "published" / "catalog.json").is_file():
-        return
+    root.mkdir(mode=0o750, parents=True, exist_ok=True)
     s_workers = _clamp_workers(select_workers if select_workers is not None else workers, DEFAULT_SELECT_WORKERS)
     r_workers = _clamp_workers(review_workers if review_workers is not None else workers, DEFAULT_REVIEW_WORKERS)
     allowed_series = set(series_filter) if series_filter else None
@@ -731,6 +801,11 @@ def run(
             for unit, row in rows.items()
             if row.get("study_prepare")
         ]
+        seen_jobs = set(jobs)
+        for staged_rel in _staged_jobs(data, allowed_series):
+            if staged_rel not in seen_jobs:
+                jobs.append(staged_rel)
+                seen_jobs.add(staged_rel)
         if not jobs:
             return
         thread_local = threading.local()
