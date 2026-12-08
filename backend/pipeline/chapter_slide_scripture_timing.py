@@ -3,7 +3,7 @@
 import re
 
 from backend.api.scripture import (
-    _BARE_VERSE_PATTERN, chinese_number, parse_reference, slide_reference_slugs, spoken_references,
+    _BARE_VERSE_PATTERN, CHINESE_BOOKS, chinese_number, parse_reference, slide_reference_slugs, spoken_references,
 )
 from backend.pipeline.chapter_slide_eval import Bible, _bigrams, reads_scripture
 from backend.pipeline.chapter_slides import scripture_covers
@@ -44,6 +44,25 @@ def bare_verse_slugs(text: str, known) -> set[str]:
     return found
 
 
+_BOOK_NAMES = dict(CHINESE_BOOKS)
+
+
+def bare_book_slugs(text: str, known) -> set[str]:
+    """A full Chinese book name spoken without a chapter number (e.g. 「你看民數記一樣，耶和華不輕易發怒…」)
+    disambiguates parallel passages from different books cited on the same slide (Romans 4 U07 S0761)."""
+    if not text:
+        return set()
+    found = set()
+    for slug in known:
+        ref = parse_reference(slug)
+        if not ref:
+            continue
+        name = _BOOK_NAMES.get(ref["slug"])
+        if name and name in text:
+            found.add(slug)
+    return found
+
+
 def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=None):
     known = wanted | {slug for _, slug in confirmed}
     placements = set(confirmed)
@@ -56,7 +75,7 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
     for sid, text in source.items():
         said = [slug for _, slug in spoken_references(_SPOKEN_FILLER.sub("", text))]
         said += sorted(bare_verse_slugs(text, known) or bare_verse_slugs(text, active))
-        explicit[sid] = {slug for slug in known if any(_related(slug, ref) for ref in said)}
+        explicit[sid] = {slug for slug in known if any(_related(slug, ref) for ref in said)} | bare_book_slugs(text, known)
         quoted = _QUOTED_WORDS.findall(text)
         matches[sid] = {slug for slug in known if reads_scripture(text, slug, bible)
                         or any(reads_scripture(quote, slug, bible) for quote in quoted)}
