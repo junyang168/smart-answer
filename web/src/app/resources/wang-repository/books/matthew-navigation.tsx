@@ -1,6 +1,13 @@
 import Link from "next/link";
 import type { SourceCount } from "./navigation";
 
+export type ReadingDeckLink = {
+  series: string;
+  href: string;
+  slide_count: number;
+  title?: string;
+};
+
 export type ChapterPage = {
   kind: "chapter" | "passages";
   source: string;
@@ -8,6 +15,7 @@ export type ChapterPage = {
   media?: "audio" | "video";
   ai_voice?: boolean;
   published_slides?: boolean;
+  reading_deck?: ReadingDeckLink;
 };
 
 export type BookChapter = {
@@ -25,7 +33,7 @@ export type MatthewNavigation = {
   series: Series[];
   related: Series[];
   talks: Talk[];
-  notes_overviews?: { title: string; items: { title: string; href: string }[] }[];
+  notes_overviews?: { title: string; items: { title: string; href: string; reading_deck?: ReadingDeckLink }[] }[];
 };
 
 const seriesDetails: Record<string, { title: string; format: string; description: string }> = {
@@ -36,7 +44,7 @@ const seriesDetails: Record<string, { title: string; format: string; description
   },
   notes: {
     title: "馬太福音釋經課",
-    format: "釋經筆記・AI 朗讀",
+    format: "圖文精讀・釋經筆記・AI 朗讀",
     description: "按章講解經文，細看篇章結構、原文字義和經文之間的關聯。",
   },
   "matthew-2007": {
@@ -53,6 +61,7 @@ const sourceNames: Record<string, string> = {
   Ruxin: seriesDetails["matthew-2007"].title,
 };
 const action = "inline-flex min-h-11 w-fit items-center rounded-lg border border-stone-300 bg-white px-3 text-sm font-medium text-stone-900 hover:border-amber-800 hover:text-amber-900";
+const primaryAction = "inline-flex min-h-11 w-fit items-center rounded-lg bg-amber-700 px-3.5 text-sm font-semibold text-white hover:bg-amber-800";
 
 function chapterRanges(chapters: number[]) {
   const ranges: { first: number; last: number }[] = [];
@@ -178,12 +187,26 @@ export function MatthewBook({
               {navigation.notes_overviews?.map((topic) => (
                 <div key={topic.title}>
                   <h4 className="text-sm font-medium text-stone-600">{topic.title}</h4>
-                  <ul>
+                  <ul className="divide-y divide-stone-100">
                     {topic.items.map((item) => (
-                      <li key={item.href}>
-                        <Link href={item.href} prefetch={false} className="flex min-h-11 items-center py-2 text-sm font-medium text-amber-900 underline underline-offset-4">
-                          {item.title}
-                        </Link>
+                      <li key={item.href} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        {item.reading_deck ? (
+                          <>
+                            <span className="font-medium text-stone-900">{item.title}</span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Link href={item.reading_deck.href} prefetch={false} className={primaryAction}>
+                                圖文精讀
+                              </Link>
+                              <Link href={item.href} prefetch={false} className={action}>
+                                閱讀筆記
+                              </Link>
+                            </div>
+                          </>
+                        ) : (
+                          <Link href={item.href} prefetch={false} className="flex min-h-11 items-center text-sm font-medium text-amber-900 underline underline-offset-4">
+                            {item.title}
+                          </Link>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -219,7 +242,12 @@ export function MatthewBook({
                       <div key={item.name} className={source ? "contents" : "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1"}>
                         {!source && <p className="font-medium">{sourceNames[item.name] ?? item.name}</p>}
                         <div className="col-start-2 row-start-1 flex flex-wrap justify-end gap-2 whitespace-nowrap">
-                          {page && <Link href={href} className={action} prefetch={false}>
+                          {page?.reading_deck && (
+                            <Link href={page.reading_deck.href} className={primaryAction} prefetch={false}>
+                              圖文精讀
+                            </Link>
+                          )}
+                          {page && (page.ai_voice || !page.reading_deck) && <Link href={href} className={action} prefetch={false}>
                             {page.ai_voice ? "AI 朗讀" : page.kind === "passages" ? "按段落聽原聲" : page.media === "video" ? "逐節觀看" : "聆聽原聲"}
                           </Link>}
                           {notes && item.count > 0 && <Link href={`${href}&view=notes`} className={action} prefetch={false}>閱讀筆記</Link>}

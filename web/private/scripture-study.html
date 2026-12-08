@@ -39,6 +39,11 @@ button{cursor:pointer}
 .entry-body p{margin:8px 0 12px}
 .entry-body aside{margin:14px 0 0;padding-left:10px;border-left:2px solid var(--line)}
 .listen{display:inline-flex;align-items:center;min-height:44px;background:var(--accent);color:white;padding:8px 14px;border-radius:6px;font-weight:600;text-decoration:none}
+.read-deck{display:inline-flex;align-items:center;gap:6px;min-height:44px;background:#b45309;color:white;padding:8px 15px;border-radius:6px;font-weight:600;text-decoration:none}
+.read-deck:hover{background:#92400e}
+.overview-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:14px 0 0;padding:12px 16px;background:var(--card);border:1px solid var(--line);border-left:4px solid #b45309;border-radius:8px}
+.overview-banner strong{display:block;font-size:.98rem;color:var(--ink)}
+.overview-banner small{display:block;margin-top:2px}
 .related{border-top:1px solid var(--line);margin-top:24px}
 .passage{display:block;padding:9px 0;min-height:44px;text-underline-offset:4px}
 </style>
@@ -50,7 +55,7 @@ button{cursor:pointer}
 <main id="scripture-picker">
  <section id="sp-home">
   <h1 tabindex="-1">按經文查經</h1>
-  <p class="muted">選擇經文，閱讀並聆聽對應的釋經原聲。</p>
+  <p class="muted">選擇經文，閱讀圖文精讀或聆聽對應的釋經原聲。</p>
   <label for="sp-query">搜尋經文</label>
   <input type="search" id="sp-query" placeholder="例如：太 6 或 太 7:12" autocomplete="off">
   <div id="sp-results" aria-live="polite"></div>
@@ -138,18 +143,30 @@ button{cursor:pointer}
   const reference = row.context_reference ?? book.name + ' ' + range(chapter, ...row.verses);
   add(body, 'small', reference + ' · ' + row.source);
   if (row.intro) add(body, 'p', row.intro);
-  const seconds = (row.segments || [[row.at, row.end]]).reduce((sum, [start, end]) => sum + end - start, 0);
-  const link = add(body, 'a', '▶ 播放講解 · 約 ' + Math.max(1, Math.round(seconds / 60)) + ' 分', 'listen');
-  const url = new URL('/resources/wang-repository/books/' + row.audio_book + '/' + row.audio_chapter + '/listen', document.baseURI);
-  url.search = new URLSearchParams({
-   source: row.audio_source || book.audioSource, section: row.section, recording: row.recording,
-   at: String(row.at), end: String(row.end), indexVersion: row.index_version,
-   from: 'study', studyBook: book.slug, studyChapter: String(chapter),
-  }).toString();
-  if (row.segments) url.searchParams.set('segments', JSON.stringify(row.segments));
-  link.href = url.href;
-  link.target = '_blank';
-  link.rel = 'noopener';
+  if (row.reading_deck) {
+   const count = row.reading_deck.slide_count || 1;
+   const label = count > 1 ? '閱讀圖文精讀 · 本段 ' + count + ' 頁' : '閱讀圖文精讀';
+   const link = add(body, 'a', label + ' →', 'read-deck');
+   const url = new URL('/resources/wang-repository/reading-deck/' + encodeURIComponent(row.reading_deck.series), document.baseURI);
+   url.search = new URLSearchParams({
+    slide: String(row.reading_deck.slide || 1),
+    from: 'study', studyBook: book.slug, studyChapter: String(chapter),
+   }).toString();
+   link.href = url.href;
+  } else {
+   const seconds = (row.segments || [[row.at, row.end]]).reduce((sum, [start, end]) => sum + end - start, 0);
+   const link = add(body, 'a', '▶ 播放講解 · 約 ' + Math.max(1, Math.round(seconds / 60)) + ' 分', 'listen');
+   const url = new URL('/resources/wang-repository/books/' + row.audio_book + '/' + row.audio_chapter + '/listen', document.baseURI);
+   url.search = new URLSearchParams({
+    source: row.audio_source || book.audioSource, section: row.section, recording: row.recording,
+    at: String(row.at), end: String(row.end), indexVersion: row.index_version,
+    from: 'study', studyBook: book.slug, studyChapter: String(chapter),
+   }).toString();
+   if (row.segments) url.searchParams.set('segments', JSON.stringify(row.segments));
+   link.href = url.href;
+   link.target = '_blank';
+   link.rel = 'noopener';
+  }
   for (const child of entries.filter(item => item.extension_of === row.id && item.verses[0] === row.verses[0])) {
    renderEntry(add(body, 'aside'), child, book, chapter, entries);
   }
@@ -160,6 +177,19 @@ button{cursor:pointer}
   body.replaceChildren();
   const header = add(body, 'header', '', 'article-head');
   add(header, 'h1', chapterTitle(book, number)).tabIndex = -1;
+  const overviewDecks = parts.flatMap(part => part.overview_decks || []);
+  for (const deck of overviewDecks) {
+   const banner = add(header, 'div', '', 'overview-banner');
+   const info = add(banner, 'div');
+   add(info, 'strong', '全書導讀 · ' + deck.title);
+   if (deck.subtitle) add(info, 'small', deck.subtitle);
+   const link = add(banner, 'a', '閱讀圖文精讀 · 共 ' + deck.slide_count + ' 頁 →', 'read-deck');
+   const url = new URL('/resources/wang-repository/reading-deck/' + encodeURIComponent(deck.series), document.baseURI);
+   url.search = new URLSearchParams({
+    slide: '1', from: 'study', studyBook: book.slug, studyChapter: String(number),
+   }).toString();
+   link.href = url.href;
+  }
 
   const entries = parts.flatMap(part => part.entries);
   const byId = new Map(entries.map(entry => [entry.id, entry]));

@@ -106,6 +106,7 @@ def test_default_notes_out_dir_and_prompt_guardrails(tmp_path: Path):
     out = R.default_notes_out_dir("notes-matthew-01", data_base_dir=tmp_path)
     assert out == tmp_path / "unit_argument_series" / "notes-matthew-01"
     assert "釋經 → 神學意義 跨小節匯聚" in R.NOTES_EXTRACT_PROMPT
-    assert "凡抽出附錄結論（claim），必須一併保留其承重前提" in R.NOTES_EXTRACT_PROMPT
+    assert "須保留關鍵史實、承重前提、反駁對象與推論橋梁" in R.NOTES_EXTRACT_PROMPT
     assert "由教授的反駁主張 from_id 以 refutes 連向被反駁立場 to_id" in R.NOTES_EXTRACT_PROMPT
+    assert "不要為其單獨建立論證節點" in R.NOTES_EXTRACT_PROMPT
 
