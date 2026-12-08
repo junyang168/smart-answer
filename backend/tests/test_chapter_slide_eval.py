@@ -485,3 +485,37 @@ def test_a_series_input_is_proved_from_the_published_transcript():
         series_rows_sha256(rows, ["S0002"], {"S0002": {"was_end_time": 99.0, "end_time": 25.0}})
     with pytest.raises(ValueError):
         series_rows_sha256(rows, ["S0009"], {})
+
+
+def test_review_windows_does_not_bridge_distant_cited_slide_gap():
+    """U07 S0532 cited S0025; envelope low..high dragged 500 unrelated sentences into a 1-slide window."""
+    from backend.pipeline.chapter_slide_eval import review_windows
+
+    slides = [{"first": f"S{i * 10 + 1:04d}", "last": f"S{i * 10 + 10:04d}", "title": f"t{i}", "points": []}
+              for i in range(20)]
+    route = {"id": "argument-1", "conclusion_slide": "S0191", "source_slides": {"S0005": "S0001", "S0195": "S0191"},
+             "source_sentences": ["S0005", "S0195"]}
+    packet = {"criteria": {"faithfulness": "f"}, "slides": slides,
+              "source": [{"id": f"S{n:04d}", "text": "x"} for n in range(1, 201)],
+              "argument_requirements": [route], "claims": []}
+    windows = review_windows(packet)
+    last_sids = {line["id"] for line in windows[-1]["source"]}
+    assert {"S0005", "S0195", "S0191"} <= last_sids
+    assert "S0050" not in last_sids  # gap between cited S0001..S0010 and neighbor S0151..S0200 must not be dragged in
+
+
+def test_reads_scripture_matches_unquoted_reading_after_spoken_reference_prefix():
+    """Romans 3 U04 S0029: spoken chapter/verse intro precedes unquoted multi-clause CUV reading."""
+    from backend.pipeline.chapter_slide_eval import Bible, reads_scripture
+
+    bible = Bible()
+    assert reads_scripture(
+        "第一章19節，羅馬書一章19節，神的事人所能知道的，原顯明在人心裏。",
+        "rom-1-19-20",
+        bible,
+    )
+    assert not reads_scripture(
+        "第一章啊，第20節，我們從第19節開始唸了。",
+        "rom-1-19-20",
+        bible,
+    )
