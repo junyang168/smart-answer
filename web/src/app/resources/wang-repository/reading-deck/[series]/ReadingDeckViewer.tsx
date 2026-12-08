@@ -573,11 +573,10 @@ export default function ReadingDeckViewer({ deck, initialSlide, backHref, backLa
 
       {/* Main 2-Column Layout: Left Stone-50 Sidebar + Right PPT & Verbatim Notes */}
       <div className="mx-auto grid max-w-7xl grid-cols-1 lg:grid-cols-[19rem_minmax(0,1fr)]">
-        {/* Left Section Sidebar */}
-        <aside className="border-b border-stone-200 bg-stone-50 p-4 lg:sticky lg:top-[57px] lg:h-[calc(100vh-57px)] lg:overflow-y-auto lg:border-r lg:border-b-0">
-          <div className="mb-3 flex items-center justify-between px-2">
+        {/* Left Section Sidebar (desktop only; hidden on mobile so PPT appears immediately) */}
+        <aside className="hidden border-r border-stone-200 bg-stone-50 p-4 lg:sticky lg:top-[57px] lg:block lg:h-[calc(100vh-57px)] lg:overflow-y-auto">
+          <div className="mb-3 px-2">
             <span className="text-xs font-semibold tracking-wider text-stone-500">段落目錄</span>
-            <span className="font-mono text-xs text-stone-400">共 {total} 頁</span>
           </div>
           <nav aria-label="段落目錄" className="space-y-1">
             {deck.sections.map((sec, sIdx) => {
@@ -595,24 +594,13 @@ export default function ReadingDeckViewer({ deck, initialSlide, backHref, backLa
                         goTo(sec.first_slide_index);
                       }
                     }}
-                    className={`flex w-full items-start justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition ${
+                    className={`flex w-full items-start rounded-lg px-3 py-2.5 text-left text-sm transition ${
                       isActiveSec
                         ? "bg-amber-100/80 font-semibold text-amber-950"
                         : "text-stone-700 hover:bg-stone-200/60"
                     }`}
                   >
                     <span className="leading-snug">{sec.title}</span>
-                    {sec.slide_count > 1 && (
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          isActiveSec
-                            ? "bg-amber-200/80 text-amber-900"
-                            : "bg-stone-200/80 text-stone-600"
-                        }`}
-                      >
-                        {sec.slide_count} 頁
-                      </span>
-                    )}
                   </button>
 
                   {/* Auto-expanded sub-slide list when active section has multiple slides */}
