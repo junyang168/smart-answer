@@ -709,6 +709,11 @@ def repair_series_blocked(
         results.append(last_res)
 
     triage_after = sup.series_review_triage(series_id, data_base_dir=data_base_dir, write_report=True)
+    slides_auto_enqueue = (
+        sup.maybe_auto_enqueue_slides(series_id, data_base_dir=data_base_dir)
+        if auto_load
+        else None
+    )
     ledger_summary = summarize_repair_ledger(Path(data_base_dir) / "unit_argument_series" / LEDGER_FILENAME)
     return {
         "phase": "repair",
@@ -716,5 +721,6 @@ def repair_series_blocked(
         "results": results,
         "ready_for_db_count": triage_after.get("ready_for_db_count"),
         "blocked_count": triage_after.get("blocked_count"),
+        **({"slides_auto_enqueue": slides_auto_enqueue} if slides_auto_enqueue is not None else {}),
         "ledger_summary": ledger_summary,
     }
