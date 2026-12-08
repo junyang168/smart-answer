@@ -176,3 +176,32 @@ def test_supersede_older_previews_keeps_only_latest_for_same_unit(tmp_path):
     assert (root / 'superseded' / 'old111.json').is_file()
     assert new_same.is_file()
     assert other_unit.is_file()
+
+
+def test_supersede_older_previews_preserves_other_series_with_same_chapter_and_unit(tmp_path):
+    """Romans 4 U10 (rom-3-1-31, Ruxin) must NOT supersede Romans 2 U10 (rom-3-1-31, Ruxin) with different recordings."""
+    root = tmp_path / 'wang-slide-previews'
+    root.mkdir()
+    rom2_u10 = root / 'rom2u10.json'
+    rom4_u10_old = root / 'rom4old.json'
+    rom4_u10_new = root / 'rom4new.json'
+    rom2_u10.write_text(json.dumps({
+        'chapter': 'rom-3-1-31', 'sub_unit': 'U10', 'source': 'Ruxin', 'version': 'rom2u10',
+        'playback': {'sections': [{'sermons': [{'source_id': '2014-11-30 lecture'}]}]},
+    }))
+    rom4_u10_old.write_text(json.dumps({
+        'chapter': 'rom-3-1-31', 'sub_unit': 'U10', 'source': 'Ruxin', 'version': 'rom4old',
+        'playback': {'sections': [{'sermons': [{'source_id': '2015-11-28 lecture'}]}]},
+    }))
+    rom4_u10_new.write_text(json.dumps({
+        'chapter': 'rom-3-1-31', 'sub_unit': 'U10', 'source': 'Ruxin', 'version': 'rom4new',
+        'playback': {'sections': [{'sermons': [{'source_id': '2015-11-28 lecture'}]}]},
+    }))
+
+    archived = chapter_subunit_publish.supersede_older_previews(
+        root, chapter='rom-3-1-31', sub_unit='U10', source='Ruxin', keep_version='rom4new'
+    )
+    assert archived == ['rom4old']
+    assert rom2_u10.is_file()
+    assert rom4_u10_new.is_file()
+    assert not rom4_u10_old.exists()

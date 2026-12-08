@@ -137,8 +137,34 @@ def preview_root(data_root: Path) -> Path:
     return data_root.resolve().parents[1] / 'wang-slide-previews'
 
 
-def supersede_older_previews(root: Path, *, chapter: str, sub_unit: str, source: str, keep_version: str) -> list[str]:
-    """Move older preview snapshots for the same (chapter, sub_unit, source) into root/superseded/."""
+def _snapshot_source_ids(payload: dict) -> list[str]:
+    playback = payload.get('playback') or {}
+    return [
+        str(sermon.get('source_id') or '')
+        for section in (playback.get('sections') or [])
+        for sermon in (section.get('sermons') or [])
+        if sermon.get('source_id')
+    ]
+
+
+def supersede_older_previews(
+    root: Path,
+    *,
+    chapter: str,
+    sub_unit: str,
+    source: str,
+    keep_version: str,
+    source_ids: list[str] | None = None,
+) -> list[str]:
+    """Move older preview snapshots for the same (chapter, sub_unit, source, source_ids) into root/superseded/."""
+    target_source_ids = list(source_ids) if source_ids is not None else None
+    if target_source_ids is None:
+        keep_path = root / f'{keep_version}.json'
+        if keep_path.is_file():
+            try:
+                target_source_ids = _snapshot_source_ids(json.loads(keep_path.read_text(encoding='utf-8')))
+            except (OSError, ValueError):
+                target_source_ids = None
     archive = root / 'superseded'
     archived = []
     for existing in sorted(root.glob('*.json')):
@@ -151,6 +177,10 @@ def supersede_older_previews(root: Path, *, chapter: str, sub_unit: str, source:
         if (payload.get('chapter') == chapter
                 and payload.get('sub_unit') == sub_unit
                 and payload.get('source') == source):
+            if target_source_ids:
+                existing_ids = _snapshot_source_ids(payload)
+                if existing_ids and existing_ids != target_source_ids:
+                    continue
             archive.mkdir(mode=0o750, exist_ok=True)
             dest = archive / existing.name
             if dest.exists() and dest.read_bytes() == existing.read_bytes():
