@@ -35,12 +35,23 @@ def inventory(data):
     result = []
     for path in sorted((data / "unit_argument_series").glob("*/segmentation.json")):
         spec = json.loads(path.read_text())
+        if spec.get("source_type") == "notes":
+            continue
         sid = path.parent.name
-        lectures = {row["lecture"]: row["source_id"] for row in spec["sources"]}
+        lectures = {
+            row["lecture"]: row["source_id"]
+            for row in (spec.get("sources") or [])
+            if "lecture" in row and "source_id" in row
+        }
         units = []
-        for unit in spec["units"]:
+        for unit in spec.get("units") or []:
+            ranges = unit.get("ranges")
+            if not ranges:
+                continue
             uid = unit["unit_id"]
-            expected = list(dict.fromkeys(lectures[r.split("-")[0]] for r in unit["ranges"]))
+            expected = list(dict.fromkeys(lectures[r.split("-")[0]] for r in ranges if r.split("-")[0] in lectures))
+            if not expected:
+                continue
             choices = []
             for version, obj in previews:
                 if obj["sub_unit"] != uid or not obj["playback"].get("selection_preview"):
