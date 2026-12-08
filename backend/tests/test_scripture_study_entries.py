@@ -247,3 +247,5 @@ def test_extract_prompt_carries_target_verse_and_thesis_invariants():
     assert "不可因 reading_matches 為空就直接照抄投影片" in EXTRACT_PROMPT
     assert "開頭主旨釋經必須留在入口內" in EXTRACT_PROMPT
     assert "不可誤判為單純牧養勸勉而回空陣列" in EXTRACT_PROMPT
+    assert "多處平行經文並列引用的佐證之一" in EXTRACT_PROMPT
+    assert "必須回空陣列" in EXTRACT_PROMPT
