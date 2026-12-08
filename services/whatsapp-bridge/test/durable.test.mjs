@@ -10,11 +10,15 @@ test("inbound queue survives restart and duplicate delivery", () => {
   try {
     const path = join(root, "journal.json");
     const first = new Durable(path);
+    assert.equal(first.has("m1"), false);
     assert.equal(first.enqueue({ message_id: "m1", text: "hi" }), true);
+    assert.equal(first.has("m1"), true);
     const next = new Durable(path);
+    assert.equal(next.has("m1"), true);
     assert.equal(next.data.pending.m1.text, "hi");
     assert.equal(next.enqueue({ message_id: "m1" }), false);
     next.delivered("m1");
+    assert.equal(next.has("m1"), true);
     assert.equal(new Durable(path).enqueue({ message_id: "m1" }), false);
   } finally { rmSync(root, { recursive: true }); }
 });
