@@ -225,13 +225,19 @@ def _normalize_passage_numerals(text: str) -> str:
 
 
 def _load_source_projection(descriptor: dict, expected_entry: dict, source_id: str):
-    """Load and verify a bound source recording, with published fallback for deleted temp packages."""
+    """Load and verify a bound source recording, with SHA-addressed & published fallbacks."""
     source_path = Path(descriptor["file"])
+    expected_sha = expected_entry["file_sha256"]
+    if expected_sha != descriptor["sha256"] and source_path.parent.is_dir():
+        # Stage 1 targeted repair may bind a refreshed immutable snapshot in the same sources/ dir.
+        alt = next(source_path.parent.glob(f"*-{expected_sha}.json"), None)
+        if alt is not None and alt.is_file():
+            source_path = alt
     used_published_fallback = False
     if source_path.is_file():
         raw = source_path.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
-        if sha != descriptor["sha256"] or sha != expected_entry["file_sha256"]:
+        if sha != expected_sha or (source_path == Path(descriptor["file"]) and sha != descriptor["sha256"]):
             raise ValueError(f"Bound source changed: {source_id}")
     else:
         from backend.api.config import DATA_BASE_PATH
