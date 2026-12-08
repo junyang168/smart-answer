@@ -423,3 +423,18 @@ def test_repair_unit_once_enforces_one_round_cap_and_writes_ledger(tmp_path, mon
             run_fn=fake_run,
             stage_fn=fake_stage,
         )
+
+
+def test_infer_unit_chapters_supports_non_matthew_books_and_intro_inheritance():
+    units = [
+        {"unit_id": "U01", "passage": "羅馬書全卷引論"},
+        {"unit_id": "U02", "passage": "羅馬書1:1–7"},
+        {"unit_id": "U03", "passage": "羅馬書3:10"},
+        {"unit_id": "U04", "passage": "約伯記苦難敘事"},
+    ]
+    assert orch._infer_unit_chapters(units) == [
+        "rom-1-1-32",
+        "rom-1-1-32",
+        "rom-3-1-31",
+        "rom-3-1-31",
+    ]

@@ -44,8 +44,68 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _chapter_for_passage(passage_text: str) -> str:
-    """Resolve default chapter slug from a unit's Chinese passage string."""
+def _book_chapter_slug(book: str, chapter_num: int) -> str:
+    """Resolve `<book>-<chapter>-1-<last_verse>` for any Bible book (not just Matthew)."""
+    book_lower = book.lower()
+    if book_lower == "mat":
+        return matthew_chapter_slug(chapter_num)
+    prefix = f"{book_lower}-{chapter_num}-"
+    for key in CHAPTERS:
+        if key.startswith(prefix):
+            return key
+    from backend.bible_study.cuv import chapter as cuv_chapter
+
+    verses = cuv_chapter(book_lower.upper(), chapter_num)
+    if verses:
+        last_verse = max(int(v) for v in verses if str(v).isdigit())
+        return f"{book_lower}-{chapter_num}-1-{last_verse}"
+    raise ValueError(f"Unknown chapter {book_lower} {chapter_num}")
+
+
+_BOOK_TITLE_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("mat", r"馬太福音|马太福音|馬太|马太"),
+    ("mrk", r"馬可福音|马可福音"),
+    ("luk", r"路加福音"),
+    ("jhn", r"約翰福音|约翰福音"),
+    ("act", r"使徒行傳|使徒行传"),
+    ("rom", r"羅馬書|罗马书"),
+    ("1co", r"哥林多前書|哥林多前书"),
+    ("2co", r"哥林多後書|哥林多后书"),
+    ("gal", r"加拉太書|加拉太书"),
+    ("eph", r"以弗所書|以弗所书"),
+    ("php", r"腓立比書|腓立比书"),
+    ("col", r"歌羅西書|歌罗西书"),
+    ("1ti", r"提摩太前書|提摩太前书"),
+    ("2ti", r"提摩太後書|提摩太后书"),
+    ("heb", r"希伯來書|希伯来书"),
+    ("jas", r"雅各書|雅各书"),
+    ("1pe", r"彼得前書|彼得前书"),
+    ("2pe", r"彼得後書|彼得后书"),
+    ("1jn", r"約翰一書|约翰一书"),
+    ("rev", r"啟示錄|启示录"),
+)
+
+
+def _detect_series_book(series_title: str, units: list[dict[str, Any]]) -> str | None:
+    for code, pat in _BOOK_TITLE_PATTERNS:
+        if re.search(pat, series_title or ""):
+            return code
+    from backend.api.scripture import reference_slugs
+    from collections import Counter
+
+    counts: Counter[str] = Counter()
+    for u in units:
+        normalized = slide_input._normalize_passage_numerals(str(u.get("passage") or ""))
+        for slug in reference_slugs(normalized) or []:
+            counts[slug.split("-")[0].lower()] += 1
+    if not counts:
+        return None
+    top_book, top_n = counts.most_common(1)[0]
+    return top_book if top_n >= max(2, len(units) // 3) else None
+
+
+def _chapter_for_passage(passage_text: str, *, preferred_book: str | None = None) -> str:
+    """Resolve default chapter slug from a unit's Chinese passage string (any Bible book)."""
     from backend.api.scripture import reference_slugs
 
     normalized = slide_input._normalize_passage_numerals(passage_text)
@@ -54,6 +114,19 @@ def _chapter_for_passage(passage_text: str) -> str:
     primary_clauses = [clauses[0]] + [c for c in clauses[1:] if "旁證" not in c and "旁证" not in c] if clauses else []
     target_text = "；".join(primary_clauses)
     parts = [p.strip() for p in re.split(r"[；;、,，]", target_text) if p.strip()]
+    if preferred_book:
+        pref = preferred_book.lower()
+        for part in parts:
+            for slug in reference_slugs(part) or []:
+                book, chap = slug.split("-")[:2]
+                if book.lower() == pref and chap.isdigit():
+                    return _book_chapter_slug(book, int(chap))
+        if pref == "mat":
+            match = re.search(r"(?:馬太福音|馬太|太)\s*(\d+)", target_text)
+            if match:
+                return matthew_chapter_slug(int(match.group(1)))
+        raise ValueError(f"Cannot resolve {pref} chapter from passage: {passage_text!r}")
+
     for part in parts:
         for slug in reference_slugs(part) or []:
             if slug.startswith("mat-"):
@@ -64,21 +137,26 @@ def _chapter_for_passage(passage_text: str) -> str:
     for part in parts:
         for slug in reference_slugs(part) or []:
             book, chap = slug.split("-")[:2]
-            prefix = f"{book}-{chap}-"
-            for key in CHAPTERS:
-                if key.startswith(prefix):
-                    return key
+            if chap.isdigit():
+                return _book_chapter_slug(book, int(chap))
     raise ValueError(f"Cannot resolve chapter from passage: {passage_text!r}")
 
 
-def _infer_unit_chapters(units: list[dict[str, Any]]) -> list[str | None]:
-    """Infer a chapter slug per unit, inheriting from neighboring units when a passage has no chapter."""
+def _infer_unit_chapters(units: list[dict[str, Any]], *, series_title: str = "") -> list[str | None]:
+    """Infer a chapter slug per unit, preferring the series' own book and inheriting from neighbors."""
+    preferred_book = _detect_series_book(series_title, units)
     resolved: list[str | None] = []
     for u in units:
         try:
-            resolved.append(_chapter_for_passage(str(u.get("passage") or "")))
+            resolved.append(_chapter_for_passage(str(u.get("passage") or ""), preferred_book=preferred_book))
         except ValueError:
             resolved.append(None)
+    if preferred_book and all(ch is None for ch in resolved):
+        for idx, u in enumerate(units):
+            try:
+                resolved[idx] = _chapter_for_passage(str(u.get("passage") or ""))
+            except ValueError:
+                pass
     last: str | None = None
     for idx, ch in enumerate(resolved):
         if ch is not None:
@@ -246,7 +324,7 @@ def plan_series(
     existing_runs: dict[str, list[str]] = config.get("existing_runs") or {}
 
     seg_data = json.loads((series_dir / "segmentation.json").read_text(encoding="utf-8"))
-    inferred_chapters = _infer_unit_chapters(seg_data["units"])
+    inferred_chapters = _infer_unit_chapters(seg_data["units"], series_title=series_id)
     planned_units: list[dict[str, Any]] = []
     skip_count = 0
     run_count = 0
