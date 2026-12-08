@@ -520,3 +520,64 @@ def test_process_queue_blocks_completion_when_preview_missing_from_inventory(tmp
     assert "Preview integrity check failed" in (res["processed"][0]["error"] or "")
     st = auto.series_slides_status(data, series_id)
     assert st["status"] == "stage_blocked"
+
+
+def test_process_queue_auto_publishes_completed_series_and_fails_closed_on_error(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    series_id = "2020-auto-pub"
+    _make_series(data, series_id, ["U01"])
+    auto.approve_and_enqueue(data, series_id, approved_by="tester", wake_worker=False, unready_units_fn=lambda d, s: [])
+
+    def fake_orch(cfg, *, data_dir, **kw):
+        sp = auto.state_path(data_dir, series_id)
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(json.dumps({
+            "series": series_id,
+            "units": {
+                "U01": {
+                    "recordings": {"__unit__": {"status": "passed"}},
+                    "preview": {"status": "preview", "version": "a" * 64},
+                }
+            },
+        }), encoding="utf-8")
+        return 0, {}
+
+    published_calls = []
+    monkeypatch.setattr(auto, "verify_completed_series_previews", lambda d, s: [])
+    monkeypatch.setattr(auto, "promote", lambda d, s, sel, **kw: published_calls.append((s, sel, kw)) or len(sel))
+
+    res = auto.process_queue(data, orchestrate_fn=fake_orch, verify_previews=True, auto_publish=True)
+    assert res["processed"][0]["status"] == "completed"
+    assert len(published_calls) == 1
+    assert published_calls[0][0] == series_id
+    assert published_calls[0][1] == {"U01": "a" * 64}
+    assert published_calls[0][2]["whole"] is True
+    assert published_calls[0][2]["apply"] is True
+    assert published_calls[0][2]["prepare_study"] is True
+
+    # Fail-closed if promote raises
+    series_fail = "2020-auto-pub-fail"
+    _make_series(data, series_fail, ["U01"])
+    auto.approve_and_enqueue(data, series_fail, approved_by="tester", wake_worker=False, unready_units_fn=lambda d, s: [])
+
+    def fake_orch_fail(cfg, *, data_dir, **kw):
+        sp = auto.state_path(data_dir, series_fail)
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(json.dumps({
+            "series": series_fail,
+            "units": {
+                "U01": {
+                    "recordings": {"__unit__": {"status": "passed"}},
+                    "preview": {"status": "preview", "version": "b" * 64},
+                }
+            },
+        }), encoding="utf-8")
+        return 0, {}
+
+    def boom(*a, **kw):
+        raise ValueError("catalog locked or invalid")
+
+    monkeypatch.setattr(auto, "promote", boom)
+    res2 = auto.process_queue(data, orchestrate_fn=fake_orch_fail, verify_previews=True, auto_publish=True)
+    assert res2["processed"][0]["status"] == "stage_blocked"
+    assert "Auto-publish failed" in (res2["processed"][0]["error"] or "")

@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from backend.bible_study.paths import data_base_dir, load_env
 from backend.pipeline import series_unit_slides_orchestrator as orchestrator
-from backend.pipeline.chapter_preview_publish import catalog, inventory, reviewed_media
+from backend.pipeline.chapter_preview_publish import catalog, inventory, promote, reviewed_media
 from backend.pipeline.chapter_subunit_publish import preview_root
 from backend.pipeline.worker_release import active_release_handoff_target, worker_python_and_cwd
 
@@ -433,6 +433,33 @@ def verify_completed_series_previews(data: Path, series_id: str) -> list[str]:
     return problems
 
 
+def auto_publish_completed_series(data: Path, series_id: str) -> int:
+    """Publish a 100%-verified completed series into published/catalog.json with study_prepare=True.
+
+    Any pre-staged Stage 3 study entries are compiled and published atomically in the same
+    commit; remaining units are marked `study_prepare=True` so `scripture_study_automatic`
+    auto-publishes them once they pass independent review.
+    """
+    data = Path(data).resolve()
+    spath = state_path(data, series_id)
+    state = json.loads(spath.read_text(encoding="utf-8"))
+    selected = {
+        uid: ustate["preview"]["version"]
+        for uid, ustate in sorted((state.get("units") or {}).items())
+    }
+    existing = catalog(data).get(series_id, {})
+    previous = {uid: (existing.get(uid) or {}).get("version") for uid in selected}
+    return promote(
+        data,
+        series_id,
+        selected,
+        whole=True,
+        previous=previous,
+        apply=True,
+        prepare_study=True,
+    )
+
+
 def process_queue(
     data: Path,
     *,
@@ -440,6 +467,7 @@ def process_queue(
     max_series: int | None = None,
     block_on_unresolved: bool = True,
     verify_previews: bool | None = None,
+    auto_publish: bool | None = None,
     active_release_file: Path | None = None,
     wake_fn: Callable[[Path], None] | None = None,
 ) -> dict[str, Any]:
@@ -456,6 +484,7 @@ def process_queue(
     processed: list[dict[str, Any]] = []
     handoff_target: Path | None = None
     do_verify = (orchestrate_fn is None) if verify_previews is None else bool(verify_previews)
+    do_auto_publish = (orchestrate_fn is None) if auto_publish is None else bool(auto_publish)
 
     with lock_path.open("a") as lock:
         try:
@@ -526,6 +555,14 @@ def process_queue(
                 if integrity_errors:
                     final_status = "stage_blocked"
                     err_msg = "Preview integrity check failed: " + "; ".join(integrity_errors[:5])
+                elif do_auto_publish:
+                    try:
+                        auto_publish_completed_series(data, series_id)
+                        final_status = "completed"
+                    except Exception as exc:  # noqa: BLE001
+                        final_status = "stage_blocked"
+                        err_msg = f"Auto-publish failed: {type(exc).__name__}: {exc}"
+                        LOG.exception("Auto-publish failed for %s", series_id)
                 else:
                     final_status = "completed"
             elif summary["needs_attention_count"] > 0:
