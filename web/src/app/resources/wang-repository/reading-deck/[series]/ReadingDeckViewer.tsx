@@ -16,9 +16,9 @@ export type ReadingDeckCard = {
 };
 
 export type ReadingDeckStage = {
-  step: string;
-  heading: string;
-  body: string;
+  label: string;
+  lines: string[];
+  accent: boolean;
 };
 
 export type ReadingDeckExcerpt = {
@@ -79,15 +79,16 @@ type Props = {
 };
 
 /** Render simple inline markdown (**bold**, *italic*, `code`) safely as React nodes. */
-function InlineText({ text, dark = false }: { text: string; dark?: boolean }) {
+function InlineText({ text, dark = false }: { text?: string | null; dark?: boolean }) {
+  const safeText = typeof text === "string" ? text : "";
   const tokens = useMemo(() => {
     const parts: { kind: "text" | "bold" | "italic" | "code"; value: string }[] = [];
     const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
     let last = 0;
     let match: RegExpExecArray | null;
-    while ((match = pattern.exec(text)) !== null) {
+    while ((match = pattern.exec(safeText)) !== null) {
       if (match.index > last) {
-        parts.push({ kind: "text", value: text.slice(last, match.index) });
+        parts.push({ kind: "text", value: safeText.slice(last, match.index) });
       }
       const raw = match[0];
       if (raw.startsWith("**") && raw.endsWith("**")) {
@@ -99,11 +100,11 @@ function InlineText({ text, dark = false }: { text: string; dark?: boolean }) {
       }
       last = pattern.lastIndex;
     }
-    if (last < text.length) {
-      parts.push({ kind: "text", value: text.slice(last) });
+    if (last < safeText.length) {
+      parts.push({ kind: "text", value: safeText.slice(last) });
     }
     return parts;
-  }, [text]);
+  }, [safeText]);
 
   return (
     <>
@@ -212,17 +213,22 @@ function SlideBody({ slide }: { slide: ReadingDeckSlide }) {
         {stages.map((stage, i) => (
           <div
             key={i}
-            className="relative flex flex-col rounded-xl border border-slate-700/80 bg-slate-900/85 p-4"
+            className={`relative flex flex-col rounded-xl border p-4 ${
+              stage.accent
+                ? "border-amber-400/70 bg-amber-950/35"
+                : "border-slate-700/80 bg-slate-900/85"
+            }`}
           >
-            <span className="mb-1.5 inline-block w-fit rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-semibold text-amber-300">
-              {stage.step || `步驟 ${i + 1}`}
+            <span className="mb-2 inline-block w-fit rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-semibold text-amber-300">
+              {stage.label || `階段 ${i + 1}`}
             </span>
-            <h3 className="mb-1.5 font-serif text-base font-bold text-white">
-              <InlineText text={stage.heading} dark />
-            </h3>
-            <p className="text-sm leading-relaxed text-slate-200">
-              <InlineText text={stage.body} dark />
-            </p>
+            <div className="space-y-2 text-sm leading-relaxed text-slate-200">
+              {(stage.lines ?? []).map((line, lIdx) => (
+                <p key={lIdx}>
+                  <InlineText text={line} dark />
+                </p>
+              ))}
+            </div>
           </div>
         ))}
       </div>
@@ -390,7 +396,7 @@ export default function ReadingDeckViewer({ deck, initialSlide, backHref, backLa
   const renderSlideCard = (slide: ReadingDeckSlide, isSingleView: boolean) => {
     const nextInView = slide.index < total - 1 ? deck.slides[slide.index + 1] : null;
     return (
-      <article key={slide.index} className="space-y-4">
+      <article key={slide.index} id={`slide-${slide.index + 1}`} className="scroll-mt-20 space-y-4">
         {/* Dark PPT Stage (aligned with ChapterSlide.tsx) */}
         <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 text-slate-100 shadow-lg">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 px-6 py-3.5 text-xs">
@@ -580,7 +586,15 @@ export default function ReadingDeckViewer({ deck, initialSlide, backHref, backLa
                 <div key={sIdx}>
                   <button
                     type="button"
-                    onClick={() => goTo(sec.first_slide_index)}
+                    onClick={() => {
+                      if (overviewMode) {
+                        document
+                          .getElementById(`slide-${sec.first_slide_index + 1}`)
+                          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                      } else {
+                        goTo(sec.first_slide_index);
+                      }
+                    }}
                     className={`flex w-full items-start justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition ${
                       isActiveSec
                         ? "bg-amber-100/80 font-semibold text-amber-950"
