@@ -110,7 +110,8 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
         f"{slug}:{sid}": {"type": "choice",
             "instructions": f"只看本張上下文。{sid} 是否是這一次開始讀出或近乎逐字引述 {slug} 的位置？"
                             "用經文原句辨別相似的平行經文。直接引述一節的部分也算，"
-                            "包括為解釋或糾正譯法而先念出該節可辨認的詞句。"
+                            "包括為解釋或糾正譯法而先念出該節可辨認的詞句；"
+                            "若講員口誤報錯章節號但實際引述的是該節原句，仍以實際引述內容判定為 start。"
                             "若跨句引用，可以讀相鄰句。只報章節、一般轉述、繼續同一處或誦讀另一節均不算開始。",
             "criteria": {"start": "開始讀這一處經文", "other": "沒有開始讀這一處", "uncertain": "不能確定"}}
         for slug in sorted(pending) for sid in source
