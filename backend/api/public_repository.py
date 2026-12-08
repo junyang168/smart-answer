@@ -520,3 +520,19 @@ def get_chapter(slug: str, number: int) -> dict[str, Any]:
     result = chapter(_materials(), _book(slug), number, _articles())
     result["articles"] = _public(result["articles"])
     return result
+
+
+_READING_DECK_SERIES_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+@router.get("/reading-decks/{series}")
+def get_reading_deck(series: str) -> dict[str, Any]:
+    from backend.api.config import DATA_BASE_PATH
+    from backend.pipeline.notes_reading_deck_renderer import build_reading_deck_api_payload
+
+    if not _READING_DECK_SERIES_RE.fullmatch(series):
+        raise HTTPException(status_code=404, detail="找不到這份圖文精讀。")
+    series_dir = Path(DATA_BASE_PATH) / "unit_argument_series" / series
+    if not (series_dir / "reading_deck" / "reading_deck.json").is_file():
+        raise HTTPException(status_code=404, detail="找不到這份圖文精讀。")
+    return build_reading_deck_api_payload(series_dir)

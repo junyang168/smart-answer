@@ -67,10 +67,11 @@ async function loadStudyChapter(catalog, book, number, bundled, released, publis
     return replacement ? {...replacement, namespace: unit.namespace} : unit;
   });
   units.push(...replacements.values());
-  const sections = chapterSections.map(([first, last, slug, title]) => ({
+  const sections = chapterSections.map(([first, last, slug, title], index) => ({
     book, chapter: chapter.chapter, slug, title, first_verse: first, last_verse: last,
     text: Object.fromEntries(Object.entries(chapter.text).filter(([v]) => first <= +v && +v <= last)),
     entries: [], related: [],
+    ...(index === 0 && chapter.overview_decks ? {overview_decks: chapter.overview_decks} : {}),
   }));
   for (const unit of units) {
     if (unit.chapter !== chapter.chapter || unit.book !== chapter.book)
@@ -83,13 +84,14 @@ async function loadStudyChapter(catalog, book, number, bundled, released, publis
       if (!section || parentSections.has(entry.id)) throw new Error("Study entry has no unique chapter location");
       parentSections.set(entry.id, section);
       const namespace = unit.namespace;
-      const [audioBook, audioChapter] = unit.audio_passage.split("-");
+      const [audioBook, audioChapter] = unit.audio_passage ? unit.audio_passage.split("-") : [null, null];
       const row = {...entry, id: namespace + "-" + entry.id,
         extension_of: entry.extension_of ? namespace + "-" + entry.extension_of : "",
         argument_unit: unit.unit, unit_revision: unit.unit_revision,
-        audio_passage: unit.audio_passage, index_version: unit.index_version,
+        ...(unit.audio_passage ? {audio_passage: unit.audio_passage} : {}),
+        ...(unit.index_version ? {index_version: unit.index_version} : {}),
         ...(unit.audio_source ? {audio_source: unit.audio_source} : {}),
-        audio_book: audioBook, audio_chapter: Number(audioChapter)};
+        ...(audioBook ? {audio_book: audioBook, audio_chapter: Number(audioChapter)} : {})};
       section.entries.push(row);
     }
   }
@@ -131,9 +133,11 @@ export async function renderScriptureStudy(directory, publishedRoot) {
     entries: passage.entries.map(({
       id, title, intro, verses, context_reference, extension_of, source, unit_label,
       section, recording, at, end, segments, index_version, audio_book, audio_chapter,
+      reading_deck,
     }) => ({
       id, title, intro, verses, context_reference, extension_of, source, unit_label,
       section, recording, at, end, segments, index_version, audio_book, audio_chapter,
+      ...(reading_deck ? {reading_deck} : {}),
     })),
   }));
   const data = JSON.stringify(publicPassages).replace(/</g, "\\u003c");
