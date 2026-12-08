@@ -996,8 +996,8 @@ def repair_unit_once(
     - Stages immediately into `/admin/wang/slide-previews` if independent eval passes.
     """
     resolved_data_dir = Path(data_dir) if data_dir is not None else Path(DATA_BASE_PATH)
-    cfg = {**config, "only_units": [unit_id]}
-    plan = plan_series(cfg, run_root=run_root, data_dir=resolved_data_dir, unit_mode=True)
+    cfg = {**config, "only_units": [unit_id], "data_dir": str(resolved_data_dir)}
+    plan = plan_series(cfg, run_root=run_root, unit_mode=True)
     out_root = Path(plan["run_root"])
     unit_plan = next((u for u in plan["units"] if u["unit_id"] == unit_id), None)
     if unit_plan is None:
@@ -1039,7 +1039,7 @@ def repair_unit_once(
         unit_id,
         next_dir,
         prepared=prepared,
-        revise_from=prev_dir,
+        revise_from=prev_dir if prev_eval.is_file() else None,
         review_model=review_model or "gemini-4-neon-high",
     )
     passed = res.get("status") == "passed"
