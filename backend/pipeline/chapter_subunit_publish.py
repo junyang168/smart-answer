@@ -147,6 +147,25 @@ def _snapshot_source_ids(payload: dict) -> list[str]:
     ]
 
 
+def _published_versions(root: Path) -> set[str]:
+    """Return all preview version SHAs currently referenced in published/catalog.json."""
+    catalog_path = root / 'published' / 'catalog.json'
+    if not catalog_path.is_file():
+        return set()
+    try:
+        data = json.loads(catalog_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return set()
+    versions: set[str] = set()
+    if isinstance(data, dict):
+        for rows in data.values():
+            if isinstance(rows, dict):
+                for row in rows.values():
+                    if isinstance(row, dict) and isinstance(row.get('version'), str):
+                        versions.add(row['version'])
+    return versions
+
+
 def supersede_older_previews(
     root: Path,
     *,
@@ -155,20 +174,35 @@ def supersede_older_previews(
     source: str,
     keep_version: str,
     source_ids: list[str] | None = None,
+    series_id: str | None = None,
 ) -> list[str]:
-    """Move older preview snapshots for the same (chapter, sub_unit, source, source_ids) into root/superseded/."""
-    target_source_ids = list(source_ids) if source_ids is not None else None
-    if target_source_ids is None:
-        keep_path = root / f'{keep_version}.json'
-        if keep_path.is_file():
-            try:
-                target_source_ids = _snapshot_source_ids(json.loads(keep_path.read_text(encoding='utf-8')))
-            except (OSError, ValueError):
-                target_source_ids = None
+    """Move older unpublished preview snapshots for the same unit & recording set into root/superseded/.
+
+    Fail-closed guarantees:
+    - Never moves any version currently referenced in `published/catalog.json`.
+    - Never moves snapshots when either the kept or existing snapshot lacks recording `source_ids`.
+    - Never moves snapshots whose `series_id` (when present on both) or `source_ids` differ.
+    """
+    keep_payload: dict | None = None
+    keep_path = root / f'{keep_version}.json'
+    if keep_path.is_file():
+        try:
+            keep_payload = json.loads(keep_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            keep_payload = None
+    target_source_ids = list(source_ids) if source_ids is not None else (
+        _snapshot_source_ids(keep_payload) if keep_payload is not None else []
+    )
+    target_series_id = series_id if series_id is not None else (
+        str(keep_payload.get('series_id') or '') if keep_payload is not None else ''
+    )
+    if not target_source_ids:
+        return []
+    published = _published_versions(root)
     archive = root / 'superseded'
     archived = []
     for existing in sorted(root.glob('*.json')):
-        if existing.stem == keep_version:
+        if existing.stem == keep_version or existing.stem in published:
             continue
         try:
             payload = json.loads(existing.read_text(encoding='utf-8'))
@@ -177,10 +211,12 @@ def supersede_older_previews(
         if (payload.get('chapter') == chapter
                 and payload.get('sub_unit') == sub_unit
                 and payload.get('source') == source):
-            if target_source_ids:
-                existing_ids = _snapshot_source_ids(payload)
-                if existing_ids and existing_ids != target_source_ids:
-                    continue
+            existing_series_id = str(payload.get('series_id') or '')
+            if target_series_id and existing_series_id and existing_series_id != target_series_id:
+                continue
+            existing_ids = _snapshot_source_ids(payload)
+            if not existing_ids or existing_ids != target_source_ids:
+                continue
             archive.mkdir(mode=0o750, exist_ok=True)
             dest = archive / existing.name
             if dest.exists() and dest.read_bytes() == existing.read_bytes():

@@ -164,9 +164,10 @@ def test_supersede_older_previews_keeps_only_latest_for_same_unit(tmp_path):
     old_same = root / 'old111.json'
     new_same = root / 'new222.json'
     other_unit = root / 'oth333.json'
-    old_same.write_text(json.dumps({'chapter': 'mat-16-1-28', 'sub_unit': 'U06', 'source': '紐約靈命進深會', 'version': 'old111'}))
-    new_same.write_text(json.dumps({'chapter': 'mat-16-1-28', 'sub_unit': 'U06', 'source': '紐約靈命進深會', 'version': 'new222'}))
-    other_unit.write_text(json.dumps({'chapter': 'mat-16-1-28', 'sub_unit': 'U05', 'source': '紐約靈命進深會', 'version': 'oth333'}))
+    pb = {'sections': [{'sermons': [{'source_id': '2020-01-01 lecture'}]}]}
+    old_same.write_text(json.dumps({'chapter': 'mat-16-1-28', 'sub_unit': 'U06', 'source': '紐約靈命進深會', 'version': 'old111', 'playback': pb}))
+    new_same.write_text(json.dumps({'chapter': 'mat-16-1-28', 'sub_unit': 'U06', 'source': '紐約靈命進深會', 'version': 'new222', 'playback': pb}))
+    other_unit.write_text(json.dumps({'chapter': 'mat-16-1-28', 'sub_unit': 'U05', 'source': '紐約靈命進深會', 'version': 'oth333', 'playback': pb}))
 
     archived = chapter_subunit_publish.supersede_older_previews(
         root, chapter='mat-16-1-28', sub_unit='U06', source='紐約靈命進深會', keep_version='new222'
@@ -176,6 +177,53 @@ def test_supersede_older_previews_keeps_only_latest_for_same_unit(tmp_path):
     assert (root / 'superseded' / 'old111.json').is_file()
     assert new_same.is_file()
     assert other_unit.is_file()
+
+
+def test_supersede_older_previews_never_moves_published_version(tmp_path):
+    """Any version referenced in published/catalog.json must never be moved to superseded/."""
+    root = tmp_path / 'wang-slide-previews'
+    (root / 'published').mkdir(parents=True)
+    pb = {'sections': [{'sermons': [{'source_id': '2021-01-01 lecture'}]}]}
+    pub_ver = root / 'pub111.json'
+    unpub_old = root / 'old222.json'
+    new_ver = root / 'new333.json'
+    for f, ver in [(pub_ver, 'pub111'), (unpub_old, 'old222'), (new_ver, 'new333')]:
+        f.write_text(json.dumps({'chapter': 'mat-8-1-34', 'sub_unit': 'U02', 'source': '紐約靈命進深會', 'version': ver, 'playback': pb}))
+    (root / 'published' / 'catalog.json').write_text(json.dumps({
+        '2021-nysc-matthew-8': {'U02': {'version': 'pub111'}}
+    }))
+
+    archived = chapter_subunit_publish.supersede_older_previews(
+        root, chapter='mat-8-1-34', sub_unit='U02', source='紐約靈命進深會', keep_version='new333'
+    )
+    assert archived == ['old222']
+    assert pub_ver.is_file()
+    assert new_ver.is_file()
+    assert not unpub_old.exists()
+
+
+def test_supersede_older_previews_is_fail_closed_without_source_ids_or_when_series_differs(tmp_path):
+    """Missing source_ids or mismatched series_id must never archive another snapshot."""
+    root = tmp_path / 'wang-slide-previews'
+    root.mkdir()
+    no_ids_old = root / 'noid1.json'
+    no_ids_new = root / 'noid2.json'
+    no_ids_old.write_text(json.dumps({'chapter': 'rom-4-1-25', 'sub_unit': 'U11', 'source': 'Ruxin', 'version': 'noid1'}))
+    no_ids_new.write_text(json.dumps({'chapter': 'rom-4-1-25', 'sub_unit': 'U11', 'source': 'Ruxin', 'version': 'noid2'}))
+    assert chapter_subunit_publish.supersede_older_previews(
+        root, chapter='rom-4-1-25', sub_unit='U11', source='Ruxin', keep_version='noid2'
+    ) == []
+    assert no_ids_old.is_file()
+
+    pb = {'sections': [{'sermons': [{'source_id': 'shared-lecture'}]}]}
+    s1 = root / 's1.json'
+    s2 = root / 's2.json'
+    s1.write_text(json.dumps({'chapter': 'rom-4-1-25', 'sub_unit': 'U11', 'source': 'Ruxin', 'series_id': 'series-A', 'version': 's1', 'playback': pb}))
+    s2.write_text(json.dumps({'chapter': 'rom-4-1-25', 'sub_unit': 'U11', 'source': 'Ruxin', 'series_id': 'series-B', 'version': 's2', 'playback': pb}))
+    assert chapter_subunit_publish.supersede_older_previews(
+        root, chapter='rom-4-1-25', sub_unit='U11', source='Ruxin', keep_version='s2', series_id='series-B'
+    ) == []
+    assert s1.is_file()
 
 
 def test_supersede_older_previews_preserves_other_series_with_same_chapter_and_unit(tmp_path):

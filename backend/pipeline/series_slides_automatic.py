@@ -21,10 +21,12 @@ from typing import Any, Callable
 
 from backend.bible_study.paths import data_base_dir, load_env
 from backend.pipeline import series_unit_slides_orchestrator as orchestrator
-from backend.pipeline.chapter_preview_publish import catalog
+from backend.pipeline.chapter_preview_publish import catalog, inventory, reviewed_media
 from backend.pipeline.chapter_subunit_publish import preview_root
+from backend.pipeline.worker_release import active_release_handoff_target, worker_python_and_cwd
 
 LOG = logging.getLogger(__name__)
+REPO_ROOT = Path(__file__).resolve().parents[2]
 QUEUE_SCHEMA_VERSION = "series_slides_queue_v1"
 DEFAULT_REVIEW_MODEL = "gemini-4-neon-high"
 DEFAULT_WORKERS = 3
@@ -250,15 +252,16 @@ def _default_unready_units(data: Path, series_id: str) -> list[str]:
     return unready
 
 
-def wake(data: Path) -> None:
+def wake(data: Path, *, active_release_file: Path | None = None) -> None:
     """Spawn detached background worker after queue commit; failures leave work queued."""
     root = preview_root(Path(data))
     root.mkdir(mode=0o750, parents=True, exist_ok=True)
+    python_exe, cwd = worker_python_and_cwd(REPO_ROOT, active_release_file=active_release_file)
     try:
         with (root / "slides-worker.log").open("ab") as log:
             subprocess.Popen(
-                [sys.executable, "-m", __name__, "--data", str(Path(data).resolve())],
-                cwd=Path(__file__).resolve().parents[2],
+                [python_exe, "-m", __name__, "--data", str(Path(data).resolve())],
+                cwd=cwd,
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=log,
@@ -371,12 +374,74 @@ def _unresolved_blocking_series(data: Path) -> list[dict[str, Any]]:
     return blocking
 
 
+def verify_completed_series_previews(data: Path, series_id: str) -> list[str]:
+    """Verify every unit in `series_id` has a live preview file, valid media, and appears in inventory()."""
+    data = Path(data).resolve()
+    root = preview_root(data)
+    spath = state_path(data, series_id)
+    if not spath.is_file():
+        return [f"{series_id}: state.json missing"]
+    try:
+        state = json.loads(spath.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [f"{series_id}: unreadable state.json ({exc})"]
+    units = state.get("units") or {}
+    if not units:
+        return [f"{series_id}: no units in state.json"]
+
+    inv_by_series = {entry["id"]: entry for entry in inventory(data)}
+    inv_entry = inv_by_series.get(series_id)
+    inv_units = {u["id"]: u for u in (inv_entry.get("units") or [])} if inv_entry else {}
+
+    problems: list[str] = []
+    media_cache: dict[str, str | None] = {}
+    for uid, ustate in sorted(units.items()):
+        ver = ((ustate or {}).get("preview") or {}).get("version")
+        if not ver:
+            problems.append(f"{uid}: missing preview.version in state.json")
+            continue
+        pfile = root / f"{ver}.json"
+        if not pfile.is_file():
+            problems.append(f"{uid}: preview file {ver[:12]}.json missing from wang-slide-previews")
+            continue
+        try:
+            payload = json.loads(pfile.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            problems.append(f"{uid}: unreadable preview file {ver[:12]}.json ({exc})")
+            continue
+        sections = (payload.get("playback") or {}).get("sections") or []
+        sermon_count = 0
+        for section in sections:
+            for row in section.get("sermons") or []:
+                sermon_count += 1
+                if not row.get("slides") or not row.get("stretches"):
+                    problems.append(f"{uid}: preview {ver[:12]} missing slides or stretches")
+                title = row.get("transcript_id")
+                if title:
+                    if title not in media_cache:
+                        media_cache[title] = reviewed_media(data, title)
+                    expected_media = media_cache[title]
+                    got_media = row.get("media_url") if row.get("audio_revision") else None
+                    if expected_media != got_media:
+                        problems.append(f"{uid}: preview {ver[:12]} media mismatch ({got_media} != {expected_media})")
+        if sermon_count == 0:
+            problems.append(f"{uid}: preview {ver[:12]} has no sermons")
+        inv_unit = inv_units.get(uid)
+        choice_versions = {c.get("version") for c in (inv_unit.get("choices") or [])} if inv_unit else set()
+        if ver not in choice_versions:
+            problems.append(f"{uid}: preview {ver[:12]} missing from /admin/wang/slide-previews inventory()")
+    return problems
+
+
 def process_queue(
     data: Path,
     *,
     orchestrate_fn: Callable[..., tuple[int, dict[str, Any]]] | None = None,
     max_series: int | None = None,
     block_on_unresolved: bool = True,
+    verify_previews: bool | None = None,
+    active_release_file: Path | None = None,
+    wake_fn: Callable[[Path], None] | None = None,
 ) -> dict[str, Any]:
     """Drain queued series one at a time under a global non-blocking flock.
 
@@ -389,6 +454,8 @@ def process_queue(
     root.mkdir(mode=0o750, parents=True, exist_ok=True)
     lock_path = root / "slides-worker.lock"
     processed: list[dict[str, Any]] = []
+    handoff_target: Path | None = None
+    do_verify = (orchestrate_fn is None) if verify_previews is None else bool(verify_previews)
 
     with lock_path.open("a") as lock:
         try:
@@ -398,6 +465,11 @@ def process_queue(
 
         run_orch = orchestrate_fn or orchestrator.orchestrate
         while max_series is None or len(processed) < max_series:
+            target = active_release_handoff_target(REPO_ROOT, active_release_file=active_release_file)
+            if target is not None:
+                handoff_target = target
+                LOG.info("Active release switched to %s; handing off slides worker", target)
+                break
             nxt = _next_pending_queue(data)
             if nxt is None:
                 break
@@ -450,7 +522,12 @@ def process_queue(
             if err_msg:
                 final_status = "needs_attention"
             elif summary["unit_count"] > 0 and summary["staged_count"] == summary["unit_count"]:
-                final_status = "completed"
+                integrity_errors = verify_completed_series_previews(data, series_id) if do_verify else []
+                if integrity_errors:
+                    final_status = "stage_blocked"
+                    err_msg = "Preview integrity check failed: " + "; ".join(integrity_errors[:5])
+                else:
+                    final_status = "completed"
             elif summary["needs_attention_count"] > 0:
                 final_status = "needs_attention"
             elif summary["stage_blocked_count"] > 0 and summary["passed_count"] == summary["unit_count"]:
@@ -471,6 +548,13 @@ def process_queue(
                     study_auto.wake(data)
                 except Exception:  # noqa: BLE001
                     LOG.exception("Failed to wake scripture_study_automatic after %s completed preview staging", series_id)
+
+    if handoff_target is not None:
+        if wake_fn is not None:
+            wake_fn(data)
+        else:
+            wake(data, active_release_file=active_release_file)
+        return {"locked": False, "processed": processed, "handoff_release": str(handoff_target)}
 
     return {"locked": False, "processed": processed}
 

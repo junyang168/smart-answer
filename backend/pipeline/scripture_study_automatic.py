@@ -24,8 +24,10 @@ from backend.pipeline.chapter_preview_publish import catalog, digest, preview_ro
 from backend.pipeline.chapter_slide_claims import RecordedClient
 from backend.pipeline.scripture_study_entries import compile_passage, extract_entries, study_packet
 from backend.pipeline.scripture_study_publish import preview_inputs, study_path, write_json
+from backend.pipeline.worker_release import active_release_handoff_target, worker_python_and_cwd
 
 LOG = logging.getLogger(__name__)
+REPO_ROOT = Path(__file__).resolve().parents[2]
 PUBLIC_URL = "https://dallas-hlc.org"
 REVIEW_PROMPT = """獨立核對候選查經入口。對照完整口述、經文、論證和原聲範圍。
 檢查是否漏掉完整釋經、誤併、過度切分、掛錯經節、欠缺起聽語境或收束、標題或導讀超出原話。
@@ -77,14 +79,15 @@ def set_state(data, release, status, detail=""):
     write_json(release.directory(data) / "status.json", {"status": status, "detail": detail})
 
 
-def wake(data):
+def wake(data, *, active_release_file=None):
     """Signal after catalog commit. A failed signal leaves the work recorded."""
     root = preview_root(data)
+    python_exe, cwd = worker_python_and_cwd(REPO_ROOT, active_release_file=active_release_file)
     try:
         with (root / "study-worker.log").open("ab") as log:
             subprocess.Popen(
-                [sys.executable, "-m", __name__, "--data", str(data)],
-                cwd=Path(__file__).resolve().parents[2], stdin=subprocess.DEVNULL,
+                [python_exe, "-m", __name__, "--data", str(data)],
+                cwd=cwd, stdin=subprocess.DEVNULL,
                 stdout=log, stderr=log, start_new_session=True,
             )
     except OSError:
@@ -791,6 +794,11 @@ def run(
     s_workers = _clamp_workers(select_workers if select_workers is not None else workers, DEFAULT_SELECT_WORKERS)
     r_workers = _clamp_workers(review_workers if review_workers is not None else workers, DEFAULT_REVIEW_WORKERS)
     allowed_series = set(series_filter) if series_filter else None
+
+    if (target := active_release_handoff_target(REPO_ROOT)) is not None:
+        LOG.info("Active release switched to %s; handing off study worker", target)
+        wake(data)
+        return
 
     with (root / "study-worker.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

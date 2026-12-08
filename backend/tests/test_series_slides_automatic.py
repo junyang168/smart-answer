@@ -447,3 +447,76 @@ def test_resolve_chapter_supports_non_matthew_books():
     assert ch.passage == "rom-1-1-32"
     with pytest.raises(KeyError):
         resolve_chapter("rom-1-1-99")
+
+
+def test_worker_release_detects_active_release_switch(tmp_path):
+    from backend.pipeline.worker_release import active_release_handoff_target, worker_python_and_cwd
+
+    deploy = tmp_path / "smart-answer-deploy"
+    old_rel = deploy / "releases" / "aaa111"
+    new_rel = deploy / "releases" / "bbb222"
+    (old_rel / "backend" / ".venv" / "bin").mkdir(parents=True)
+    (new_rel / "backend" / ".venv" / "bin").mkdir(parents=True)
+    new_py = new_rel / "backend" / ".venv" / "bin" / "python"
+    new_py.write_text("#!/bin/sh\n", encoding="utf-8")
+    ptr = deploy / "active-release"
+    ptr.write_text(str(old_rel) + "\n", encoding="utf-8")
+
+    assert active_release_handoff_target(old_rel) is None
+    ptr.write_text(str(new_rel) + "\n", encoding="utf-8")
+    assert active_release_handoff_target(old_rel) == new_rel.resolve()
+    py, cwd = worker_python_and_cwd(old_rel)
+    assert py == str(new_py.resolve())
+    assert cwd == new_rel.resolve()
+
+
+def test_process_queue_hands_off_when_active_release_changes(tmp_path):
+    data = tmp_path / "data"
+    series_id = "2020-handoff-test"
+    _make_series(data, series_id, ["U01"])
+    auto.approve_and_enqueue(data, series_id, approved_by="tester", wake_worker=False, unready_units_fn=lambda d, s: [])
+
+    new_rel = tmp_path / "smart-answer-deploy" / "releases" / "newsha"
+    new_rel.mkdir(parents=True)
+    ptr = tmp_path / "smart-answer-deploy" / "active-release"
+    ptr.write_text(str(new_rel) + "\n", encoding="utf-8")
+
+    ran = []
+    woken = []
+    res = auto.process_queue(
+        data,
+        orchestrate_fn=lambda *a, **kw: ran.append(a),
+        active_release_file=ptr,
+        wake_fn=lambda d: woken.append(d),
+    )
+    assert ran == []
+    assert woken == [data.resolve()]
+    assert res["handoff_release"] == str(new_rel.resolve())
+    assert auto.series_slides_status(data, series_id)["status"] == "queued"
+
+
+def test_process_queue_blocks_completion_when_preview_missing_from_inventory(tmp_path):
+    data = tmp_path / "data"
+    series_id = "2020-missing-preview"
+    _make_series(data, series_id, ["U01"])
+    auto.approve_and_enqueue(data, series_id, approved_by="tester", wake_worker=False, unready_units_fn=lambda d, s: [])
+
+    def fake_orch(cfg, *, data_dir, **kw):
+        sp = auto.state_path(data_dir, series_id)
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(json.dumps({
+            "series": series_id,
+            "units": {
+                "U01": {
+                    "recordings": {"__unit__": {"status": "passed"}},
+                    "preview": {"status": "preview", "version": "deadbeef" * 8},
+                }
+            },
+        }), encoding="utf-8")
+        return 0, {}
+
+    res = auto.process_queue(data, orchestrate_fn=fake_orch, verify_previews=True)
+    assert res["processed"][0]["status"] == "stage_blocked"
+    assert "Preview integrity check failed" in (res["processed"][0]["error"] or "")
+    st = auto.series_slides_status(data, series_id)
+    assert st["status"] == "stage_blocked"
