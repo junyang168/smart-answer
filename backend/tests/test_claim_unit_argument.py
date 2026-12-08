@@ -310,6 +310,8 @@ def test_generalized_prompt_invariants_without_sermon_overfitting():
     assert "跳过紧邻结论" in argument.GRAPH_PROMPT
     assert "口语换气／过渡词或投影片换段" in argument.GRAPH_PROMPT
     assert "跨章节或跨卷书呼应" in argument.GRAPH_PROMPT
+    assert "以第一人稱口吻代述經文中人物或聖經作者" in argument.SPEAKER_RULE
+    assert "点名援引的佐证经文出处" in argument.GRAPH_PROMPT
     assert "0条连边的孤立节点" in argument.GRAPH_PROMPT
     # Sermon-specific overfitted examples should be gone
     for overfitted in ("不要用稱義", "良心責備你", "挖山洞不能睡覺", "把骨髓剖開"):
