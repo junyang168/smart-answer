@@ -546,3 +546,27 @@ def test_reads_scripture_matches_core_verse_clause_after_spoken_quote_intro():
     bible = Bible()
     assert reads_scripture("羅馬第二章第六節告訴我們說，我們已經在罪上死了", "rom-6-2", bible)
     assert not reads_scripture("羅馬第二章第六節告訴我們說，今天天氣很好", "rom-6-2", bible)
+
+
+def test_explicit_chapter_verse_not_widened_by_bare_book_slugs():
+    """Romans 11 U08 S0126/S0128/S0139: naming 出埃及記七章22節 must NOT pull in exo-8-19/exo-7-13."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    known = {"exo-7-13", "exo-7-22", "exo-8-19", "exo-10-20", "exo-11-10"}
+    source = {
+        "S0125": "你看七章13節，法老心裏剛硬，不肯聽從摩西、亞倫，正如耶和華所說的。",
+        "S0126": "然後呢出埃及記七章22節，法老心剛硬不聽摩西亞倫，正如耶和華所說的。",
+        "S0128": "出埃及記八章19節，法老心剛硬不肯聽摩西、亞倫，正如耶和華所說的。",
+        "S0137": "第10章20節，但耶和華使法老心剛硬不容以色列人去。",
+        "S0139": "出埃及記11章第10節，耶和華使法老心剛硬不容許以色列人",
+    }
+    placements, problems = _readings_for_slide({"title": "法老心硬的先後"}, source, known, set(), Bible(), ask=None)
+    assert not problems
+    assert ("S0126", "exo-7-22") in placements
+    assert ("S0126", "exo-8-19") not in placements
+    assert ("S0128", "exo-8-19") in placements
+    assert ("S0128", "exo-7-13") not in placements
+    assert ("S0128", "exo-7-22") not in placements
+    assert ("S0139", "exo-11-10") in placements
+    assert ("S0139", "exo-10-20") not in placements

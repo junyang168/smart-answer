@@ -75,7 +75,11 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
     for sid, text in source.items():
         said = [slug for _, slug in spoken_references(_SPOKEN_FILLER.sub("", text))]
         said += sorted(bare_verse_slugs(text, known) or bare_verse_slugs(text, active))
-        explicit[sid] = {slug for slug in known if any(_related(slug, ref) for ref in said)} | bare_book_slugs(text, known)
+        explicit_refs = {slug for slug in known if any(_related(slug, ref) for ref in said)}
+        said_books = {ref["slug_book"] for item in said if (ref := parse_reference(item)) is not None}
+        bare_books = {slug for slug in bare_book_slugs(text, known)
+                      if (ref := parse_reference(slug)) is not None and ref["slug_book"] not in said_books}
+        explicit[sid] = explicit_refs | bare_books
         quoted = _QUOTED_WORDS.findall(text)
         matches[sid] = {slug for slug in known if reads_scripture(text, slug, bible)
                         or any(reads_scripture(quote, slug, bible) for quote in quoted)}
