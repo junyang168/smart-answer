@@ -13,6 +13,8 @@ export type ChapterPage = {
   kind: "chapter" | "passages";
   source: string;
   title?: string;
+  unit_titles?: string[];
+  published_unit_count?: number;
   media?: "audio" | "video";
   ai_voice?: boolean;
   published_slides?: boolean;

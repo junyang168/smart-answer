@@ -122,37 +122,58 @@ function BookChapters() {
                   : [{ key: "", source, page: null }];
                 return (
                   <li key={chapter.chapter} className="border-t border-stone-100 py-2 first:border-t-0">
-                    {rows.map((row, index) => (
-                      <Link
-                        key={row.key}
-                        href={`/resources/wang-repository/books/${data.slug}/${chapter.chapter}${row.source ? `?source=${encodeURIComponent(row.source)}` : ""}`}
-                        className="grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-2 text-stone-900 sm:grid-cols-[6rem_minmax(0,1fr)_auto] hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-amber-700"
-                      >
-                        {/* 手機上章號自成一行；第二個來源那一行不再空出章號的位置。 */}
-                        <span className={`col-span-2 font-serif text-xl font-bold sm:col-span-1 ${index === 0 ? "" : "hidden sm:block"}`}>
-                          {index === 0 ? `第 ${chapter.chapter} 章` : ""}
-                        </span>
-                        <span className="min-w-0 text-[15px] text-stone-700">
-                          {/* 這一句是某個來源的講道講了什麼；沒選來源時寫出是哪個來源。 */}
-                          {row.page?.title ? (source ? row.page.title : `${row.page.source}：${row.page.title}`) : ""}
-                        </span>
-                        <span className="flex flex-wrap justify-end gap-2">
-                          {index === 0 && chapter.articles.length > 0 && (
-                            <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[13px] font-medium text-amber-900">綜合文章</span>
-                          )}
-                          {/* 沒有逐節聆聽的章不加標籤：「講道列表」什麼也沒告訴讀者（負責人 2026-11-05）。 */}
-                          {row.page && (
-                            <span
-                              className={`rounded-full px-2.5 py-1 text-[13px] ${
-                                row.page.kind === "chapter" ? "bg-stone-900 font-medium text-white" : "border border-stone-300 text-stone-700"
-                              }`}
-                            >
-                              {pageLabel(row.page)}
-                            </span>
-                          )}
-                        </span>
-                      </Link>
-                    ))}
+                    {rows.map((row, index) => {
+                      const unitTitles = row.page?.unit_titles ?? [];
+                      return (
+                        <Link
+                          key={row.key}
+                          href={`/resources/wang-repository/books/${data.slug}/${chapter.chapter}${row.source ? `?source=${encodeURIComponent(row.source)}` : ""}`}
+                          className="grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-5 py-3 text-stone-900 sm:grid-cols-[6rem_minmax(0,1fr)_auto] sm:items-start hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-amber-700"
+                        >
+                          <span className={`font-serif text-xl font-bold ${index === 0 ? "" : "hidden sm:block"}`}>
+                            {index === 0 ? `第 ${chapter.chapter} 章` : ""}
+                          </span>
+                          <div className="col-span-2 row-start-2 min-w-0 text-[15px] text-stone-700 sm:col-span-1 sm:col-start-2 sm:row-start-1">
+                            {unitTitles.length > 1 ? (
+                              <>
+                                <span className="block text-sm font-medium text-stone-600">
+                                  {source ? "" : `${row.page?.source} · `}共 {unitTitles.length} 個主題
+                                </span>
+                                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-sm leading-relaxed text-stone-700">
+                                  {unitTitles.slice(0, 3).map((title, titleIndex) => (
+                                    <li key={titleIndex}>{title}</li>
+                                  ))}
+                                </ul>
+                                {unitTitles.length > 3 && (
+                                  <span className="mt-1 block text-xs text-stone-500">
+                                    …還有 {unitTitles.length - 3} 個主題
+                                  </span>
+                                )}
+                              </>
+                            ) : row.page?.title ? (
+                              source ? row.page.title : `${row.page.source}：${row.page.title}`
+                            ) : (
+                              ""
+                            )}
+                          </div>
+                          <span className="col-start-2 row-start-1 flex flex-wrap justify-end gap-2 sm:col-start-3">
+                            {index === 0 && chapter.articles.length > 0 && (
+                              <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[13px] font-medium text-amber-900">綜合文章</span>
+                            )}
+                            {/* 沒有逐節聆聽的章不加標籤：「講道列表」什麼也沒告訴讀者（負責人 2026-11-05）。 */}
+                            {row.page && (
+                              <span
+                                className={`rounded-full px-2.5 py-1 text-[13px] ${
+                                  row.page.kind === "chapter" ? "bg-stone-900 font-medium text-white" : "border border-stone-300 text-stone-700"
+                                }`}
+                              >
+                                {pageLabel(row.page)}
+                              </span>
+                            )}
+                          </span>
+                        </Link>
+                      );
+                    })}
                   </li>
                 );
               })}
