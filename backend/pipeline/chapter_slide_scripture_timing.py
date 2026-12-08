@@ -92,7 +92,7 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
             # passage instead of flipping to a shorter parallel verse.
             best_overlap = max(_overlap(text, texts[m]) for m in matches[sid])
             if active and (continuing := {a for a in active
-                                          if a in matches[sid]
+                                          if (a in matches[sid] and _overlap(text, texts[a]) >= best_overlap - 0.05)
                                           or (_spoken_coverage(text, texts[a]) >= 0.75
                                               and _overlap(text, texts[a]) >= best_overlap)}):
                 matches[sid] = continuing
@@ -134,6 +134,17 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
     for slug in sorted(pending):
         candidates = [sid for sid in source if answers.get(f"{slug}:{sid}") == "start"]
         if not candidates:
+            # Piecemeal reading across multiple sentences (e.g. Ruxin Romans 8 U18 S0492-S0502
+            # expounding John 5:24 clause by clause with Greek notes): check cumulative overlap.
+            verse_bigrams = _bigrams(texts[slug])
+            matching_sids = [
+                sid for sid, txt in source.items()
+                if len(_bigrams(txt) & verse_bigrams) >= 2
+            ]
+            combined_overlap = _overlap(" ".join(source[sid] for sid in matching_sids), texts[slug]) if matching_sids else 0.0
+            if len(matching_sids) >= 2 and combined_overlap >= 0.25:
+                placements.add((matching_sids[0], slug))
+                continue
             # A cited passage he never reads (U02: 「教訓人又醫治百姓諸般的病症」 borrows 4:23's
             # words to sum up 8–9) is not shown. With `unplaced`, report it instead of
             # rejecting the slides; the eval still checks every reading he does make is shown.
