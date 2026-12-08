@@ -319,3 +319,4 @@ def test_romans_s3_and_ledger_rca_invariants():
     assert "跳过其紧邻的实际结论" in argument.GRAPH_PROMPT
     assert "串连跨章节或跨卷书论证" in argument.GRAPH_PROMPT
     assert "跳过其紧邻的实际结论" in argument.CONNECTION_PROMPT
+    assert "绝不可留成0条连边的孤立分量" in argument.GRAPH_PROMPT

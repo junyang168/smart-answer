@@ -287,6 +287,7 @@ GRAPH_PROMPT = (
     "每个新节点若为claim，其at只引作出这个判断的那一讲；跨讲的支持另建边。"
     "explicit表示教授实际说明此关系，direct_inference表示其所述步骤可直接推出，编辑联系应标editorial。"
     "所有question都填状态，未答的保留未答，不补答案。gaps只列读过原文后仍无法落实的必要承接。"
+    "输出前逐一核对全部Claim与新增节点：凡在原文中承接前文或总括后文（如权威取舍、跨经文互证、因果归结、对比呼应）的节点，绝不可留成0条连边的孤立分量，必须用supports、contextualizes或qualifies连回所承接的前提或总领主张并写清衔接理由；仅在原文确实独立无承接时才可不连。"
     "不要为把图连满而强加关系，不用任何外部资料。"
 )
 # Items he announces and then takes one by one (#921: 太 8:1–17 「三個耶穌治病的插曲」 — only the
