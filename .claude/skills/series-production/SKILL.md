@@ -65,10 +65,20 @@ description: 端到端執行與運維一個講道系列的「論證層 → 逐�
 - **權威設計**：
   - `docs/wang-knowledge-platform/30-authoring/series_approval_to_slides_queue_design.md`
   - `docs/wang-knowledge-platform/30-authoring/series_unit_slides_orchestrator_design.md`
+- **單系列推進紀律（嚴禁搶跑下一個系列）**：
+  - `series_slides_automatic.process_queue()` 預設開啟 `block_on_unresolved=True`：只要前一個系列仍停在 `needs_attention` 或 `stage_blocked`，絕不提前拉起佇列裡的下一個系列，直到當前系列全部單元過關並進預覽（ready for publish）為止。
 - **核准後自動執行**：後端寫入 `slides-orchestrator/queue.json` 並喚醒 `series_slides_automatic`（含 LaunchAgent 恢復排程），以 `unit_mode=True`、`--review-model gemini-4-neon-high` 執行，每通過一單元即刻進預覽區。
 - **常見 RCA 檢查點**：
-  - `needs_attention`：查 `slides-orchestrator/<UNIT>/attempt-N/round1.semantic-eval.json` 與 `calls/*/answer.json`（對照 writer 原始輸出與正規化後差異，確認是 `reads_scripture`、分窗大小或模型本身）。
+  - `needs_attention`：查 `slides-orchestrator/report.md`（自動附帶 Writer vs 正規化經文差異及跨系列台帳升格警示）與 `slides-orchestrator/<UNIT>/attempt-N/round1.semantic-eval.json`、`calls/*/answer.json`。
   - `stage_blocked`：查 `state.json` 裡的 `preview.error`（例如 `script_published`／`script_review` 來源格式或音訊切分）。
+- **偶發 1 輪受控定點修補與跨系列台帳（必記、必對照）**：
+  - 排除系統性缺陷後，對剩餘孤立偶發單元執行上限 **1 輪** 的受控定點修補（保留既有 `attempt-*` 稽核、寫 `slides-repair-r1-receipt.json`、完整獨立重審並即時進預覽）：
+    ```bash
+    backend/.venv/bin/python -m backend.pipeline.series_unit_slides_orchestrator \
+      --series-dir /opt/homebrew/var/www/church/web/data/unit_argument_series/<SERIES> \
+      --repair <UNIT> [UNIT ...] --review-model gemini-4-neon-high
+    ```
+  - 每次 `--repair` 自動追加寫入跨系列台帳 `unit_argument_series/slides_one_off_repair_ledger.jsonl`；後續系列產出 `report.md` 時會自動比對台帳，凡跨 **≥2 個系列** 復現的同類問題立即升格為 **SYSTEMIC CANDIDATE**，必須改程式碼或 prompt＋補回歸測試根治。
 - **重跑方式**：修完系統並 `./scripts/deploy.sh` 後，由 `series_unit_slides_orchestrator` 對未過關單元跑新 `attempt` 並 `do_stage=True`；已過關單元自動跳過。
 - **交接閘門**：全部單元進 `/admin/wang/slide-previews` 後，由負責人抽查並點擊「發布」。
 

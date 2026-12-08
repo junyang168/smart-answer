@@ -452,6 +452,41 @@ def _classify_failure(
     return "needs_rca", findings
 
 
+SLIDES_REPAIR_LEDGER = "slides_one_off_repair_ledger.jsonl"
+REPAIR_RECEIPT_FILENAME = "slides-repair-r1-receipt.json"
+
+
+def _normalize_finding_category(criterion: str) -> str:
+    crit = (criterion or "").strip().lower()
+    if crit.startswith("argument"):
+        return "argument"
+    return crit or "other"
+
+
+def _load_repair_ledger(ledger_path: Path | None) -> list[dict[str, Any]]:
+    if ledger_path is None or not ledger_path.is_file():
+        return []
+    rows: list[dict[str, Any]] = []
+    for line in ledger_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    return rows
+
+
+def _append_repair_ledger(ledger_path: Path, entries: list[dict[str, Any]]) -> None:
+    if not entries:
+        return
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    with ledger_path.open("a", encoding="utf-8") as fh:
+        for entry in entries:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
 def _scripture_normalization_diffs(run_dir: str | None) -> list[str]:
     """Compare raw writer scriptures vs normalized scriptures to surface timing/drop bugs fast."""
     if not run_dir:
@@ -480,8 +515,8 @@ def _scripture_normalization_diffs(run_dir: str | None) -> list[str]:
     return diffs
 
 
-def render_report(state: dict[str, Any]) -> str:
-    """Render deterministic failure/RCA markdown report."""
+def render_report(state: dict[str, Any], *, ledger_path: Path | None = None) -> str:
+    """Render deterministic failure/RCA markdown report with cross-series ledger alerts."""
     lines = [
         f"# 系列單元投影片執行報告：{state['series']}",
         "",
@@ -491,6 +526,7 @@ def render_report(state: dict[str, Any]) -> str:
     passed_units = 0
     issue_rows: list[str] = []
     norm_diffs: list[str] = []
+    current_categories: dict[str, list[str]] = {}
     for uid in sorted(units):
         u = units[uid]
         recs = u.get("recordings") or {}
@@ -505,6 +541,9 @@ def render_report(state: dict[str, Any]) -> str:
             if st == "passed":
                 continue
             findings = r.get("findings") or []
+            for f in findings:
+                cat = _normalize_finding_category(str(f.get("criterion") or ""))
+                current_categories.setdefault(cat, []).append(f"{uid}({f.get('slide', '')})")
             severities = sorted({f.get("severity", "major") for f in findings}) or ["major"]
             gate = r.get("gate") or "semantic_eval"
             verbatim = "；".join(
@@ -539,6 +578,25 @@ def render_report(state: dict[str, Any]) -> str:
             "",
             *norm_diffs,
         ])
+    prior_ledger = _load_repair_ledger(ledger_path)
+    if prior_ledger and current_categories:
+        by_cat: dict[str, set[str]] = {}
+        for row in prior_ledger:
+            s = str(row.get("series") or "")
+            if s and s != state.get("series"):
+                by_cat.setdefault(str(row.get("category") or "other"), set()).add(s)
+        escalations = [
+            f"- **`{cat}`**（跨系列復現：先前已於 {', '.join(sorted(by_cat[cat]))} 定點修補；本系列再見於 {', '.join(sorted(set(hits)))}）→ **升格為 SYSTEMIC ISSUE，須改程式或 prompt 根治**"
+            for cat, hits in sorted(current_categories.items())
+            if cat in by_cat
+        ]
+        if escalations:
+            lines.extend([
+                "",
+                "## 跨系列台帳升格警示（SYSTEMIC CANDIDATE）",
+                "",
+                *escalations,
+            ])
     return "\n".join(lines) + "\n"
 
 
@@ -815,8 +873,9 @@ def orchestrate(
             stage_single_unit(u)
 
     save_state_locked()
+    ledger_path = resolved_data_dir / "unit_argument_series" / SLIDES_REPAIR_LEDGER
     report_path = out_root / "report.md"
-    report_path.write_text(render_report(state), encoding="utf-8")
+    report_path.write_text(render_report(state, ledger_path=ledger_path), encoding="utf-8")
 
     all_ok = all(
         r.get("status") == "passed"
@@ -840,6 +899,149 @@ def orchestrate(
     return (0 if all_ok else 1), summary
 
 
+def repair_unit_once(
+    config: dict[str, Any],
+    unit_id: str,
+    *,
+    run_root: Path | None = None,
+    data_dir: Path | None = None,
+    review_model: str | None = None,
+    run_fn: Any = None,
+    stage_fn: Any = None,
+) -> dict[str, Any]:
+    """Bounded 1-round targeted repair for a single isolated one-off unit + ledger append.
+
+    Fail-closed:
+    - Refuses if `slides-repair-r1-receipt.json` already exists for `unit_id`.
+    - Preserves all prior `attempt-*` directories untouched; writes `attempt-<last+1>`.
+    - Appends repaired findings to `unit_argument_series/slides_one_off_repair_ledger.jsonl`.
+    - Stages immediately into `/admin/wang/slide-previews` if independent eval passes.
+    """
+    resolved_data_dir = Path(data_dir) if data_dir is not None else Path(DATA_BASE_PATH)
+    cfg = {**config, "only_units": [unit_id]}
+    plan = plan_series(cfg, run_root=run_root, data_dir=resolved_data_dir, unit_mode=True)
+    out_root = Path(plan["run_root"])
+    unit_plan = next((u for u in plan["units"] if u["unit_id"] == unit_id), None)
+    if unit_plan is None:
+        raise ValueError(f"Unit {unit_id} not found in series {plan['series']}")
+    rec = unit_plan["recordings"][0]
+    if rec["status"] == "passed":
+        raise ValueError(f"Unit {unit_id} already passed; no repair needed")
+
+    unit_dir = out_root / unit_id
+    receipt_path = unit_dir / REPAIR_RECEIPT_FILENAME
+    if receipt_path.is_file():
+        raise ValueError(f"Unit {unit_id} already used its 1-round bounded repair ({receipt_path})")
+
+    attempts = sorted(
+        (p for p in unit_dir.glob("attempt-*") if p.is_dir() and p.name.split("-", 1)[1].isdigit()),
+        key=lambda p: int(p.name.split("-", 1)[1]),
+    )
+    if not attempts:
+        raise ValueError(f"Unit {unit_id} has no prior attempt-* directory to repair from")
+    prev_dir = attempts[-1]
+    next_idx = int(prev_dir.name.split("-", 1)[1]) + 1
+    next_dir = unit_dir / f"attempt-{next_idx}"
+
+    prev_eval = prev_dir / "round1.semantic-eval.json"
+    findings_before: list[dict[str, Any]] = []
+    if prev_eval.is_file():
+        try:
+            checks = json.loads(prev_eval.read_text(encoding="utf-8")).get("checks") or []
+            findings_before = [c for c in checks if not c.get("passed")]
+        except (OSError, ValueError):
+            findings_before = []
+
+    runner = run_fn or chapter_subunit_slides.run
+    stager = stage_fn or slide_preview.stage
+    prepared = (rec["selection"], rec["context"])
+    res = runner(
+        rec["passage"],
+        rec["source_id"],
+        next_dir,
+        prepared=prepared,
+        revise_from=prev_dir,
+        review_model=review_model or "gemini-4-neon-high",
+        unit_mode=True,
+    )
+    passed = res.get("status") == "passed"
+    now = _now_iso()
+
+    ledger_path = resolved_data_dir / "unit_argument_series" / SLIDES_REPAIR_LEDGER
+    ledger_rows = [
+        {
+            "timestamp": now,
+            "series": plan["series"],
+            "unit_id": unit_id,
+            "slide": f.get("slide") or "",
+            "criterion": f.get("criterion") or "",
+            "category": _normalize_finding_category(str(f.get("criterion") or "")),
+            "evidence": str(f.get("evidence") or "")[:300],
+            "repaired_from": str(prev_dir),
+            "repair_dir": str(next_dir),
+            "passed_after": passed,
+        }
+        for f in (findings_before or [{"slide": "", "criterion": "unknown", "evidence": "manual repair"}])
+    ]
+    _append_repair_ledger(ledger_path, ledger_rows)
+
+    preview_res: dict[str, Any] | None = None
+    if passed:
+        as_ch = unit_plan["as_chapter"] if unit_plan["as_chapter"] != unit_plan["passage"] else None
+        try:
+            preview_res = stager(resolved_data_dir, unit_plan["passage"], unit_id, [next_dir], as_chapter=as_ch)
+        except Exception as exc:  # noqa: BLE001
+            preview_res = {"status": "stage_blocked", "error": str(exc)}
+
+    receipt = {
+        "schema_version": "slides-repair-r1.v1",
+        "timestamp": now,
+        "series": plan["series"],
+        "unit_id": unit_id,
+        "repaired_from": str(prev_dir),
+        "repair_dir": str(next_dir),
+        "findings_before": findings_before,
+        "status_after": "passed" if passed else str(res.get("status") or "unresolved"),
+        "preview": preview_res,
+    }
+    _atomic_write_json(receipt_path, receipt)
+
+    # Refresh state.json & report.md if present
+    state_path = out_root / "state.json"
+    if state_path.is_file():
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        u_entry = state.setdefault("units", {}).setdefault(unit_id, {"passage": unit_plan["passage"], "as_chapter": unit_plan["as_chapter"], "recordings": {}})
+        sid = rec["source_id"]
+        if passed:
+            eval_p = Path(res["receipt"]) if res.get("receipt") else (next_dir / "round1.semantic-eval.json")
+            u_entry["recordings"][sid] = {
+                "status": "passed",
+                "run_dir": str(next_dir),
+                "revised_from": str(prev_dir),
+                "receipt_sha256": chapter_exposition.file_sha256(eval_p) if eval_p.is_file() else None,
+                "unit_argument_sha256": rec["unit_argument_sha256"],
+                "decisions_sha256": rec["decisions_sha256"],
+            }
+            if preview_res is not None:
+                u_entry["preview"] = preview_res
+        else:
+            _, final_findings = _classify_failure(res, next_dir, rec["passage"])
+            u_entry["recordings"][sid] = {
+                "status": "needs_attention",
+                "gate": res.get("status") or "semantic_eval",
+                "run_dir": str(next_dir),
+                "revised_from": str(prev_dir),
+                "findings": final_findings,
+                "unit_argument_sha256": rec["unit_argument_sha256"],
+                "decisions_sha256": rec["decisions_sha256"],
+            }
+        state["updated_at"] = now
+        _atomic_write_json(state_path, state)
+        (out_root / "report.md").write_text(render_report(state, ledger_path=ledger_path), encoding="utf-8")
+
+    return receipt
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Series unit listening slides orchestrator")
     parser.add_argument("--config", type=Path, default=None, help="Path to series slides config JSON")
@@ -848,6 +1050,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data-dir", type=Path, default=None, help="Override DATA_BASE_PATH")
     parser.add_argument("--run", dest="do_run", action="store_true", help="Execute generation/review for pending units")
     parser.add_argument("--stage", dest="do_stage", action="store_true", help="Stage passed units into preview area")
+    parser.add_argument("--repair", nargs="+", metavar="UNIT", default=None, help="Bounded 1-round targeted repair for isolated one-off unit(s) + ledger append")
     parser.add_argument("--workers", type=int, default=1, help=f"Parallel unit workers (1..{MAX_WORKERS})")
     parser.add_argument("--wait-on-quota", action="store_true", help="Sleep until quota reset on rate-limit errors")
     parser.add_argument("--check-db", action="store_true", help="Verify local unit-argument.json matches DB change_set")
@@ -866,6 +1069,19 @@ def main(argv: list[str] | None = None) -> int:
             config = {"series": series_dir.name, "series_dir": str(series_dir)}
     else:
         parser.error("Provide --series-dir or --config")
+    if args.repair:
+        results = [
+            repair_unit_once(
+                config,
+                uid,
+                run_root=args.run_root,
+                data_dir=args.data_dir,
+                review_model=args.review_model,
+            )
+            for uid in args.repair
+        ]
+        print(json.dumps(results, ensure_ascii=False, indent=2))
+        return 0 if all(r.get("status_after") == "passed" for r in results) else 1
     rc, summary = orchestrate(
         config,
         run_root=args.run_root,
