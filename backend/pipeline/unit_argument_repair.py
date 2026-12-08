@@ -127,6 +127,32 @@ REPAIR_PROMPT = (
 ) + unit_arg.SPEAKER_RULE
 
 
+def has_high_severity_issues(fid_summary: dict[str, Any], rt_diff: dict[str, Any]) -> bool:
+    """Return True if any high-severity omission/distortion or stance_inversion remains."""
+    if int(fid_summary.get("total_nodes") or 0) <= 0:
+        return True
+    omissions = (
+        rt_diff.get("core_argument_omissions")
+        if isinstance(rt_diff.get("core_argument_omissions"), list)
+        else rt_diff.get("omissions") or []
+    )
+    distortions = (
+        rt_diff.get("stance_and_logic_distortions")
+        if isinstance(rt_diff.get("stance_and_logic_distortions"), list)
+        else rt_diff.get("distortions") or []
+    )
+    for item in omissions:
+        if isinstance(item, dict) and str(item.get("severity") or "").strip().lower() == "high":
+            return True
+    for item in distortions:
+        if isinstance(item, dict):
+            sev = str(item.get("severity") or "").strip().lower()
+            sub = str(item.get("subtype") or "").strip().lower()
+            if sev == "high" or sub == "stance_inversion":
+                return True
+    return False
+
+
 def _extract_blocking_findings(
     fid_summary: dict[str, Any],
     rt_diff: dict[str, Any],
@@ -580,6 +606,28 @@ def repair_unit_once(
         db_sync = unit_res.get("db_sync") or {}
         db_sync_status = db_sync.get("status")
         post_reasons = list(db_sync.get("reasons") or [])
+
+        # Owner standing policy (#986): after exhausting max_rounds (2) with zero high-severity
+        # issues, auto-load rather than looping endlessly, while still logging to the ledger.
+        if (not post_clean) and auto_load and round_num >= max_rounds:
+            post_fid = json.loads((unit_dir / "fidelity_summary.json").read_text(encoding="utf-8"))
+            post_rt = json.loads((unit_dir / "roundtrip_diff.json").read_text(encoding="utf-8"))
+            if not has_high_severity_issues(post_fid, post_rt):
+                from dotenv import load_dotenv
+                from backend.pipeline import argument_review, unit_argument_load as loader
+
+                load_dotenv(".env")
+                with argument_review.connect() as conn:
+                    loader.load_series(
+                        conn,
+                        series_id,
+                        data_base_dir=data_base_dir,
+                        allow_unapproved=True,
+                        unit_ids=[unit_id],
+                    )
+                    conn.commit()
+                db_sync_status = "loaded_after_max_rounds_no_high"
+                sup.maybe_auto_enqueue_slides(series_id, data_base_dir=data_base_dir)
 
     ledger_entry = {
         "timestamp": repair_receipt["timestamp"],

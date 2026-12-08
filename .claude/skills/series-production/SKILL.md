@@ -55,7 +55,7 @@ description: 端到端執行與運維一個講道系列的「論證層 → 逐�
 - **單系列推進紀律（系統性問題未解前嚴禁搶跑下一個系列）**：
   - 一次只跑 **1 個系列**（`series_batch_runner.py --max-series 1`）。
   - **在當前系列的系統性問題（與上游 ASR 錯字）完全解決前，絕不得啟動下一個系列**。
-  - **一旦所有系統性問題皆已收口、僅剩零星 `one-off` 小瑕疵時，即可啟動下一個系列**；同時對該批 `one-off` 單元提供最多 **2 輪**受控定點修補（`--phase repair`，硬上限 2 輪），2 輪後仍未過的交人工裁決，使系列收口到 **ready for PPT generation**。
+  - **一旦所有系統性問題皆已收口、僅剩零星 `one-off` 小瑕疵時，即可啟動下一個系列**；同時對該批 `one-off` 單元提供最多 **2 輪**受控定點修補（`--phase repair`，硬上限 2 輪）。**2 輪修補後若已無任何 `high` 嚴重問題（且無 `stance_inversion`），直接自動入庫並觸發 PPT 排隊**，避免無休止空轉；若仍殘留 `high` 嚴重問題，則維持 fail-closed 攔截交人工／RCA 處理。
 - **偶發定點修補與跨系列台帳（必記、必對照）**：
   - 排除系統性缺陷後，對剩餘孤立偶發單元執行上限 **2 輪** 的受控定點修補：`backend/.venv/bin/python -m backend.pipeline.series_unit_pipeline --series <SERIES> --phase repair`（每輪自動歸檔 `.repair_r{N}_before/`、寫 `repair-r{N}-receipt.json`、重跑完整獨立審核、全綠才入庫）。
   - 每次定點修補的問題都會自動寫入跨系列台帳 `unit_argument_series/one_off_repair_ledger.jsonl`。**下一個系列跑完做 RCA 時，必須同時檢查此台帳**：凡先前當作「偶發」的問題在跨系列再次出現，立刻升格為 **systemic issue**，透過改 prompt 或改程式碼＋補回歸測試根治。

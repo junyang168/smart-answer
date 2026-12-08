@@ -250,3 +250,24 @@ def test_maybe_auto_enqueue_slides_enqueues_only_when_not_approved_and_ready(tmp
     res2 = sup.maybe_auto_enqueue_slides("s1", data_base_dir=tmp_path)
     assert res2 == {"status": "already_queued"}
     assert len(calls) == 1
+
+
+def test_has_high_severity_issues_gates_post_r2_auto_load():
+    ok_fid = {"total_nodes": 10, "faithful": 9, "changed": 1, "added": 0, "findings": [{"id": "C1"}]}
+    med_rt = {
+        "core_argument_omissions": [{"severity": "medium", "category": "missing_logical_bridge"}],
+        "stance_and_logic_distortions": [{"severity": "medium", "subtype": "miswired_support"}],
+    }
+    assert repair.has_high_severity_issues(ok_fid, med_rt) is False
+
+    high_rt = {
+        "core_argument_omissions": [{"severity": "high", "category": "missing_premise"}],
+        "stance_and_logic_distortions": [],
+    }
+    assert repair.has_high_severity_issues(ok_fid, high_rt) is True
+
+    inv_rt = {
+        "core_argument_omissions": [],
+        "stance_and_logic_distortions": [{"severity": "medium", "subtype": "stance_inversion"}],
+    }
+    assert repair.has_high_severity_issues(ok_fid, inv_rt) is True
