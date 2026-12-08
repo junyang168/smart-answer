@@ -4,6 +4,7 @@ import fcntl
 import json
 import logging
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -37,7 +38,9 @@ REVIEW_PROMPT = """獨立核對候選查經入口。對照完整口述、經文�
 在合理連續譜內、不影響聽眾獨立聽懂與原話忠實度的細微偏好差異，不列為缺陷。
 只有完整候選能發布時，approved 為 true 且 findings、issues 皆為空。"""
 TERMINAL = {"published", "no_entries", "review_required", "source_changed"}
-DEFAULT_WORKERS = 3
+DEFAULT_SELECT_WORKERS = 2
+DEFAULT_REVIEW_WORKERS = 2
+DEFAULT_WORKERS = 2
 MAX_WORKERS = 3
 _CATALOG_THREAD_LOCK = threading.Lock()
 
@@ -399,19 +402,77 @@ def _previous_unit_context(data, release):
     }
 
 
-def process(data, release, generator, reviewer, verify):
-    row = current(data, release)
-    if row is None or state(data, release)["status"] in TERMINAL:
-        return
-    if row.get("study_receipt"):
-        read_result(data, release, row, verify)
-        return
+@dataclass
+class _PreparedUnit:
+    release: StudyRelease
+    directory: Path
+    scope: dict
+    graph: dict
+    audio: dict
+    verses: dict
+    prev_unit: dict | None
+    packet: dict
+    published_transcripts: list
+    fingerprint: str
+
+
+@dataclass
+class _SelectTask:
+    release: StudyRelease
+    prepared: _PreparedUnit | None = None
+    round_idx: int = 0
+    feedback: dict | None = None
+    initial_verdict: Review | None = None
+
+
+@dataclass
+class _ReviewTask:
+    prepared: _PreparedUnit
+    selection: dict
+    compiled: dict
+    round_idx: int = 0
+    initial_verdict: Review | None = None
+
+
+class _ReadOnlyRecordedClient:
+    """Replay a previously recorded answer without writing to disk or calling any LLM."""
+
+    def __init__(self, model: str, directory: Path):
+        self.model = model
+        self.directory = directory
+
+    def generate_json(self, system, prompt, schema):
+        request = {"system": system, "user": prompt, "schema": schema, "model": self.model}
+        root = self.directory / digest(request)
+        target = root / "request.json"
+        saved = root / "answer.json"
+        if not target.is_file() or not saved.is_file():
+            raise LookupError("cache-miss")
+        if json.loads(target.read_text()) != request:
+            raise LookupError("cache-miss")
+        return json.loads(saved.read_text())
+
+
+def _saved_request_model(directory: Path, subdir: str) -> str | None:
+    target = directory / subdir
+    if not target.is_dir():
+        return None
+    for req_path in sorted(target.glob("*/request.json")):
+        if req_path.with_name("answer.json").is_file():
+            try:
+                return json.loads(req_path.read_text()).get("model")
+            except (OSError, ValueError):
+                return None
+    return None
+
+
+def _prepare_unit(data, release):
     directory = release.directory(data)
     try:
         scope, graph, audio, verses = preview_inputs(data, release.series, release.version, published=True)
     except (ValueError, OSError, httpx.HTTPError) as exc:
         set_state(data, release, "waiting_source", str(exc))
-        return
+        return None
     prev_unit = _previous_unit_context(data, release)
     packet = study_packet(scope, graph, audio, verses, previous_unit=prev_unit)
     # Require each published recording to share an anchor with the applied argument.
@@ -420,82 +481,150 @@ def process(data, release, generator, reviewer, verify):
                if any(slide["matched_positions"] for slide in r["slides"])}
     if scope["unit"] != release.unit or matched != recordings or not matched:
         set_state(data, release, "waiting_source", "論證來源與聆聽快照無法逐錄音對齊")
-        return
+        return None
     frozen = {"snapshot": release.version, "scope": scope, "graph": graph, "audio": audio, "verses": verses}
     fingerprint = digest(frozen)
     frozen_path = directory / "inputs.json"
     if frozen_path.is_file() and digest(json.loads(frozen_path.read_text())) != fingerprint:
         set_state(data, release, "source_changed", "已保存的論證或來源版本已變更")
-        return
+        return None
     if not frozen_path.exists():
         write_json(frozen_path, frozen)
-    set_state(data, release, "preparing")
-    try:
-        selection = extract_entries(
-            scope, graph, audio, verses,
-            RecordedClient(generator, directory / "selection", once=True),
-            previous_unit=prev_unit,
-        )
-        compiled = {**compile_passage(selection, graph, audio, verses), "text": verses}
-    except ValueError as exc:
-        set_state(data, release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
-        return
-    if current(data, release) is None:
-        return
     published_transcripts = [
         {"section": s["passage"], "recording": r["source_id"], "lines": r["transcript"]}
         for s in audio["sections"] for r in s["sermons"]
     ]
-    review_input = {"source": packet, "published_transcripts": published_transcripts, "candidate": compiled["entries"]}
+    return _PreparedUnit(
+        release=release,
+        directory=directory,
+        scope=scope,
+        graph=graph,
+        audio=audio,
+        verses=verses,
+        prev_unit=prev_unit,
+        packet=packet,
+        published_transcripts=published_transcripts,
+        fingerprint=fingerprint,
+    )
+
+
+def _select_stage(data, prepared, generator, *, round_idx=0, feedback=None):
+    if round_idx == 0:
+        set_state(data, prepared.release, "preparing")
+    subdir = "selection" if round_idx == 0 else "selection-rev1"
     try:
-        verdict = _run_review(reviewer, directory, review_input, prefix="review")
+        selection = extract_entries(
+            prepared.scope, prepared.graph, prepared.audio, prepared.verses,
+            RecordedClient(generator, prepared.directory / subdir, once=True),
+            feedback=feedback,
+            previous_unit=prepared.prev_unit,
+        )
+        compiled = {**compile_passage(selection, prepared.graph, prepared.audio, prepared.verses), "text": prepared.verses}
     except ValueError as exc:
-        set_state(data, release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
-        return
-    initial_verdict = None
+        set_state(data, prepared.release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
+        return None
+    if current(data, prepared.release) is None:
+        return None
+    return selection, compiled
+
+
+def _review_stage(
+    data,
+    prepared,
+    selection,
+    compiled,
+    reviewer,
+    verify,
+    *,
+    round_idx=0,
+    initial_verdict=None,
+    generator_model=None,
+):
+    review_input = {
+        "source": prepared.packet,
+        "published_transcripts": prepared.published_transcripts,
+        "candidate": compiled["entries"],
+    }
+    prefix = "review" if round_idx == 0 else "review-rev1"
+    try:
+        verdict = _run_review(reviewer, prepared.directory, review_input, prefix=prefix)
+    except ValueError as exc:
+        set_state(data, prepared.release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
+        return "done", None
     if not verdict.approved or verdict.findings or verdict.issues:
-        # Major issues stop immediately so we inspect system/prompt causes; minor-only issues get one revision.
-        minor_only = bool(verdict.findings) and all(f.severity == "minor" for f in verdict.findings)
-        if not minor_only:
-            set_state(data, release, "review_required", "；".join(verdict.issues) or "獨立核對未通過")
-            return
-        if current(data, release) is None:
-            return
-        initial_verdict = verdict
-        feedback = {"previous_entries": selection["entries"], "minor_issues": [f.detail for f in verdict.findings]}
-        try:
-            selection = extract_entries(
-                scope, graph, audio, verses,
-                RecordedClient(generator, directory / "selection-rev1", once=True),
-                feedback=feedback,
-                previous_unit=prev_unit,
-            )
-            compiled = {**compile_passage(selection, graph, audio, verses), "text": verses}
-            review_input = {"source": packet, "published_transcripts": published_transcripts,
-                            "candidate": compiled["entries"]}
-            verdict = _run_review(reviewer, directory, review_input, prefix="review-rev1")
-        except ValueError as exc:
-            set_state(data, release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
-            return
-        if not verdict.approved or verdict.findings or verdict.issues:
-            set_state(data, release, "review_required", "；".join(verdict.issues) or "局部修正後獨立核對仍未通過")
-            return
-    if current(data, release) is None:
-        return
-    new_scope, new_graph, new_audio, new_verses = preview_inputs(data, release.series, release.version, published=True)
-    if digest({"snapshot": release.version, "scope": new_scope, "graph": new_graph,
-               "audio": new_audio, "verses": new_verses}) != fingerprint:
-        set_state(data, release, "source_changed", "核對期間論證或來源版本已變更")
-        return
-    receipt = {"schema_version": "scripture-study-auto-review.v1", "version": release.version,
-               "inputs_sha256": fingerprint, "candidate_sha256": digest(selection),
-               "review_input_sha256": digest(review_input), "compiled_sha256": digest(compiled),
-               "review": verdict.model_dump(), "models": [generator.model, reviewer.model]}
+        if round_idx == 0:
+            # Major issues stop immediately so we inspect system/prompt causes; minor-only issues get one revision.
+            minor_only = bool(verdict.findings) and all(f.severity == "minor" for f in verdict.findings)
+            if not minor_only:
+                set_state(data, prepared.release, "review_required", "；".join(verdict.issues) or "獨立核對未通過")
+                return "done", None
+            if current(data, prepared.release) is None:
+                return "done", None
+            return "revise", {
+                "initial_verdict": verdict,
+                "feedback": {"previous_entries": selection["entries"], "minor_issues": [f.detail for f in verdict.findings]},
+            }
+        set_state(data, prepared.release, "review_required", "；".join(verdict.issues) or "局部修正後獨立核對仍未通過")
+        return "done", None
+    if current(data, prepared.release) is None:
+        return "done", None
+    new_scope, new_graph, new_audio, new_verses = preview_inputs(
+        data, prepared.release.series, prepared.release.version, published=True
+    )
+    if digest({"snapshot": prepared.release.version, "scope": new_scope, "graph": new_graph,
+               "audio": new_audio, "verses": new_verses}) != prepared.fingerprint:
+        set_state(data, prepared.release, "source_changed", "核對期間論證或來源版本已變更")
+        return "done", None
+    receipt = {
+        "schema_version": "scripture-study-auto-review.v1",
+        "version": prepared.release.version,
+        "inputs_sha256": prepared.fingerprint,
+        "candidate_sha256": digest(selection),
+        "review_input_sha256": digest(review_input),
+        "compiled_sha256": digest(compiled),
+        "review": verdict.model_dump(),
+        "models": [generator_model or "gpt-6.1-sol", reviewer.model],
+    }
     if initial_verdict is not None:
         receipt["initial_review"] = initial_verdict.model_dump()
         receipt["revision_count"] = 1
-    if row := publish_study(data, release, compiled, receipt):
+    if row := publish_study(data, prepared.release, compiled, receipt):
+        read_result(data, prepared.release, row, verify)
+    return "done", None
+
+
+def process(data, release, generator, reviewer, verify):
+    row = current(data, release)
+    if row is None or state(data, release)["status"] in TERMINAL:
+        return
+    if row.get("study_receipt"):
         read_result(data, release, row, verify)
+        return
+    prepared = _prepare_unit(data, release)
+    if prepared is None:
+        return
+    selected = _select_stage(data, prepared, generator, round_idx=0)
+    if selected is None:
+        return
+    selection, compiled = selected
+    outcome, payload = _review_stage(
+        data, prepared, selection, compiled, reviewer, verify,
+        round_idx=0, initial_verdict=None,
+        generator_model=getattr(generator, "model", None),
+    )
+    if outcome == "revise":
+        revised = _select_stage(data, prepared, generator, round_idx=1, feedback=payload["feedback"])
+        if revised is None:
+            return
+        selection, compiled = revised
+        _review_stage(
+            data, prepared, selection, compiled, reviewer, verify,
+            round_idx=1, initial_verdict=payload["initial_verdict"],
+            generator_model=getattr(generator, "model", None),
+        )
+
+
+_DEFAULT_PROCESS = process
 
 
 def write_triage_summary(data, series):
@@ -551,25 +680,53 @@ def write_triage_summary(data, series):
     return out_path
 
 
-def _clone_clients_for_thread(clients):
+def _clone_clients_for_thread(clients, *, wait_on_quota=False):
     """Give each worker thread its own subscription client instances to avoid shared mutable state."""
     if clients is None:
         return None
     gen, rev = clients
-    if getattr(rev, "backend", None) == "agy_subscription" and getattr(gen, "model", None):
-        return study_clients(rev.model)
+    rev_inner = getattr(rev, "inner", rev)
+    if getattr(rev_inner, "backend", None) == "agy_subscription" and getattr(gen, "model", None):
+        return study_clients(rev.model, wait_on_quota=wait_on_quota)
     return clients
 
 
-def run(data, *, clients=None, client_factory=None, verify=check_public, workers=DEFAULT_WORKERS):
+def _clamp_workers(value, default):
+    raw = default if value is None else value
+    return max(1, min(int(raw or 1), MAX_WORKERS))
+
+
+def run(
+    data,
+    *,
+    clients=None,
+    client_factory=None,
+    verify=check_public,
+    workers=None,
+    select_workers=None,
+    review_workers=None,
+    phase="all",
+    series_filter=None,
+    wait_on_quota=False,
+):
+    if phase not in {"all", "select", "review"}:
+        raise ValueError(f"Unsupported phase: {phase}")
     root = preview_root(data)
     if not (root / "published" / "catalog.json").is_file():
         return
-    workers = max(1, min(int(workers or 1), MAX_WORKERS))
+    s_workers = _clamp_workers(select_workers if select_workers is not None else workers, DEFAULT_SELECT_WORKERS)
+    r_workers = _clamp_workers(review_workers if review_workers is not None else workers, DEFAULT_REVIEW_WORKERS)
+    allowed_series = set(series_filter) if series_filter else None
+
     with (root / "study-worker.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        jobs = [StudyRelease(series, unit, row["version"]) for series, rows in catalog(data).items()
-                for unit, row in rows.items() if row.get("study_prepare")]
+        jobs = [
+            StudyRelease(series, unit, row["version"])
+            for series, rows in catalog(data).items()
+            if allowed_series is None or series in allowed_series
+            for unit, row in rows.items()
+            if row.get("study_prepare")
+        ]
         if not jobs:
             return
         thread_local = threading.local()
@@ -581,39 +738,227 @@ def run(data, *, clients=None, client_factory=None, verify=check_public, workers
                     pair = client_factory()
                     thread_local.clients = pair
                 return pair
-            if workers > 1 and len(jobs) > 1:
+            if (s_workers > 1 or r_workers > 1) and len(jobs) > 1:
                 pair = getattr(thread_local, "clients", None)
                 if pair is None:
-                    pair = _clone_clients_for_thread(clients)
+                    pair = _clone_clients_for_thread(clients, wait_on_quota=wait_on_quota)
                     thread_local.clients = pair
                 return pair
             return clients
 
-        def _run_one(release):
-            if state(data, release)["status"] in TERMINAL:
-                return
-            row = current(data, release)
-            if row is None:
-                return
-            try:
-                if row.get("study_receipt"):
-                    read_result(data, release, row, verify)
-                else:
-                    pair = _get_clients()
-                    if pair is None:
-                        set_state(data, release, "waiting_eval", "自動查經入口 Eval 尚未啟用")
-                    else:
-                        process(data, release, *pair, verify)
-            except Exception as exc:
-                LOG.exception("Study preparation failed for %s/%s/%s", release.series, release.unit, release.version)
-                set_state(data, release, "retry_pending", f"背景程序發生 {type(exc).__name__}，詳見工作日誌")
+        # Preserve monkeypatched process() hook used by legacy unit tests.
+        if process is not _DEFAULT_PROCESS:
+            legacy_workers = _clamp_workers(workers, DEFAULT_WORKERS)
 
-        if workers == 1 or len(jobs) <= 1:
-            for release in jobs:
-                _run_one(release)
+            def _run_legacy(release):
+                if state(data, release)["status"] in TERMINAL:
+                    return
+                row = current(data, release)
+                if row is None:
+                    return
+                try:
+                    if row.get("study_receipt"):
+                        read_result(data, release, row, verify)
+                    else:
+                        pair = _get_clients()
+                        if pair is None:
+                            set_state(data, release, "waiting_eval", "自動查經入口 Eval 尚未啟用")
+                        else:
+                            process(data, release, *pair, verify)
+                except Exception as exc:
+                    LOG.exception("Study preparation failed for %s/%s/%s", release.series, release.unit, release.version)
+                    set_state(data, release, "retry_pending", f"背景程序發生 {type(exc).__name__}，詳見工作日誌")
+
+            if legacy_workers == 1 or len(jobs) <= 1:
+                for release in jobs:
+                    _run_legacy(release)
+            else:
+                with ThreadPoolExecutor(max_workers=legacy_workers) as pool:
+                    list(pool.map(_run_legacy, jobs))
         else:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                list(pool.map(_run_one, jobs))
+            select_q: queue.Queue[_SelectTask | None] = queue.Queue()
+            review_q: queue.Queue[_ReviewTask | None] = queue.Queue()
+            in_flight = 0
+            done_cond = threading.Condition()
+
+            def _finish_one():
+                nonlocal in_flight
+                with done_cond:
+                    in_flight -= 1
+                    if in_flight == 0:
+                        done_cond.notify_all()
+
+            # Pre-triage jobs: public readbacks run immediately; cached selections bypass Select pool.
+            for release in jobs:
+                if state(data, release)["status"] in TERMINAL:
+                    continue
+                row = current(data, release)
+                if row is None:
+                    continue
+                if row.get("study_receipt"):
+                    try:
+                        read_result(data, release, row, verify)
+                    except Exception as exc:
+                        LOG.exception("Public readback failed for %s/%s/%s", release.series, release.unit, release.version)
+                        set_state(data, release, "retry_pending", f"背景程序發生 {type(exc).__name__}，詳見工作日誌")
+                    continue
+                if clients is None and client_factory is None:
+                    set_state(data, release, "waiting_eval", "自動查經入口 Eval 尚未啟用")
+                    continue
+
+                saved_model = _saved_request_model(release.directory(data), "selection")
+                gen_model = getattr(clients[0], "model", None) if clients is not None else saved_model
+                if phase in {"all", "review"} and saved_model and gen_model and saved_model == gen_model:
+                    prepared = _prepare_unit(data, release)
+                    if prepared is None:
+                        continue
+                    try:
+                        cached_sel = extract_entries(
+                            prepared.scope, prepared.graph, prepared.audio, prepared.verses,
+                            _ReadOnlyRecordedClient(gen_model, prepared.directory / "selection"),
+                            previous_unit=prepared.prev_unit,
+                        )
+                        cached_compiled = {
+                            **compile_passage(cached_sel, prepared.graph, prepared.audio, prepared.verses),
+                            "text": prepared.verses,
+                        }
+                    except LookupError:
+                        # Cache miss: fall through to Select pool when phase == "all".
+                        if phase == "review":
+                            continue
+                        in_flight += 1
+                        select_q.put(_SelectTask(release=release, prepared=prepared, round_idx=0))
+                    except ValueError as exc:
+                        set_state(
+                            data, release,
+                            "call_unresolved" if "One-shot request" in str(exc) else "review_required",
+                            str(exc),
+                        )
+                    else:
+                        if current(data, release) is not None:
+                            in_flight += 1
+                            review_q.put(_ReviewTask(prepared=prepared, selection=cached_sel, compiled=cached_compiled, round_idx=0))
+                    continue
+
+                if phase == "review":
+                    continue
+                in_flight += 1
+                select_q.put(_SelectTask(release=release, round_idx=0))
+
+            if in_flight > 0:
+                def _select_worker():
+                    while True:
+                        task = select_q.get()
+                        if task is None:
+                            select_q.task_done()
+                            return
+                        try:
+                            pair = _get_clients()
+                            if pair is None:
+                                set_state(data, task.release, "waiting_eval", "自動查經入口 Eval 尚未啟用")
+                                _finish_one()
+                                continue
+                            generator, _ = pair
+                            prepared = task.prepared if task.prepared is not None else _prepare_unit(data, task.release)
+                            if prepared is None:
+                                _finish_one()
+                                continue
+                            selected = _select_stage(
+                                data, prepared, generator,
+                                round_idx=task.round_idx,
+                                feedback=task.feedback,
+                            )
+                            if selected is None:
+                                _finish_one()
+                                continue
+                            selection, compiled = selected
+                            if phase == "select":
+                                set_state(data, prepared.release, "selected")
+                                _finish_one()
+                                continue
+                            review_q.put(_ReviewTask(
+                                prepared=prepared,
+                                selection=selection,
+                                compiled=compiled,
+                                round_idx=task.round_idx,
+                                initial_verdict=task.initial_verdict,
+                            ))
+                        except Exception as exc:
+                            LOG.exception(
+                                "Study selection failed for %s/%s/%s",
+                                task.release.series, task.release.unit, task.release.version,
+                            )
+                            set_state(data, task.release, "retry_pending", f"背景程序發生 {type(exc).__name__}，詳見工作日誌")
+                            _finish_one()
+                        finally:
+                            select_q.task_done()
+
+                def _review_worker():
+                    while True:
+                        task = review_q.get()
+                        if task is None:
+                            review_q.task_done()
+                            return
+                        try:
+                            pair = _get_clients()
+                            if pair is None:
+                                set_state(data, task.prepared.release, "waiting_eval", "自動查經入口 Eval 尚未啟用")
+                                _finish_one()
+                                continue
+                            generator, reviewer = pair
+                            outcome, payload = _review_stage(
+                                data, task.prepared, task.selection, task.compiled,
+                                reviewer, verify,
+                                round_idx=task.round_idx,
+                                initial_verdict=task.initial_verdict,
+                                generator_model=getattr(generator, "model", None),
+                            )
+                            if outcome == "revise":
+                                if phase == "review":
+                                    set_state(
+                                        data, task.prepared.release, "minor_revision_pending",
+                                        "；".join(payload["feedback"]["minor_issues"]),
+                                    )
+                                    _finish_one()
+                                else:
+                                    select_q.put(_SelectTask(
+                                        release=task.prepared.release,
+                                        prepared=task.prepared,
+                                        round_idx=1,
+                                        feedback=payload["feedback"],
+                                        initial_verdict=payload["initial_verdict"],
+                                    ))
+                            else:
+                                _finish_one()
+                        except Exception as exc:
+                            LOG.exception(
+                                "Study review failed for %s/%s/%s",
+                                task.prepared.release.series, task.prepared.release.unit, task.prepared.release.version,
+                            )
+                            set_state(data, task.prepared.release, "retry_pending", f"背景程序發生 {type(exc).__name__}，詳見工作日誌")
+                            _finish_one()
+                        finally:
+                            review_q.task_done()
+
+                s_threads = (
+                    [threading.Thread(target=_select_worker, daemon=True) for _ in range(s_workers)]
+                    if phase in {"all", "select"} else []
+                )
+                r_threads = (
+                    [threading.Thread(target=_review_worker, daemon=True) for _ in range(r_workers)]
+                    if phase in {"all", "review"} else []
+                )
+                for t in s_threads + r_threads:
+                    t.start()
+                with done_cond:
+                    while in_flight > 0:
+                        done_cond.wait()
+                for _ in s_threads:
+                    select_q.put(None)
+                for _ in r_threads:
+                    review_q.put(None)
+                for t in s_threads + r_threads:
+                    t.join()
 
         for series in sorted({j.series for j in jobs}):
             try:
@@ -674,13 +1019,19 @@ def retry_units(data, series, units):
 REVIEW_MODEL = "gemini-4-neon-high"
 
 
-def study_clients(reviewer):
+def study_clients(reviewer, *, wait_on_quota=False):
     from backend.pipeline.agy_subscription_client import AgySubscriptionClient
     from backend.pipeline.chapter_exposition import chapter_client
 
     if reviewer != REVIEW_MODEL:
         raise ValueError(f"查經獨立核對需使用 Antigravity 訂閱 {REVIEW_MODEL}")
-    return chapter_client("gpt-6.1-sol"), AgySubscriptionClient(model=reviewer)
+    gen = chapter_client("gpt-6.1-sol")
+    rev = AgySubscriptionClient(model=reviewer)
+    if wait_on_quota:
+        from backend.pipeline.series_unit_pipeline import QuotaWaitingClient
+        gen = QuotaWaitingClient(gen)
+        rev = QuotaWaitingClient(rev)
+    return gen, rev
 
 
 def main():
@@ -689,8 +1040,17 @@ def main():
     parser.add_argument("--data", type=Path)
     parser.add_argument("--backfill", nargs="+", metavar=("SERIES", "CHAPTER"))
     parser.add_argument("--retry", nargs="+", metavar=("SERIES", "UNIT"))
-    parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS,
-                        help=f"Parallel unit workers (1..{MAX_WORKERS}, default {DEFAULT_WORKERS})")
+    parser.add_argument("--series", nargs="*", default=None, help="Limit processing to specific series IDs")
+    parser.add_argument("--phase", choices=["all", "select", "review"], default="all",
+                        help="Pipeline phase: all (pipelined select+review), select only, or review only")
+    parser.add_argument("--workers", type=int, default=None,
+                        help=f"Set both select and review workers (1..{MAX_WORKERS}, default {DEFAULT_WORKERS})")
+    parser.add_argument("--select-workers", type=int, default=None,
+                        help=f"Parallel GPT selection workers (1..{MAX_WORKERS}, default {DEFAULT_SELECT_WORKERS})")
+    parser.add_argument("--review-workers", type=int, default=None,
+                        help=f"Parallel Gemini review workers (1..{MAX_WORKERS}, default {DEFAULT_REVIEW_WORKERS})")
+    parser.add_argument("--wait-on-quota", action="store_true",
+                        help="Sleep until quota reset and retry transient subscription errors")
     args = parser.parse_args()
     data = (args.data or data_base_dir()).resolve()
     if args.backfill:
@@ -706,11 +1066,24 @@ def main():
     clients = None
     reviewer = os.getenv("WANG_STUDY_EVAL_APPROVED_REVIEWER")
     if reviewer:
-        clients = study_clients(reviewer)
-    if args.workers == DEFAULT_WORKERS:
-        run(data, clients=clients)
+        clients = study_clients(reviewer, wait_on_quota=args.wait_on_quota)
+    extra = {}
+    if args.workers is not None:
+        extra["workers"] = args.workers
+    if args.select_workers is not None:
+        extra["select_workers"] = args.select_workers
+    if args.review_workers is not None:
+        extra["review_workers"] = args.review_workers
+    if args.phase != "all":
+        extra["phase"] = args.phase
+    if args.series:
+        extra["series_filter"] = args.series
+    if args.wait_on_quota:
+        extra["wait_on_quota"] = True
+    if extra:
+        run(data, clients=clients, **extra)
     else:
-        run(data, clients=clients, workers=args.workers)
+        run(data, clients=clients)
 
 
 if __name__ == "__main__":

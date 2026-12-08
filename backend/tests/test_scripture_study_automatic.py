@@ -416,3 +416,164 @@ def test_process_passes_previous_unit_context_to_generator_and_reviewer(release_
     assert models[0].calls[0]["previous_unit"]["unit"] == "U18"
     assert models[0].calls[0]["previous_unit"]["passage"] == "太19"
     assert models[1].calls[0]["source"]["previous_unit"]["unit"] == "U18"
+
+
+def test_pipelined_review_starts_before_all_selections_finish(release_case, monkeypatch):
+    """Concurrency proof: U18 enters Review while U19 is still blocked in Select."""
+    import threading
+
+    data, versions, _ = release_case
+    monkeypatch.setattr(study, "wake", lambda *_: None)
+    listening.publish_request(data, request(versions, "U18", "U19"), apply=True)
+
+    u18_review_started = threading.Event()
+    events: list[str] = []
+    lock = threading.Lock()
+
+    class PipelinedGen:
+        model = "gpt"
+
+        def generate_json(self, system, payload, schema):
+            doc = json.loads(payload)
+            unit = doc["sections"][0]["passage"].rsplit("-", 1)[-1]
+            with lock:
+                events.append(f"select_start:{unit}")
+            if unit == "U19":
+                assert u18_review_started.wait(timeout=5.0), "Review did not overlap with Select"
+            chapter = 19 if unit == "U18" else 20
+            last = 30 if unit == "U18" else 34
+            verse = 13 if unit == "U18" else 25
+            with lock:
+                events.append(f"select_done:{unit}")
+            return {"entries": [{
+                "id": f"topic-{unit}", "title": f"題-{unit}", "intro": "",
+                "verses": [verse, verse], "nodes": ["C1"], "positions": [1, 1],
+                "section": f"mat-{chapter}-1-{last}-series-{unit}", "extension_of": "",
+            }]}
+
+    class PipelinedRev:
+        model = "neon"
+
+        def generate_json(self, system, payload, schema):
+            doc = json.loads(payload)
+            unit = doc["source"]["sections"][0]["passage"].rsplit("-", 1)[-1]
+            with lock:
+                events.append(f"review_start:{unit}")
+            if unit == "U18":
+                u18_review_started.set()
+            return {"approved": True, "findings": [], "issues": []}
+
+    study.run(
+        data,
+        clients=(PipelinedGen(), PipelinedRev()),
+        verify=lambda *_: None,
+        select_workers=2,
+        review_workers=2,
+    )
+    assert u18_review_started.is_set()
+    assert events.index("review_start:U18") < events.index("select_done:U19")
+    for unit in ("U18", "U19"):
+        assert study.state(data, study.StudyRelease("series", unit, versions[unit]))["status"] == "published"
+
+
+def test_pipelined_minor_revision_loops_back_without_deadlock(release_case, monkeypatch):
+    """Multi-unit pipelined run where U18 loops review->select-rev1->review-rev1 while U19 passes directly."""
+    import threading
+
+    data, versions, _ = release_case
+    monkeypatch.setattr(study, "wake", lambda *_: None)
+    listening.publish_request(data, request(versions, "U18", "U19"), apply=True)
+
+    lock = threading.Lock()
+    gen_counts = {"U18": 0, "U19": 0}
+    rev_counts = {"U18": 0, "U19": 0}
+
+    class LoopGen:
+        model = "gpt"
+
+        def generate_json(self, system, payload, schema):
+            doc = json.loads(payload)
+            unit = doc["sections"][0]["passage"].rsplit("-", 1)[-1]
+            with lock:
+                gen_counts[unit] += 1
+                idx = gen_counts[unit]
+            chapter = 19 if unit == "U18" else 20
+            last = 30 if unit == "U18" else 34
+            verse = 13 if unit == "U18" else 25
+            title = "修正後標題" if idx > 1 else f"初版-{unit}"
+            return {"entries": [{
+                "id": f"topic-{unit}", "title": title, "intro": "",
+                "verses": [verse, verse], "nodes": ["C1"], "positions": [1, 1],
+                "section": f"mat-{chapter}-1-{last}-series-{unit}", "extension_of": "",
+            }]}
+
+    class LoopRev:
+        model = "neon"
+
+        def generate_json(self, system, payload, schema):
+            doc = json.loads(payload)
+            unit = doc["source"]["sections"][0]["passage"].rsplit("-", 1)[-1]
+            with lock:
+                rev_counts[unit] += 1
+                idx = rev_counts[unit]
+            if unit == "U18" and idx == 1:
+                return {"approved": False, "findings": [{"severity": "minor", "detail": "標題局部微調"}], "issues": []}
+            return {"approved": True, "findings": [], "issues": []}
+
+    study.run(
+        data,
+        clients=(LoopGen(), LoopRev()),
+        verify=lambda *_: None,
+        select_workers=2,
+        review_workers=2,
+    )
+    assert gen_counts == {"U18": 2, "U19": 1}
+    assert rev_counts == {"U18": 2, "U19": 1}
+    assert study.state(data, study.StudyRelease("series", "U18", versions["U18"]))["status"] == "published"
+    assert study.state(data, study.StudyRelease("series", "U19", versions["U19"]))["status"] == "published"
+
+
+def test_phase_select_then_phase_review_replays_without_recalling_generator(release_case, monkeypatch):
+    data, versions, _ = release_case
+    monkeypatch.setattr(study, "wake", lambda *_: None)
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    gen, rev = pair(19, "U18", 30, 13)
+    release = study.StudyRelease("series", "U18", versions["U18"])
+
+    study.run(data, clients=(gen, rev), verify=lambda *_: None, phase="select")
+    assert [len(gen.calls), len(rev.calls)] == [1, 0]
+    assert study.state(data, release)["status"] == "selected"
+
+    study.run(data, clients=(gen, rev), verify=lambda *_: None, phase="review")
+    assert [len(gen.calls), len(rev.calls)] == [1, 1]
+    assert study.state(data, release)["status"] == "published"
+
+
+def test_series_filter_limits_execution_to_selected_series(release_case, monkeypatch):
+    data, versions, _ = release_case
+    monkeypatch.setattr(study, "wake", lambda *_: None)
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    gen, rev = pair(19, "U18", 30, 13)
+    release = study.StudyRelease("series", "U18", versions["U18"])
+
+    study.run(data, clients=(gen, rev), verify=lambda *_: None, series_filter=["other-series"])
+    assert [len(gen.calls), len(rev.calls)] == [0, 0]
+    assert study.state(data, release)["status"] == "queued"
+
+    study.run(data, clients=(gen, rev), verify=lambda *_: None, series_filter=["series"])
+    assert [len(gen.calls), len(rev.calls)] == [1, 1]
+    assert study.state(data, release)["status"] == "published"
+
+
+def test_study_clients_wait_on_quota_wraps_both_clients(monkeypatch):
+    from backend.pipeline.series_unit_pipeline import QuotaWaitingClient
+
+    gen, rev = study.study_clients(study.REVIEW_MODEL, wait_on_quota=True)
+    assert isinstance(gen, QuotaWaitingClient)
+    assert isinstance(rev, QuotaWaitingClient)
+    assert gen.model == "gpt-6.1-sol"
+    assert rev.model == study.REVIEW_MODEL
+    cloned_gen, cloned_rev = study._clone_clients_for_thread((gen, rev), wait_on_quota=True)
+    assert isinstance(cloned_gen, QuotaWaitingClient)
+    assert isinstance(cloned_rev, QuotaWaitingClient)
+    assert cloned_gen is not gen and cloned_rev is not rev
