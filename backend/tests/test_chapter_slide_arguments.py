@@ -430,3 +430,14 @@ def test_validate_resolves_concatenated_source_sentences_in_conclusion_sentence(
     [checked] = A.validate([route], source)
     assert checked["source_sentences"] == ["S0001", "S0002"]
     assert checked["conclusion_sentence"] == "S0002"
+
+    # Also handles a partial suffix of S0001 + full S0002.
+    s1_long = "很有意思的話，你看啊，我說罪就是一個很大的氣球，所以啊，你過犯一增加，罪一定增加。"
+    source2 = [{"id": "S0004", "text": s1_long}, {"id": "S0005", "text": s2}]
+    route2 = {
+        **route,
+        "source_sentences": [s1_long, s2],
+        "conclusion_sentence": "所以啊，你過犯一增加，罪一定增加。" + s2,
+    }
+    [checked2] = A.validate([route2], source2)
+    assert checked2["conclusion_sentence"] == "S0005"
