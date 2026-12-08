@@ -279,13 +279,16 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path], *, 
     # A unit that spans chapters is filed under the chapter the owner names (U01, 太4:23–9:35, sits
     # at the front of 太5, where the structure of chapters 5–9 is taught); the files stay where they are.
     shown = as_chapter or passage
-    series_hint = str((runs[0][0].get("subunit") or {}).get("series") or run_dirs[0])
+    series_id = str((runs[0][0].get("subunit") or {}).get("series") or "").strip()
+    series_hint = series_id or str(run_dirs[0])
     index = playback_index(data_root, shown, unit_id, unit_title, runs, source=_series_source(series_hint))
     from backend.api.scripture import format_chinese_reference
 
     snapshot = {"bundle": digest(files), "chapter": shown, "chapter_label": format_chinese_reference(shown),
                 "sub_unit": unit_id, "title": unit_title, "source": index["source"], "files": files,
                 "playback": {**index, "sections": index["sections"], "sermons": []}}
+    if series_id:
+        snapshot["series_id"] = series_id
     displayed = {"sections": index["sections"]}
     problems = (chapter_listening_eval.playback_alignment_problems(displayed)
                 + chapter_listening_eval.diagram_index_problems(displayed, data_root=data_root))
@@ -298,7 +301,10 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path], *, 
         staged = Path(directory) / "preview.json"
         staged.write_text(json.dumps({**snapshot, "version": version}, ensure_ascii=False))
         os.replace(staged, root / f"{version}.json")
-    supersede_older_previews(root, chapter=shown, sub_unit=unit_id, source=index["source"], keep_version=version)
+    supersede_older_previews(
+        root, chapter=shown, sub_unit=unit_id, source=index["source"],
+        keep_version=version, series_id=series_id or None,
+    )
     return {"status": "preview", "sub_unit": unit_id, "version": version, "recordings": len(runs),
             "href": f"/admin/wang/slide-previews?chapter={shown}&version={version}",
             "playback_problems": problems}
