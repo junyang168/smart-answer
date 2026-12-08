@@ -249,3 +249,5 @@ def test_extract_prompt_carries_target_verse_and_thesis_invariants():
     assert "不可誤判為單純牧養勸勉而回空陣列" in EXTRACT_PROMPT
     assert "多處平行經文並列引用的佐證之一" in EXTRACT_PROMPT
     assert "必須回空陣列" in EXTRACT_PROMPT
+    assert "短暫引用目標章某節作為複習或例證" in EXTRACT_PROMPT
+    assert "橫跨大段無關插敘或歷史故事" in EXTRACT_PROMPT
