@@ -279,12 +279,21 @@ function SlideBody({ slide }: { slide: ReadingDeckSlide }) {
   return null;
 }
 
-function VerbatimExcerpt({ excerpt }: { excerpt: ReadingDeckExcerpt }) {
+function getExcerptSubHeading(excerpt: ReadingDeckExcerpt): string {
+  return excerpt.heading_path.length > 1
+    ? excerpt.heading_path.slice(1).join(" · ")
+    : excerpt.section_category;
+}
+
+function VerbatimExcerpt({
+  excerpt,
+  showHeading = true,
+}: {
+  excerpt: ReadingDeckExcerpt;
+  showHeading?: boolean;
+}) {
   const lines = excerpt.text.split("\n");
-  const subHeading =
-    excerpt.heading_path.length > 1
-      ? excerpt.heading_path.slice(1).join(" · ")
-      : excerpt.section_category;
+  const subHeading = showHeading ? getExcerptSubHeading(excerpt) : "";
 
   if (excerpt.block_kind === "table") {
     const tableLines = lines.map((l) => l.trim()).filter((l) => l.startsWith("|"));
@@ -523,9 +532,20 @@ export default function ReadingDeckViewer({ deck, initialSlide, backHref, backLa
             </div>
           )}
 
-          <div className="space-y-5 px-6 py-5">
+          <div className="space-y-4 px-6 py-5">
             {slide.excerpts.length > 0 ? (
-              slide.excerpts.map((ex, eIdx) => <VerbatimExcerpt key={eIdx} excerpt={ex} />)
+              slide.excerpts.map((ex, eIdx) => {
+                const heading = getExcerptSubHeading(ex);
+                const prevHeading =
+                  eIdx > 0 ? getExcerptSubHeading(slide.excerpts[eIdx - 1]) : "";
+                return (
+                  <VerbatimExcerpt
+                    key={eIdx}
+                    excerpt={ex}
+                    showHeading={Boolean(heading) && heading !== prevHeading}
+                  />
+                );
+              })
             ) : (
               <p className="text-sm text-stone-500">本頁對應之釋經筆記請見上方精讀導言或完整原文。</p>
             )}
