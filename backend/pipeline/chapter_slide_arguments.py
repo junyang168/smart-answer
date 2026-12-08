@@ -83,10 +83,12 @@ def validate(routes: list[dict], source: list[dict]) -> list[dict]:
                 and isinstance(anchors, list) and len(anchors) >= 2
                 and all(isinstance(sid, str) and sid in text_by_id for sid in anchors)):
             norm_val = re.sub(r"\s+", "", resolved)
-            for i in range(len(anchors)):
-                for j in range(i + 2, len(anchors) + 1):
-                    if re.sub(r"\s+", "", "".join(text_by_id[sid] for sid in anchors[i:j])) == norm_val:
-                        return anchors[j - 1]
+            if len(norm_val) >= 6:
+                for i in range(len(anchors)):
+                    for j in range(i + 1, len(anchors) + 1):
+                        joined = re.sub(r"\s+", "", "".join(text_by_id[sid] for sid in anchors[i:j]))
+                        if joined == norm_val or joined.endswith(norm_val):
+                            return anchors[j - 1]
         return resolved
 
     normalized_routes = []
