@@ -271,3 +271,17 @@ def test_has_high_severity_issues_gates_post_r2_auto_load():
         "stance_and_logic_distortions": [{"severity": "medium", "subtype": "stance_inversion"}],
     }
     assert repair.has_high_severity_issues(ok_fid, inv_rt) is True
+
+
+def test_extract_blocking_findings_falls_back_to_low_omissions_when_core_units_missing():
+    fid = {"total_nodes": 10, "faithful": 10, "changed": 0, "added": 0, "findings": []}
+    rt = {
+        "summary_metrics": {"core_units_missing": 1},
+        "core_argument_omissions": [
+            {"omission_id": "O1", "severity": "low", "category": "minor_detail", "explanation": "missing low item"}
+        ],
+        "stance_and_logic_distortions": [],
+    }
+    got = repair._extract_blocking_findings(fid, rt)
+    assert len(got["roundtrip_omissions"]) == 1
+    assert got["roundtrip_omissions"][0]["omission_id"] == "O1"

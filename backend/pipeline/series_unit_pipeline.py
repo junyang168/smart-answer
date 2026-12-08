@@ -1151,12 +1151,18 @@ def run_series_pipelined(
         unit_ids=unit_ids,
         write_report=unit_ids is None,
     )
+    slides_auto_enqueue = (
+        maybe_auto_enqueue_slides(series_id, data_base_dir=data_base_dir)
+        if auto_load and conn is None
+        else None
+    )
     phase_b_out = {
         "phase": "b",
         "series_id": series_id,
         "series_dir": str(series_dir),
         "unit_count": len(b_summaries),
         "units": b_summaries,
+        **({"slides_auto_enqueue": slides_auto_enqueue} if slides_auto_enqueue is not None else {}),
         "triage": {
             "ready_for_db_count": triage["ready_for_db_count"],
             "blocked_count": triage["blocked_count"],

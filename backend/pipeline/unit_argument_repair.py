@@ -170,6 +170,18 @@ def _extract_blocking_findings(
     )
     omissions = sup._blocking_items(raw_omissions)
     distortions = sup._blocking_items(raw_distortions)
+    # Edge case: if core_units_missing > 0 blocked the unit but every listed omission was rated low,
+    # include low omissions (or missing original_units) so repair still has actionable targets.
+    if not (fid_findings or omissions or distortions):
+        metrics = rt_diff.get("summary_metrics") if isinstance(rt_diff, dict) else None
+        if isinstance(metrics, dict) and int(metrics.get("core_units_missing") or 0) > 0:
+            omissions = [item for item in raw_omissions if isinstance(item, dict)]
+            if not omissions and isinstance(rt_diff.get("original_units"), list):
+                omissions = [
+                    u
+                    for u in rt_diff["original_units"]
+                    if isinstance(u, dict) and str(u.get("coverage") or "").lower() == "missing"
+                ]
     return {
         "fidelity_findings": fid_findings,
         "roundtrip_omissions": omissions,
