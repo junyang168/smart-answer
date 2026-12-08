@@ -35,7 +35,7 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
         if not all(isinstance(t, (int, float)) and math.isfinite(t) for t in (start, end)) or not 0 <= start < end:
             raise ValueError(f"Missing source timing: {source_id}/{paragraph}")
         if start < previous[1]:
-            if previous[1] - start <= 5.0 and end > previous[1]:
+            if previous[1] - start <= 10.0 and end > previous[1]:
                 start = previous[1]
             else:
                 raise ValueError(f"Overlapping source times: {source_id}/{paragraph}")
