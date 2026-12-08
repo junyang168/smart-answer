@@ -251,3 +251,6 @@ def test_extract_prompt_carries_target_verse_and_thesis_invariants():
     assert "必須回空陣列" in EXTRACT_PROMPT
     assert "短暫引用目標章某節作為複習或例證" in EXTRACT_PROMPT
     assert "橫跨大段無關插敘或歷史故事" in EXTRACT_PROMPT
+    assert "前堂先以他卷經文完整建立核心神學前提" in EXTRACT_PROMPT
+    assert "不可因「不重列同題」或「前堂援引他卷」而遺漏" in EXTRACT_PROMPT
+    assert "該段總體結構釋經本身必須另立涵蓋全段經節的總覽入口" in EXTRACT_PROMPT
