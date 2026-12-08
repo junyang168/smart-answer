@@ -601,3 +601,43 @@ def test_diagram_appears_when_he_starts_the_argument_not_at_the_recap():
     context = {"claims": [{"claim_id": "CL0001", "stated": "S0018", "diagrams": [d],
                            "evidence_steps": [{"evidence_step_id": "ST03", "anchors": [{"sentences": ["S0008"]}]}]}]}
     assert chapter_slides.timed_diagrams(slides, lines, context)["S0001"]["at"] == 135.4
+
+
+def test_claim_sharing_initial_verse_reading_covered_on_later_exposition_slide():
+    """Dallas Romans 6 U05: N44 shares verse-reading sentence S0270 with N39/N40,
+    but is expounded at S0312 on a later slide. Covering C035 (linked to N44) on the S0312 slide satisfies N44."""
+    context = {
+        "scope": "subunit",
+        "argument_links": [["N44", "C035"]],
+        "claims": [
+            {
+                "claim_id": "N39", "kind": "evidence", "stated": "S0270",
+                "statement": "勸化就當專一",
+                "own_passages": [{"sentences": ["S0270", "S0274"]}],
+                "evidence_steps": [],
+            },
+            {
+                "claim_id": "N44", "kind": "evidence", "stated": "S0270",
+                "statement": "治理的就當殷勤",
+                "own_passages": [{"sentences": ["S0270"]}, {"sentences": ["S0312"]}],
+                "evidence_steps": [],
+            },
+            {
+                "claim_id": "C035", "kind": "claim", "stated": "S0312",
+                "statement": "治理者應當殷勤盡本分",
+                "own_passages": [{"sentences": ["S0312"]}],
+                "evidence_steps": [],
+            },
+        ],
+    }
+    slides = [
+        {"first": "S0270", "last": "S0278", "title": "勸化", "points": [{"sentence": "S0274", "text": "勸化專一", "source": "N39"}]},
+        {"first": "S0288", "last": "S0312", "title": "治理", "points": [{"sentence": "S0312", "text": "治理殷勤", "source": "C035"}]},
+    ]
+    assert hints.argument_alignment(context, slides) == []
+    # If C035 is removed from the later slide too, N44 is genuinely missing and must be reported.
+    slides_missing = [
+        slides[0],
+        {"first": "S0288", "last": "S0312", "title": "治理", "points": [{"sentence": "S0290", "text": "其他", "source": "N39"}]},
+    ]
+    assert any("N44" in p for p in hints.argument_alignment(context, slides_missing))

@@ -459,6 +459,10 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
     reported = set()
     stated = {c['claim_id']: c['stated'] for c in context.get('claims', [])
               if isinstance(c.get('stated'), str) and c['stated'].startswith('S')}
+    claim_sentences = {
+        c['claim_id']: [s for p in c.get('own_passages', []) for s in p.get('sentences', [])]
+        for c in context.get('claims', [])
+    }
     for rid, entry in sorted(index.items(), key=lambda kv: (kv[1]["first"], kv[0])):
         if rid in listened:
             continue
@@ -487,7 +491,12 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
             if all(any(chapter_slides.scripture_covers(ref, wanted) for ref in shown)
                    for wanted in map(parse_reference, readings[rid])):
                 continue
-        if not any(point.get("source") in related for point in slide["points"]):
+        candidate_slides = [slide]
+        for sent in claim_sentences.get(rid, ()):
+            other = next((s for s in slides if s["first"] <= sent <= s["last"]), None)
+            if other is not None and other not in candidate_slides:
+                candidate_slides.append(other)
+        if not any(point.get("source") in related for s in candidate_slides for point in s["points"]):
             problem = (f"{slide['title']}（{at}）: 他在講「{entry['statement'][:40]}」（{rid}），"
                        f"這一張沒有要點屬於它的 Claim（{'、'.join(sorted(entry['claims']))}）")
             problems.append(problem)
