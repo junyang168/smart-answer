@@ -65,8 +65,10 @@ description: 端到端執行與運維一個講道系列的「論證層 → 逐�
 - **權威設計**：
   - `docs/wang-knowledge-platform/30-authoring/series_approval_to_slides_queue_design.md`
   - `docs/wang-knowledge-platform/30-authoring/series_unit_slides_orchestrator_design.md`
-- **單系列推進紀律（嚴禁搶跑下一個系列）**：
-  - `series_slides_automatic.process_queue()` 預設開啟 `block_on_unresolved=True`：只要前一個系列仍停在 `needs_attention` 或 `stage_blocked`，絕不提前拉起佇列裡的下一個系列，直到當前系列全部單元過關並進預覽（ready for publish）為止。
+- **單系列推進與自動銜接紀律（deploy to preview 後即跑下一個 queued series）**：
+  - `series_slides_automatic.process_queue()` 預設開啟 `block_on_unresolved=True`：
+    - 只要當前系列的**所有單元皆已成功 deploy to preview**（`/admin/wang/slide-previews`，即 `status: completed`、`stage_blocked: 0`、`needs_attention: 0`），**立即自動開始跑下一個已入隊（`queued`）的系列**，不必等待人工點擊發布 `published/catalog.json` 或額外確認。
+    - 只要前一個系列仍停在 `needs_attention` 或 `stage_blocked`，就 fail-closed 擋住佇列裡的下一個系列，絕不提前拉起，直到該系列完成 RCA／修復／重驗並全數進預覽為止。
 - **核准後自動執行**：後端寫入 `slides-orchestrator/queue.json` 並喚醒 `series_slides_automatic`（含 LaunchAgent 恢復排程），以 `unit_mode=True`、`--review-model gemini-4-neon-high` 執行，每通過一單元即刻進預覽區。
 - **常見 RCA 檢查點**：
   - `needs_attention`：查 `slides-orchestrator/report.md`（自動附帶 Writer vs 正規化經文差異及跨系列台帳升格警示）與 `slides-orchestrator/<UNIT>/attempt-N/round1.semantic-eval.json`、`calls/*/answer.json`。
