@@ -330,3 +330,23 @@ def test_preview_transcript_path_falls_back_to_script_review(tmp_path):
     review.parent.mkdir(parents=True, exist_ok=True)
     review.write_text('{"script": []}', encoding="utf-8")
     assert preview._transcript_path(tmp_path, "Rev Wang-5-Sunday-March 18 2007") == review
+
+
+def test_preview_ensure_media_available_links_transcript_review_playback(tmp_path):
+    from backend.pipeline import chapter_series_slide_preview as preview, original_audio_index as audio
+
+    data_root = tmp_path / "web" / "data"
+    title = "2014-04-18 羅馬書引論"
+    src = data_root / "transcript_review" / title / "playback.mp3"
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.write_bytes(b"ID3fake-mp3-data")
+    src.chmod(0o600)
+
+    assert audio.media_file(data_root, title) is None
+    preview._ensure_media_available(data_root, title)
+    found = audio.media_file(data_root, title)
+    assert found is not None
+    dest, kind = found
+    assert kind == "audio"
+    assert dest.read_bytes() == b"ID3fake-mp3-data"
+    assert (dest.stat().st_mode & 0o777) == 0o644
