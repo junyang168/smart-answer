@@ -449,6 +449,28 @@ def test_inline_notes_follow_the_cited_verse_and_sentence(tmp_path):
     assert not problems and slides[0]["inline_notes"] == [{**note, "sentence": "S0003"}]
 
 
+def test_inline_note_dropped_when_scripture_timing_strips_slide_verse(tmp_path):
+    """When scripture-timing omits a verse on a continuation slide (already read earlier),
+    a well-formed inline_note targeting that slide's verse is dropped instead of rejecting the deck."""
+    book = tmp_path / "MAT"
+    book.mkdir()
+    (book / "5.json").write_text(json.dumps({"3": "虛心的人有福了！因為天國是他們的。"}))
+    draft = slide("S0001", scriptures=[])
+    draft["verses"] = "5:3"
+    draft["inline_notes"] = [{
+        "sentence": "S0002", "scripture": "mat-5-3", "verse": 3, "span": "虛心",
+        "original": "ptochos", "reading": "", "explanation": "靈裡貧窮。",
+    }]
+    # With verified_scriptures present (from another sentence/slide), the unmountable note is cleanly dropped.
+    verified = [{"sentence": "S0099", "slug": "mat-5-3"}]
+    problems, _, slides = chapter_slides.check([draft], KEPT, CHAPTER, cuv_root=tmp_path, verified_scriptures=verified)
+    assert not problems
+    assert "inline_notes" not in slides[0]
+    # Without verified_scriptures, an unshown scripture note still fails validation.
+    problems_no_timing, _, _ = chapter_slides.check([draft], KEPT, CHAPTER, cuv_root=tmp_path)
+    assert problems_no_timing
+
+
 def test_a_verse_read_again_later_on_the_slide_appears_again():
     kept = [{"id": "U001", "start": 0.0, "end": 100.0,
              "text": "以賽亞書六十一章七節。接著講別的。馬太五章五節。又是以賽亞六十一章第七節所預言的。"}]
