@@ -149,11 +149,16 @@ function SlideBody({ slide }: { slide: ReadingDeckSlide }) {
   if ((layout === "comparison_table" || layout === "table_callout") && table_headers.length > 0) {
     return (
       <div className="overflow-x-auto rounded-xl border border-slate-700/80 bg-slate-900/70">
-        <table className="w-full border-collapse text-left text-sm sm:text-[15px]">
+        <table className="w-full min-w-[440px] border-collapse text-left text-sm sm:min-w-0 sm:text-[15px]">
           <thead>
             <tr className="border-b border-slate-700 bg-slate-800/80">
               {table_headers.map((header, i) => (
-                <th key={i} className="px-4 py-3 font-semibold text-amber-300">
+                <th
+                  key={i}
+                  className={`px-3 py-2.5 font-semibold text-amber-300 sm:px-4 sm:py-3 ${
+                    i === 0 ? "whitespace-nowrap" : ""
+                  }`}
+                >
                   <InlineText text={header} dark />
                 </th>
               ))}
@@ -165,8 +170,8 @@ function SlideBody({ slide }: { slide: ReadingDeckSlide }) {
                 {row.map((cell, cIdx) => (
                   <td
                     key={cIdx}
-                    className={`px-4 py-3 align-top leading-relaxed ${
-                      cIdx === 0 ? "font-medium text-white" : "text-slate-200"
+                    className={`px-3 py-2.5 align-top leading-relaxed sm:px-4 sm:py-3 ${
+                      cIdx === 0 ? "whitespace-nowrap font-medium text-white" : "text-slate-200"
                     }`}
                   >
                     <InlineText text={cell} dark />
@@ -557,8 +562,8 @@ export default function ReadingDeckViewer({ deck, initialSlide, backHref, backLa
 
   return (
     <div className="min-h-screen bg-stone-100 text-stone-900">
-      {/* Sticky White Header (aligned with ChapterListener.tsx) */}
-      <header className="sticky top-0 z-30 border-b border-stone-200 bg-white">
+      {/* Header (sticky on desktop only so mobile gets full reading viewport) */}
+      <header className="border-b border-stone-200 bg-white lg:sticky lg:top-0 lg:z-30">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center gap-3">
             <Link
