@@ -29,13 +29,21 @@ function ReadingDeckLoader() {
       .catch(() => setError("找不到這份圖文精讀簡報。"));
   }, [series]);
 
-  const fromStudy = params.get("from") === "study";
+  const from = params.get("from") || "";
   const studyBook = params.get("studyBook") || "matthew";
   const studyChapter = params.get("studyChapter") || "1";
-  const backHref = fromStudy
-    ? `/resources/scripture-study#chapter/${encodeURIComponent(studyBook)}/${encodeURIComponent(studyChapter)}`
-    : "/resources/wang-repository";
-  const backLabel = fromStudy ? "回到查經章節" : "回到講論文庫";
+  const backHref =
+    from === "study"
+      ? `/resources/scripture-study#chapter/${encodeURIComponent(studyBook)}/${encodeURIComponent(studyChapter)}`
+      : from === "notes"
+        ? `/resources/wang-repository/books/mat?source=${encodeURIComponent("教授釋經筆記")}`
+        : "/resources/wang-repository";
+  const backLabel =
+    from === "study"
+      ? "回到查經章節"
+      : from === "notes"
+        ? "返回馬太福音釋經課"
+        : "回到講論文庫";
 
   const rawSlide = Number(params.get("slide") ?? "1");
   const initialSlide = Number.isFinite(rawSlide) && rawSlide >= 1 ? rawSlide - 1 : 0;

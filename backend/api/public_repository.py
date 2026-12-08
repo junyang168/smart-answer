@@ -192,17 +192,66 @@ def chapter_pages() -> dict[tuple[str, int], dict[str, Any]]:
     return pages
 
 
+_NOTES_PASSAGE_CHAPTER_RE = re.compile(r"^(?:馬太福音|马太福音|太)\s*(\d+)$")
+
+
+def notes_reading_decks() -> tuple[dict[tuple[str, int], dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Scan staged ``notes-*`` Visual Reading Decks, indexed by ``(book_slug, chapter)`` and ``project_id``."""
+    from backend.api.config import DATA_BASE_PATH
+
+    by_chapter: dict[tuple[str, int], dict[str, Any]] = {}
+    by_project: dict[str, dict[str, Any]] = {}
+    root = Path(DATA_BASE_PATH) / "unit_argument_series"
+    if not root.is_dir():
+        return by_chapter, by_project
+    for series_dir in sorted(root.iterdir()):
+        if not series_dir.is_dir() or not series_dir.name.startswith("notes-"):
+            continue
+        deck_path = series_dir / "reading_deck" / "reading_deck.json"
+        if not deck_path.is_file():
+            continue
+        try:
+            deck = json.loads(deck_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        slides = deck.get("slides") or []
+        if not slides:
+            continue
+        info: dict[str, Any] = {
+            "series": series_dir.name,
+            "href": f"/resources/wang-repository/reading-deck/{quote(series_dir.name, safe='')}?from=notes",
+            "slide_count": len(slides),
+            "title": str(deck.get("deck_title") or ""),
+        }
+        src_path = series_dir / "notes-source.json"
+        if src_path.is_file():
+            try:
+                src = json.loads(src_path.read_text(encoding="utf-8"))
+                pid = str(src.get("project_id") or "").strip()
+                if pid:
+                    by_project[pid] = info
+            except (OSError, ValueError):
+                pass
+        passage = str(deck.get("passage") or "").strip()
+        match = _NOTES_PASSAGE_CHAPTER_RE.match(passage)
+        if match:
+            by_chapter[("mat", int(match.group(1)))] = info
+    return by_chapter, by_project
+
+
 def notes_pages() -> dict[tuple[str, int], dict[str, Any]]:
-    """教授釋經筆記有按章页面的章（AI 朗读，`notes_chapters.json`）。"""
+    """教授釋經筆記有按章页面的章（AI 朗读，`notes_chapters.json` ＋ 圖文精讀簡報）。"""
 
     from backend.api.config import DATA_BASE_PATH
     from backend.pipeline import chapter_title, notes_chapter
     from backend.api.scripture import parse_reference
 
+    decks_by_chapter, _ = notes_reading_decks()
     pages: dict[tuple[str, int], dict[str, Any]] = {}
     for chapter in notes_chapter.load_chapters(Path(DATA_BASE_PATH)).values():
         reference = parse_reference(chapter.passage)
-        pages[(str(reference["slug"]).lower(), int(reference["chapter"]))] = {
+        key = (str(reference["slug"]).lower(), int(reference["chapter"]))
+        entry: dict[str, Any] = {
             "kind": "chapter",
             "source": NOTES,
             "passage": chapter.passage,
@@ -211,6 +260,18 @@ def notes_pages() -> dict[tuple[str, int], dict[str, Any]]:
             "media": "audio",
             "ai_voice": True,
         }
+        if key in decks_by_chapter:
+            entry["reading_deck"] = decks_by_chapter[key]
+        pages[key] = entry
+    for key, deck_info in decks_by_chapter.items():
+        if key not in pages:
+            pages[key] = {
+                "kind": "chapter",
+                "source": NOTES,
+                "passage": f"{key[0]}-{key[1]}",
+                "title": deck_info["title"],
+                "reading_deck": deck_info,
+            }
     return pages
 
 
@@ -258,12 +319,17 @@ def _matthew_navigation(materials: list[dict[str, Any]], chapters: list[dict[str
         key=lambda item: (item["source"], item["title"]),
     )
     # Structural notes belong to their course topic even without a single chapter assignment.
-    notes_overviews: dict[str, list[dict[str, str]]] = {}
+    _, decks_by_project = notes_reading_decks()
+    notes_overviews: dict[str, list[dict[str, Any]]] = {}
     for item in materials:
         if item["kind"] == "notes" and not item["chapters"]:
-            notes_overviews.setdefault(item["lecture_title"], []).append({
-                "title": item["title"], "href": item["href"],
-            })
+            href = str(item.get("href") or "")
+            project_tail = href.rstrip("/").rsplit("/", 1)[-1] if href else ""
+            deck_info = decks_by_project.get(project_tail) or decks_by_project.get(str(item.get("title") or ""))
+            row_item: dict[str, Any] = {"title": item["title"], "href": href}
+            if deck_info:
+                row_item["reading_deck"] = deck_info
+            notes_overviews.setdefault(item["lecture_title"], []).append(row_item)
     return {
         "series": series, "related": related, "talks": [public_talk(item) for item in talks],
         "notes_overviews": [
