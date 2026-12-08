@@ -551,8 +551,14 @@ def has_current_reader_slides(data_root: Path, passage: str) -> bool:
 
 def reader_exposition_books(data_root: Path) -> list[dict[str, Any]]:
     from backend.pipeline.chapter_material import CHAPTERS
+    from backend.pipeline.chapter_preview_publish import catalog
 
     ready: set[str] = set()
+    for units in catalog(data_root).values():
+        for entry in units.values():
+            slug = str(entry.get("chapter") or "").split("-", 1)[0]
+            if slug in _READER_EXPOSITION_BOOKS:
+                ready.add(slug)
     for passage in reversed(tuple(CHAPTERS)):
         slug = passage.split("-", 1)[0]
         if slug in _READER_EXPOSITION_BOOKS and slug not in ready and has_current_reader_slides(data_root, passage):

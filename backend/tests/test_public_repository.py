@@ -208,3 +208,23 @@ def test_reader_card_requires_playable_slides_from_a_published_reviewed_unit(tmp
     plan["inputs"][0]["changeset"] = "argument-layer-current"
     monkeypatch.setattr(chapter_unit_publish, "load_summary", lambda *_: None)
     assert not visible()
+
+
+def test_reader_exposition_books_includes_published_catalog_books_not_in_chapters_json(tmp_path, monkeypatch):
+    import json
+
+    from backend.pipeline import chapter_material
+    from backend.pipeline.chapter_preview_publish import preview_root
+
+    monkeypatch.setattr(chapter_material, "CHAPTERS", {})
+    published_dir = preview_root(tmp_path) / "published"
+    published_dir.mkdir(parents=True, exist_ok=True)
+    (published_dir / "catalog.json").write_text(
+        json.dumps({"ruxin-rom-1": {"U01": {"chapter": "rom-1-1-32", "version": "a" * 64}}}),
+        encoding="utf-8",
+    )
+
+    books = {row["slug"]: row["available"] for row in repo.reader_exposition_books(tmp_path)}
+    assert books["rom"] is True
+    assert books["mat"] is False
+    assert books["jhn"] is False
