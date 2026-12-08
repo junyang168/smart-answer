@@ -186,8 +186,9 @@ def chapter_pages() -> dict[tuple[str, int], dict[str, Any]]:
         if entries:
             page["published_unit_count"] = len(entries)
             titles = [entry["title"] for _, _, entry in entries]
+            page["unit_titles"] = titles
             if existing and page.get("title"):
-                titles.append(page["title"])
+                titles = [*titles, page["title"]]
             page["title"] = "、".join(titles)
     return pages
 
