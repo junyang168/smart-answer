@@ -519,3 +519,21 @@ def test_reads_scripture_matches_unquoted_reading_after_spoken_reference_prefix(
         "rom-1-19-20",
         bible,
     )
+
+
+def test_bare_book_name_disambiguates_parallel_verses_on_same_slide():
+    """Romans 4 U07 S0761: 「你看民數記一樣，耶和華不輕易發怒…」 must switch from exo-34-6-7 to num-14-18."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide, bare_book_slugs
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    known = {"exo-34-6-7", "num-14-18"}
+    assert bare_book_slugs("你看民數記一樣，耶和華不輕易發怒", known) == {"num-14-18"}
+    source = {
+        "S0732": "耶和華耶和華是有憐憫有恩典的神，不輕易發怒，並有豐盛的慈愛和誠實，為千萬人存留慈愛，赦免罪孽過犯和罪惡。",
+        "S0761": "你看民數記一樣，耶和華不輕易發怒，並有豐盛的慈愛，赦免罪孽和過犯，萬不以有罪的為無罪，必追討他們的罪，自父及子直到三四代。",
+    }
+    placements, problems = _readings_for_slide({"title": "神公義與憐憫"}, source, known, set(), Bible(), ask=None)
+    assert not problems
+    assert ("S0732", "exo-34-6-7") in placements
+    assert ("S0761", "num-14-18") in placements
+    assert ("S0761", "exo-34-6-7") not in placements
