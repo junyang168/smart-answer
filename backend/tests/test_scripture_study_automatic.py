@@ -682,3 +682,65 @@ def test_romans_ruxin_render_preserves_audio_source_and_check_public_uses_releas
     study.run(data)
     assert study.state(data, release)["status"] == "published"
     assert ("/api/public/original-audio/rom-1-1-32", {"source": "Ruxin"}) in requested_params
+
+
+def test_completed_preview_series_stages_study_before_human_publish(tmp_path, monkeypatch):
+    data = tmp_path / "web/data"
+    sdir = data / "unit_argument_series/ruxin-rom-staged"
+    sdir.mkdir(parents=True)
+    (sdir / "segmentation.json").write_text(json.dumps({
+        "series": "Ruxin 羅馬書預覽",
+        "sources": [{"lecture": "L1", "source_id": "rom-lec-1"}],
+        "units": [{"unit_id": "U01", "passage": "羅1:16-17", "ranges": ["L1-S1"]}],
+    }))
+    root = listening.preview_root(data)
+    root.mkdir()
+    text = "福音本是神的大能"
+    obj = {
+        "sub_unit": "U01", "title": "福音與神的義", "source": "Ruxin",
+        "chapter": "rom-1-1-32", "files": {"semantic-eval": "sha"},
+        "playback": {"selection_preview": True, "sections": [{"sermons": [{
+            "source_id": "rom-lec-1", "transcript_id": "rom-lec-1", "media_url": "/audio/rom1.mp3",
+            "slides": [{"at": 2, "title": text}], "stretches": [{"start": 2, "end": 10}],
+            "transcript": [{"at": 2, "end": 10, "text": text}],
+        }]}]},
+    }
+    version = listening.digest(obj)
+    (root / (version + ".json")).write_text(json.dumps({**obj, "version": version}))
+
+    orch_dir = sdir / "slides-orchestrator"
+    orch_dir.mkdir(parents=True)
+    (orch_dir / "queue.json").write_text(json.dumps({"series_id": "ruxin-rom-staged", "status": "completed"}))
+    (orch_dir / "state.json").write_text(json.dumps({
+        "units": {"U01": {"preview": {"version": version}}},
+    }))
+
+    graph = {
+        "change_set_id": "rev",
+        "sentences": [{"source_id": "rom-lec-1", "text": text, "sentence_id": "1"}],
+        "nodes": {"C1": {"at": [1]}},
+        "edges": [],
+    }
+    monkeypatch.setattr(listening, "reviewed_media", lambda *_: None)
+    monkeypatch.setattr(inputs, "chapter", lambda book, n: {str(i): f"羅1:{i}" for i in range(1, 33)})
+    monkeypatch.setattr(inputs, "_read_unit_from_db", lambda *_: graph)
+
+    gen = SavedModel("gpt", {"entries": [{
+        "id": "rom-1-16", "title": "福音為何是神的大能？", "intro": "聽講者解釋羅 1:16-17。",
+        "verses": [16, 17], "nodes": ["C1"], "positions": [1, 1],
+        "section": "rom-1-1-32-ruxin-rom-staged-U01", "extension_of": "",
+    }]})
+    rev = SavedModel("gemini", {"approved": True, "findings": [], "issues": []})
+
+    study.run(data, clients=(gen, rev), verify=lambda *_: None)
+
+    release = study.StudyRelease("ruxin-rom-staged", "U01", version)
+    assert study.state(data, release)["status"] == "staged"
+    assert inputs.study_path(data, "ruxin-rom-staged", version).is_file()
+    assert listening.catalog(data) == {}  # never auto-publishes to public catalog
+
+    # Human publish later promotes listening + pre-staged study in one atomic switch.
+    inv = listening.inventory(data)
+    assert inv[0]["units"][0]["choices"][0]["study_ready"] is True
+    assert listening.promote(data, "ruxin-rom-staged", {"U01": version}, whole=True, previous={}, apply=True) == 1
+    assert "study" in listening.catalog(data)["ruxin-rom-staged"]["U01"]

@@ -167,6 +167,19 @@ def series_slides_status(data: Path, series_id: str) -> dict[str, Any]:
                     study_status = "queued"
             elif pub_row.get("study_prepare"):
                 study_status = "queued"
+        elif u_sum["preview_version"] and study_auto is not None:
+            try:
+                from backend.pipeline.scripture_study_publish import study_path
+                pver = u_sum["preview_version"]
+                if study_path(data, series_id, pver).is_file():
+                    study_status = "staged"
+                else:
+                    st = study_auto.state(data, study_auto.StudyRelease(series_id, uid, pver))
+                    if st.get("status") != "queued" or (qdata and qdata.get("status") == "completed"):
+                        study_status = str(st.get("status") or "queued")
+                        study_detail = st.get("detail") or None
+            except Exception:  # noqa: BLE001
+                pass
         u_sum["study_status"] = study_status
         u_sum["study_detail"] = study_detail
         units_summary[uid] = u_sum
@@ -177,7 +190,7 @@ def series_slides_status(data: Path, series_id: str) -> dict[str, Any]:
     published_count = sum(1 for u in units_summary.values() if u["published_version"])
     stage_blocked_count = sum(1 for u in units_summary.values() if u["status"] == "stage_blocked")
     needs_attention_count = sum(1 for u in units_summary.values() if u["status"] == "needs_attention")
-    study_ready_count = sum(1 for u in units_summary.values() if u.get("study_status") in {"published", "no_entries"})
+    study_ready_count = sum(1 for u in units_summary.values() if u.get("study_status") in {"published", "no_entries", "staged"})
     study_pending_count = sum(
         1 for u in units_summary.values()
         if u.get("study_status") in {"queued", "preparing", "retry_pending", "waiting_eval"}
@@ -452,6 +465,12 @@ def process_queue(
             qdata["error"] = err_msg
             _atomic_write_json(qpath, qdata)
             processed.append({"series_id": series_id, "status": final_status, "error": err_msg})
+            if final_status == "completed" and orchestrate_fn is None:
+                try:
+                    from backend.pipeline import scripture_study_automatic as study_auto
+                    study_auto.wake(data)
+                except Exception:  # noqa: BLE001
+                    LOG.exception("Failed to wake scripture_study_automatic after %s completed preview staging", series_id)
 
     return {"locked": False, "processed": processed}
 
