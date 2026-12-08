@@ -36,8 +36,25 @@ from backend.pipeline import evidence_refresh as artifacts
 from backend.pipeline import series_unit_pipeline as sup
 
 LEDGER_FILENAME = "one_off_repair_ledger.jsonl"
+DEFAULT_MAX_REPAIR_ROUNDS = 2
 RECEIPT_FILENAME = "repair-r1-receipt.json"
 ARCHIVE_DIRNAME = ".repair_r1_before"
+
+
+def _round_paths(unit_dir: Path, round_num: int) -> tuple[Path, Path, Path]:
+    return (
+        unit_dir / f"repair-r{round_num}-receipt.json",
+        unit_dir / f".repair_r{round_num}_before",
+        unit_dir / f"repair-r{round_num}-call",
+    )
+
+
+def _next_repair_round(unit_dir: Path, max_rounds: int) -> Optional[int]:
+    for r in range(1, max_rounds + 1):
+        receipt_path, _, _ = _round_paths(unit_dir, r)
+        if not receipt_path.exists():
+            return r
+    return None
 
 VALID_KINDS = ("evidence", "observation", "example", "position", "question", "claim")
 VALID_ATTRIBUTIONS = ("explicit", "direct_inference", "editorial")
@@ -358,10 +375,10 @@ def apply_patch(candidate: dict[str, Any], patch: dict[str, Any]) -> dict[str, A
     return updated
 
 
-def _archive_pre_repair(unit_dir: Path) -> Path:
-    archive_dir = unit_dir / ARCHIVE_DIRNAME
+def _archive_pre_repair(unit_dir: Path, round_num: int = 1) -> Path:
+    _, archive_dir, _ = _round_paths(unit_dir, round_num)
     if archive_dir.exists():
-        raise RuntimeError(f"Pre-repair archive already exists at {archive_dir}; max 1 repair round allowed")
+        raise RuntimeError(f"Pre-repair archive already exists at {archive_dir}; round {round_num} already used")
     archive_dir.mkdir(parents=True, exist_ok=False)
     to_move = [
         "unit-argument.json",
@@ -443,14 +460,16 @@ def repair_unit_once(
     review_model: str = sup.DEFAULT_REVIEW_MODEL,
     auto_load: bool = True,
     skip_review: bool = False,
+    max_rounds: int = DEFAULT_MAX_REPAIR_ROUNDS,
 ) -> dict[str, Any]:
-    """Run at most 1 bounded targeted repair round on a blocked unit, then independently re-review."""
+    """Run one bounded targeted repair round (up to ``max_rounds``), then independently re-review."""
     series_root = Path(data_base_dir) / "unit_argument_series"
     series_dir = series_root / series_id
     unit_dir = series_dir / "units" / unit_id
-    receipt_path = unit_dir / RECEIPT_FILENAME
-    if receipt_path.exists():
-        raise RuntimeError(f"{series_id}/{unit_id} already used its 1 bounded repair round ({receipt_path})")
+    round_num = _next_repair_round(unit_dir, max_rounds)
+    if round_num is None:
+        raise RuntimeError(f"{series_id}/{unit_id} already used its {max_rounds} bounded repair rounds")
+    receipt_path, _, call_dir = _round_paths(unit_dir, round_num)
 
     arg_path = unit_dir / "unit-argument.json"
     fid_path = unit_dir / "fidelity_summary.json"
@@ -480,7 +499,6 @@ def repair_unit_once(
     unit_gpt = gpt_client or sup._build_gpt_client()
     ports = artifacts.Models(unit_gpt, unit_dir)
     request_content = _build_repair_request(unit_id, candidate, findings, ports)
-    call_dir = unit_dir / "repair-r1-call"
     patch = creation.call(
         call_dir,
         ports,
@@ -495,7 +513,7 @@ def repair_unit_once(
     after_sha = artifacts.digest(repaired)
 
     # Archive immutable pre-repair artifacts BEFORE overwriting
-    _archive_pre_repair(unit_dir)
+    _archive_pre_repair(unit_dir, round_num)
 
     artifacts.save(unit_dir / "unit-argument.json", repaired)
     artifacts.save(unit_dir / "unit-argument-reading.json", unit_arg.blind_reading(repaired))
@@ -513,7 +531,8 @@ def repair_unit_once(
     (unit_dir / "unit-argument.md").write_text(unit_arg.render(repaired, arg_receipt), encoding="utf-8")
 
     repair_receipt = {
-        "version": "unit_argument_repair_r1_v1",
+        "version": f"unit_argument_repair_r{round_num}_v1",
+        "round": round_num,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "series_id": series_id,
         "unit_id": unit_id,
@@ -553,6 +572,7 @@ def repair_unit_once(
             unit_ids=[unit_id],
             workers=1,
             review_model=review_model,
+            wait_on_quota=True,
             auto_load=auto_load,
         )
         unit_res = (phase_b.get("units") or [{}])[0]
@@ -563,6 +583,7 @@ def repair_unit_once(
 
     ledger_entry = {
         "timestamp": repair_receipt["timestamp"],
+        "round": round_num,
         "series_id": series_id,
         "unit_id": unit_id,
         "before_sha256": before_sha,
@@ -595,8 +616,9 @@ def repair_series_blocked(
     unit_ids: Optional[list[str]] = None,
     review_model: str = sup.DEFAULT_REVIEW_MODEL,
     auto_load: bool = True,
+    max_rounds: int = DEFAULT_MAX_REPAIR_ROUNDS,
 ) -> dict[str, Any]:
-    """Run 1 bounded targeted repair round on blocked units of a series, then refresh triage."""
+    """Run up to ``max_rounds`` bounded targeted repair rounds on blocked units of a series."""
     series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
     if unit_ids:
         targets = list(unit_ids)
@@ -606,19 +628,25 @@ def repair_series_blocked(
 
     results = []
     for uid in targets:
-        receipt = series_dir / "units" / uid / RECEIPT_FILENAME
-        if receipt.exists():
-            results.append({"unit_id": uid, "status": "skipped_already_repaired"})
-            continue
-        results.append(
-            repair_unit_once(
+        unit_dir = series_dir / "units" / uid
+        last_res: Optional[dict[str, Any]] = None
+        while True:
+            nxt = _next_repair_round(unit_dir, max_rounds)
+            if nxt is None:
+                if last_res is None:
+                    last_res = {"unit_id": uid, "status": "skipped_max_rounds_used"}
+                break
+            last_res = repair_unit_once(
                 series_id,
                 uid,
                 data_base_dir=data_base_dir,
                 review_model=review_model,
                 auto_load=auto_load,
+                max_rounds=max_rounds,
             )
-        )
+            if last_res.get("post_repair_clean") or last_res.get("status") == "already_clean":
+                break
+        results.append(last_res)
 
     triage_after = sup.series_review_triage(series_id, data_base_dir=data_base_dir, write_report=True)
     ledger_summary = summarize_repair_ledger(Path(data_base_dir) / "unit_argument_series" / LEDGER_FILENAME)

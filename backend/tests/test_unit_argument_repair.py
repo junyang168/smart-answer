@@ -134,15 +134,36 @@ def test_repair_unit_once_archives_caps_at_one_round_and_logs_ledger(tmp_path, m
         lambda: SimpleNamespace(backend="codex_subscription", model="gpt-5.4", reasoning_effort="medium"),
     )
 
-    res = repair.repair_unit_once(series_id, "U03", data_base_dir=tmp_path, skip_review=True)
+    res = repair.repair_unit_once(series_id, "U03", data_base_dir=tmp_path, skip_review=True, max_rounds=1)
     assert res["before_sha256"] != res["after_sha256"]
     assert (unit_dir / repair.ARCHIVE_DIRNAME / "unit-argument.json").exists()
     assert (unit_dir / repair.ARCHIVE_DIRNAME / "fidelity_summary.json").exists()
     assert (unit_dir / repair.RECEIPT_FILENAME).exists()
 
-    # Second call MUST be refused (bounded 1-round cap)
-    with pytest.raises(RuntimeError, match="already used its 1 bounded repair round"):
-        repair.repair_unit_once(series_id, "U03", data_base_dir=tmp_path, skip_review=True)
+    # Second call MUST be refused when max_rounds=1
+    with pytest.raises(RuntimeError, match="already used its 1 bounded repair rounds"):
+        repair.repair_unit_once(series_id, "U03", data_base_dir=tmp_path, skip_review=True, max_rounds=1)
+
+    # With default max_rounds=2, round 2 is allowed once, then round 3 is refused
+    (unit_dir / "fidelity_summary.json").write_text(
+        json.dumps(
+            {
+                "total_nodes": 2,
+                "faithful": 1,
+                "changed": 1,
+                "added": 0,
+                "findings": [{"id": "N1", "kind": "Observation", "verdict": "changed", "detail": "小瑕疵"}],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (unit_dir / "roundtrip_diff.json").write_text(json.dumps({"core_argument_omissions": [], "stance_and_logic_distortions": []}), encoding="utf-8")
+    res2 = repair.repair_unit_once(series_id, "U03", data_base_dir=tmp_path, skip_review=True, max_rounds=2)
+    assert (unit_dir / "repair-r2-receipt.json").exists()
+    assert (unit_dir / ".repair_r2_before" / "unit-argument.json").exists()
+    with pytest.raises(RuntimeError, match="already used its 2 bounded repair rounds"):
+        repair.repair_unit_once(series_id, "U03", data_base_dir=tmp_path, skip_review=True, max_rounds=2)
 
     # Ledger recorded and cross-series recurrence detection works
     ledger_path = tmp_path / "unit_argument_series" / repair.LEDGER_FILENAME
@@ -161,7 +182,7 @@ def test_repair_unit_once_archives_caps_at_one_round_and_logs_ledger(tmp_path, m
         },
     )
     summary = repair.summarize_repair_ledger(ledger_path)
-    assert summary["total_repairs"] == 2
+    assert summary["total_repairs"] == 3
     assert len(summary["recurring_cross_series"]) == 1
     assert summary["recurring_cross_series"][0]["pattern"] == "fidelity:changed:Question"
     assert summary["recurring_cross_series"][0]["series_count"] == 2

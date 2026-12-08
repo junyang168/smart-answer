@@ -52,12 +52,12 @@ description: 端到端執行與運維一個講道系列的「論證層 → 逐�
 - **權威設計**：
   - `docs/wang-knowledge-platform/10-extraction/unit_argument_design.md`
   - `docs/wang-knowledge-platform/10-extraction/series_argument_design.md`
-- **單系列推進紀律（嚴禁搶跑下一個系列）**：
+- **單系列推進紀律（系統性問題未解前嚴禁搶跑下一個系列）**：
   - 一次只跑 **1 個系列**（`series_batch_runner.py --max-series 1`）。
-  - **當前系列尚未「做完」之前，絕不得提前 kick off 下一個系列**。
-  - **「做完」的定義**：該系列全部單元皆已完成收口入庫（系統性問題已完成 RCA 修復＋回歸測試＋盲跑重驗；剩餘零星偶發已完成 1 輪受控定點修補 `--phase repair` 並獨立重審通過，或極少數經確認交由人工裁決），使整個系列達到 **ready for PPT generation** 狀態。
+  - **在當前系列的系統性問題（與上游 ASR 錯字）完全解決前，絕不得啟動下一個系列**。
+  - **一旦所有系統性問題皆已收口、僅剩零星 `one-off` 小瑕疵時，即可啟動下一個系列**；同時對該批 `one-off` 單元提供最多 **2 輪**受控定點修補（`--phase repair`，硬上限 2 輪），2 輪後仍未過的交人工裁決，使系列收口到 **ready for PPT generation**。
 - **偶發定點修補與跨系列台帳（必記、必對照）**：
-  - 排除系統性缺陷後，對剩餘孤立偶發單元執行上限 **1 輪** 的受控定點修補：`backend/.venv/bin/python -m backend.pipeline.series_unit_pipeline --series <SERIES> --phase repair`（自動歸檔 `.repair_r1_before/`、寫 `repair-r1-receipt.json`、重跑完整獨立審核、全綠才入庫）。
+  - 排除系統性缺陷後，對剩餘孤立偶發單元執行上限 **2 輪** 的受控定點修補：`backend/.venv/bin/python -m backend.pipeline.series_unit_pipeline --series <SERIES> --phase repair`（每輪自動歸檔 `.repair_r{N}_before/`、寫 `repair-r{N}-receipt.json`、重跑完整獨立審核、全綠才入庫）。
   - 每次定點修補的問題都會自動寫入跨系列台帳 `unit_argument_series/one_off_repair_ledger.jsonl`。**下一個系列跑完做 RCA 時，必須同時檢查此台帳**：凡先前當作「偶發」的問題在跨系列再次出現，立刻升格為 **systemic issue**，透過改 prompt 或改程式碼＋補回歸測試根治。
 - **重點規則**：任何單元重做或重新入庫，系列論證自動標為過期；重跑按請求 SHA 重放未變步驟。
 - **交接閘門**：所有單元入庫並通過檢核（ready for PPT generation）後，由負責人在 `/admin/wang/series/[seriesId]` 點擊「核准論證層並排隊生成 PPT」。
