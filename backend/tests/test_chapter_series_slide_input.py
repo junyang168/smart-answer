@@ -321,3 +321,45 @@ def test_list_cases_skips_one_slide_when_leaves_span_exceeds_300_seconds():
     }
     cases = list_cases(argument, positions)
     assert not any(c["kind"] == "one_slide" for c in cases)
+
+
+def test_list_cases_skips_one_slide_across_recordings_or_over_80_sentences():
+    """Romans 3 U09 N17: two leaves across two recordings had t1 - t0 < 300s (timestamps reset) and 601 sentences."""
+    from backend.pipeline.chapter_series_slide_input import list_cases
+
+    sentences = [
+        {"source_id": "L1", "start": 1500.0, "end": 1510.0, "text": "第一堂例子。"},
+        {"source_id": "L2", "start": 1600.0, "end": 1610.0, "text": "第二堂例子。"},
+    ]
+    positions = {1: "S0001", 2: "S0002"}
+    argument = {
+        "sentences": sentences,
+        "nodes": {
+            "N17": {"kind": "claim", "at": [1]},
+            "N18": {"kind": "evidence", "at": [1]},
+            "N52": {"kind": "evidence", "at": [2]},
+        },
+        "edges": [
+            {"from_id": "N18", "to_id": "N17", "relation": "illustrates", "at": [1]},
+            {"from_id": "N52", "to_id": "N17", "relation": "illustrates", "at": [2]},
+        ],
+    }
+    cases = list_cases(argument, positions)
+    assert not any(c["kind"] == "one_slide" for c in cases)
+
+    # Same recording, timestamps within 300s, listed=True, but >80 sentences apart: still must not force one_slide.
+    many = [{"source_id": "L1", "start": float(i), "end": float(i + 1), "text": f"句{i}"} for i in range(1, 95)]
+    pos_many = {i: f"S{i:04d}" for i in range(1, 95)}
+    arg_many = {
+        "sentences": many,
+        "nodes": {
+            "N17": {"kind": "claim", "at": [1]},
+            "N18": {"kind": "evidence", "at": [1]},
+            "N52": {"kind": "evidence", "at": [90]},
+        },
+        "edges": [
+            {"from_id": "N18", "to_id": "N17", "relation": "illustrates", "at": [1]},
+            {"from_id": "N52", "to_id": "N17", "relation": "illustrates", "at": [90]},
+        ],
+    }
+    assert not any(c["kind"] == "one_slide" for c in list_cases(arg_many, pos_many))
