@@ -342,13 +342,35 @@ def _next_pending_queue(data: Path) -> tuple[Path, dict[str, Any]] | None:
     return qpath, qdata
 
 
+def _unresolved_blocking_series(data: Path) -> list[dict[str, Any]]:
+    """Return prior series halted in needs_attention/stage_blocked that must be closed before starting another."""
+    base = Path(data) / "unit_argument_series"
+    if not base.is_dir():
+        return []
+    blocking: list[dict[str, Any]] = []
+    for qpath in sorted(base.glob("*/slides-orchestrator/queue.json")):
+        try:
+            qdata = json.loads(qpath.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if qdata.get("status") in {"needs_attention", "stage_blocked"}:
+            blocking.append(qdata)
+    return blocking
+
+
 def process_queue(
     data: Path,
     *,
     orchestrate_fn: Callable[..., tuple[int, dict[str, Any]]] | None = None,
     max_series: int | None = None,
+    block_on_unresolved: bool = True,
 ) -> dict[str, Any]:
-    """Drain queued series one at a time under a global non-blocking flock."""
+    """Drain queued series one at a time under a global non-blocking flock.
+
+    When `block_on_unresolved=True` (default), refuses to kick off a newly queued
+    series while any earlier series remains in `needs_attention` or `stage_blocked`
+    so systemic defects are triaged and fixed before propagating across series.
+    """
     data = Path(data).resolve()
     root = preview_root(data)
     root.mkdir(mode=0o750, parents=True, exist_ok=True)
@@ -367,6 +389,14 @@ def process_queue(
             if nxt is None:
                 break
             qpath, qdata = nxt
+            if block_on_unresolved and qdata.get("status") == "queued":
+                blocking = [b for b in _unresolved_blocking_series(data) if b.get("series_id") != qdata.get("series_id")]
+                if blocking:
+                    return {
+                        "locked": False,
+                        "processed": processed,
+                        "blocked_by": [str(b.get("series_id") or "") for b in blocking],
+                    }
             series_id = str(qdata["series_id"])
             sdir = series_dir_for(data, series_id)
             qdata["status"] = "running"

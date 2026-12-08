@@ -16,6 +16,13 @@ def catalog(data):
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def _supported_study_books() -> set[str]:
+    books_path = Path(__file__).resolve().parents[2] / "web" / "private" / "scripture-study" / "books.json"
+    if not books_path.is_file():
+        return {"MAT"}
+    return {str(row["code"]).upper() for row in json.loads(books_path.read_text(encoding="utf-8")) if row.get("code")}
+
+
 def snapshot(path):
     obj = json.loads(path.read_text())
     version = obj.pop("version")
@@ -35,12 +42,23 @@ def inventory(data):
     result = []
     for path in sorted((data / "unit_argument_series").glob("*/segmentation.json")):
         spec = json.loads(path.read_text())
+        if spec.get("source_type") == "notes":
+            continue
         sid = path.parent.name
-        lectures = {row["lecture"]: row["source_id"] for row in spec["sources"]}
+        lectures = {
+            row["lecture"]: row["source_id"]
+            for row in (spec.get("sources") or [])
+            if "lecture" in row and "source_id" in row
+        }
         units = []
-        for unit in spec["units"]:
+        for unit in spec.get("units") or []:
+            ranges = unit.get("ranges")
+            if not ranges:
+                continue
             uid = unit["unit_id"]
-            expected = list(dict.fromkeys(lectures[r.split("-")[0]] for r in unit["ranges"]))
+            expected = list(dict.fromkeys(lectures[r.split("-")[0]] for r in ranges if r.split("-")[0] in lectures))
+            if not expected:
+                continue
             choices = []
             for version, obj in previews:
                 if obj["sub_unit"] != uid or not obj["playback"].get("selection_preview"):
@@ -53,6 +71,7 @@ def inventory(data):
                     automatic = state(data, StudyRelease(sid, uid, version)) if (
                         existing.get("version") == version and existing.get("study_prepare")) else None
                     choices.append({"version": version, "chapter": obj["chapter"], "title": obj["title"],
+                                    "source": obj["source"],
                                     "study_automatic": automatic,
                                     "study_input": study_input,
                                     "study_ready": study_input is not None,
@@ -147,7 +166,8 @@ def promote(data, series, selected, *, whole, previous, expected_study=None, app
                 entries[uid]["study"] = key
             elif prior.get("version") == version:
                 entries[uid].update({k: prior[k] for k in ("study", "study_input", "study_prepare", "study_receipt") if k in prior})
-            if prepare_study and "study" not in entries[uid] and obj["chapter"].startswith("mat-"):
+            book_code = obj["chapter"].split("-", 1)[0].upper()
+            if prepare_study and "study" not in entries[uid] and book_code in _supported_study_books():
                 entries[uid]["study_prepare"] = True
             if apply:
                 target = dest / (version + ".json")

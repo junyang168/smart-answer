@@ -151,3 +151,43 @@ def test_promote_accepts_unit_mode_semantic_eval_across_multiple_recordings(tmp_
     (root / (v_bad + ".json")).write_text(json.dumps({**partial, "version": v_bad}))
     with pytest.raises(ValueError, match="Eval"):
         pub.promote(data, "series", {"U02": v_bad}, whole=True, previous={})
+
+
+def test_inventory_skips_notes_series_without_audio_ranges(tmp_path):
+    data = tmp_path / "web/data"
+    notes_spec = data / "unit_argument_series/notes-matthew-01/segmentation.json"
+    notes_spec.parent.mkdir(parents=True)
+    notes_spec.write_text(json.dumps({
+        "source_type": "notes",
+        "series": "筆記系列",
+        "sources": [{"lecture": "N1", "source_id": "馬太福音1"}],
+        "units": [{"unit_id": "U01", "passage": "太 1", "block_indices": [0, 1]}],
+    }))
+    no_ranges_spec = data / "unit_argument_series/no-ranges-series/segmentation.json"
+    no_ranges_spec.parent.mkdir(parents=True)
+    no_ranges_spec.write_text(json.dumps({
+        "series": "無音訊段落系列",
+        "sources": [{"lecture": "N1", "source_id": "doc"}],
+        "units": [{"unit_id": "U01", "passage": "太 1"}],
+    }))
+    audio_spec = data / "unit_argument_series/audio-series/segmentation.json"
+    audio_spec.parent.mkdir(parents=True)
+    audio_spec.write_text(json.dumps({
+        "series": "羅馬書釋經（一）",
+        "sources": [{"lecture": "L1", "source_id": "rom-1"}],
+        "units": [{"unit_id": "U01", "passage": "羅 1", "ranges": ["L1-S1"]}],
+    }))
+    root = pub.preview_root(data)
+    root.mkdir()
+    row = {"source_id": "rom-1", "transcript_id": "rom-1", "slides": [{"title": "引論"}],
+           "media_url": "audio", "stretches": [{"start": 1, "end": 3}]}
+    obj = {"sub_unit": "U01", "title": "引論", "source": "Ruxin", "chapter": "rom-1-1-32",
+           "files": {"semantic-eval": "sha"},
+           "playback": {"selection_preview": True, "sections": [{"sermons": [row]}]}}
+    v = pub.digest(obj)
+    (root / (v + ".json")).write_text(json.dumps({**obj, "version": v}))
+
+    inv = pub.inventory(data)
+    assert [g["id"] for g in inv] == ["audio-series"]
+    assert inv[0]["units"][0]["choices"][0]["version"] == v
+    assert inv[0]["units"][0]["choices"][0]["source"] == "Ruxin"

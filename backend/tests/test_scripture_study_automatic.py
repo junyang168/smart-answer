@@ -416,3 +416,269 @@ def test_process_passes_previous_unit_context_to_generator_and_reviewer(release_
     assert models[0].calls[0]["previous_unit"]["unit"] == "U18"
     assert models[0].calls[0]["previous_unit"]["passage"] == "太19"
     assert models[1].calls[0]["source"]["previous_unit"]["unit"] == "U18"
+
+
+def test_pipelined_review_starts_before_all_selections_finish(release_case, monkeypatch):
+    """Concurrency proof: U18 enters Review while U19 is still blocked in Select."""
+    import threading
+
+    data, versions, _ = release_case
+    monkeypatch.setattr(study, "wake", lambda *_: None)
+    listening.publish_request(data, request(versions, "U18", "U19"), apply=True)
+
+    u18_review_started = threading.Event()
+    events: list[str] = []
+    lock = threading.Lock()
+
+    class PipelinedGen:
+        model = "gpt"
+
+        def generate_json(self, system, payload, schema):
+            doc = json.loads(payload)
+            unit = doc["sections"][0]["passage"].rsplit("-", 1)[-1]
+            with lock:
+                events.append(f"select_start:{unit}")
+            if unit == "U19":
+                assert u18_review_started.wait(timeout=5.0), "Review did not overlap with Select"
+            chapter = 19 if unit == "U18" else 20
+            last = 30 if unit == "U18" else 34
+            verse = 13 if unit == "U18" else 25
+            with lock:
+                events.append(f"select_done:{unit}")
+            return {"entries": [{
+                "id": f"topic-{unit}", "title": f"題-{unit}", "intro": "",
+                "verses": [verse, verse], "nodes": ["C1"], "positions": [1, 1],
+                "section": f"mat-{chapter}-1-{last}-series-{unit}", "extension_of": "",
+            }]}
+
+    class PipelinedRev:
+        model = "neon"
+
+        def generate_json(self, system, payload, schema):
+            doc = json.loads(payload)
+            unit = doc["source"]["sections"][0]["passage"].rsplit("-", 1)[-1]
+            with lock:
+                events.append(f"review_start:{unit}")
+            if unit == "U18":
+                u18_review_started.set()
+            return {"approved": True, "findings": [], "issues": []}
+
+    study.run(
+        data,
+        clients=(PipelinedGen(), PipelinedRev()),
+        verify=lambda *_: None,
+        select_workers=2,
+        review_workers=2,
+    )
+    assert u18_review_started.is_set()
+    assert events.index("review_start:U18") < events.index("select_done:U19")
+    for unit in ("U18", "U19"):
+        assert study.state(data, study.StudyRelease("series", unit, versions[unit]))["status"] == "published"
+
+
+def test_pipelined_minor_revision_loops_back_without_deadlock(release_case, monkeypatch):
+    """Multi-unit pipelined run where U18 loops review->select-rev1->review-rev1 while U19 passes directly."""
+    import threading
+
+    data, versions, _ = release_case
+    monkeypatch.setattr(study, "wake", lambda *_: None)
+    listening.publish_request(data, request(versions, "U18", "U19"), apply=True)
+
+    lock = threading.Lock()
+    gen_counts = {"U18": 0, "U19": 0}
+    rev_counts = {"U18": 0, "U19": 0}
+
+    class LoopGen:
+        model = "gpt"
+
+        def generate_json(self, system, payload, schema):
+            doc = json.loads(payload)
+            unit = doc["sections"][0]["passage"].rsplit("-", 1)[-1]
+            with lock:
+                gen_counts[unit] += 1
+                idx = gen_counts[unit]
+            chapter = 19 if unit == "U18" else 20
+            last = 30 if unit == "U18" else 34
+            verse = 13 if unit == "U18" else 25
+            title = "修正後標題" if idx > 1 else f"初版-{unit}"
+            return {"entries": [{
+                "id": f"topic-{unit}", "title": title, "intro": "",
+                "verses": [verse, verse], "nodes": ["C1"], "positions": [1, 1],
+                "section": f"mat-{chapter}-1-{last}-series-{unit}", "extension_of": "",
+            }]}
+
+    class LoopRev:
+        model = "neon"
+
+        def generate_json(self, system, payload, schema):
+            doc = json.loads(payload)
+            unit = doc["source"]["sections"][0]["passage"].rsplit("-", 1)[-1]
+            with lock:
+                rev_counts[unit] += 1
+                idx = rev_counts[unit]
+            if unit == "U18" and idx == 1:
+                return {"approved": False, "findings": [{"severity": "minor", "detail": "標題局部微調"}], "issues": []}
+            return {"approved": True, "findings": [], "issues": []}
+
+    study.run(
+        data,
+        clients=(LoopGen(), LoopRev()),
+        verify=lambda *_: None,
+        select_workers=2,
+        review_workers=2,
+    )
+    assert gen_counts == {"U18": 2, "U19": 1}
+    assert rev_counts == {"U18": 2, "U19": 1}
+    assert study.state(data, study.StudyRelease("series", "U18", versions["U18"]))["status"] == "published"
+    assert study.state(data, study.StudyRelease("series", "U19", versions["U19"]))["status"] == "published"
+
+
+def test_phase_select_then_phase_review_replays_without_recalling_generator(release_case, monkeypatch):
+    data, versions, _ = release_case
+    monkeypatch.setattr(study, "wake", lambda *_: None)
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    gen, rev = pair(19, "U18", 30, 13)
+    release = study.StudyRelease("series", "U18", versions["U18"])
+
+    study.run(data, clients=(gen, rev), verify=lambda *_: None, phase="select")
+    assert [len(gen.calls), len(rev.calls)] == [1, 0]
+    assert study.state(data, release)["status"] == "selected"
+
+    study.run(data, clients=(gen, rev), verify=lambda *_: None, phase="review")
+    assert [len(gen.calls), len(rev.calls)] == [1, 1]
+    assert study.state(data, release)["status"] == "published"
+
+
+def test_series_filter_limits_execution_to_selected_series(release_case, monkeypatch):
+    data, versions, _ = release_case
+    monkeypatch.setattr(study, "wake", lambda *_: None)
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    gen, rev = pair(19, "U18", 30, 13)
+    release = study.StudyRelease("series", "U18", versions["U18"])
+
+    study.run(data, clients=(gen, rev), verify=lambda *_: None, series_filter=["other-series"])
+    assert [len(gen.calls), len(rev.calls)] == [0, 0]
+    assert study.state(data, release)["status"] == "queued"
+
+    study.run(data, clients=(gen, rev), verify=lambda *_: None, series_filter=["series"])
+    assert [len(gen.calls), len(rev.calls)] == [1, 1]
+    assert study.state(data, release)["status"] == "published"
+
+
+def test_study_clients_wait_on_quota_wraps_both_clients(monkeypatch):
+    from backend.pipeline.series_unit_pipeline import QuotaWaitingClient
+
+    gen, rev = study.study_clients(study.REVIEW_MODEL, wait_on_quota=True)
+    assert isinstance(gen, QuotaWaitingClient)
+    assert isinstance(rev, QuotaWaitingClient)
+    assert gen.model == "gpt-6.1-sol"
+    assert rev.model == study.REVIEW_MODEL
+    cloned_gen, cloned_rev = study._clone_clients_for_thread((gen, rev), wait_on_quota=True)
+    assert isinstance(cloned_gen, QuotaWaitingClient)
+    assert isinstance(cloned_rev, QuotaWaitingClient)
+    assert cloned_gen is not gen and cloned_rev is not rev
+
+
+def test_romans_ruxin_render_preserves_audio_source_and_check_public_uses_release_source(tmp_path, monkeypatch):
+    import subprocess
+    from pathlib import Path
+
+    data = tmp_path / "web/data"
+    spec = data / "unit_argument_series/ruxin-rom-1/segmentation.json"
+    spec.parent.mkdir(parents=True)
+    spec.write_text(json.dumps({
+        "series": "Ruxin 羅馬書釋經",
+        "sources": [{"lecture": "L1", "source_id": "rom-lec-1"}],
+        "units": [{"unit_id": "U01", "passage": "羅1:16-17", "ranges": ["L1-S1"]}],
+    }))
+    root = listening.preview_root(data)
+    root.mkdir()
+    text = "福音本是神的大能"
+    obj = {
+        "sub_unit": "U01", "title": "福音與神的義", "source": "Ruxin",
+        "chapter": "rom-1-1-32", "files": {"semantic-eval": "sha"},
+        "playback": {"selection_preview": True, "sections": [{"sermons": [{
+            "source_id": "rom-lec-1", "transcript_id": "rom-lec-1", "media_url": "/audio/rom1.mp3",
+            "slides": [{"at": 2, "title": text}], "stretches": [{"start": 2, "end": 10}],
+            "transcript": [{"at": 2, "end": 10, "text": text}],
+        }]}]},
+    }
+    version = listening.digest(obj)
+    (root / (version + ".json")).write_text(json.dumps({**obj, "version": version}))
+    graph = {
+        "change_set_id": "rev",
+        "sentences": [{"source_id": "rom-lec-1", "text": text, "sentence_id": "1"}],
+        "nodes": {"C1": {"at": [1]}},
+        "edges": [],
+    }
+    monkeypatch.setattr(listening, "reviewed_media", lambda *_: None)
+    monkeypatch.setattr(inputs, "chapter", lambda book, n: {str(i): f"羅1:{i}" for i in range(1, 33)})
+    monkeypatch.setattr(inputs, "_read_unit_from_db", lambda *_: graph)
+
+    gen = SavedModel("gpt", {"entries": [{
+        "id": "rom-1-16", "title": "福音為何是神的大能？", "intro": "聽講者解釋羅 1:16-17。",
+        "verses": [16, 17], "nodes": ["C1"], "positions": [1, 1],
+        "section": "rom-1-1-32-ruxin-rom-1-U01", "extension_of": "",
+    }]})
+    rev = SavedModel("neon", {"approved": True, "findings": [], "issues": []})
+    monkeypatch.setattr(study, "wake", lambda *_: None)
+    listening.publish_request(data, {
+        "series": "ruxin-rom-1", "whole": True, "previous": {},
+        "selected": {"U01": version}, "study": {"U01": None},
+    }, apply=True)
+
+    # First run publishes study object; capture public render HTML with Node renderer.
+    study.run(data, clients=(gen, rev), verify=lambda *_: (_ for _ in ()).throw(ValueError("wait render")))
+    release = study.StudyRelease("ruxin-rom-1", "U01", version)
+    assert study.state(data, release)["status"] == "verifying"
+
+    rendered_html = subprocess.check_output([
+        "node", "--input-type=module", "-e",
+        """import {renderScriptureStudy} from './web/private/scripture-study/render.mjs';
+        process.stdout.write(await renderScriptureStudy('web/private', process.argv[1]));""",
+        str(listening.preview_root(data) / "published"),
+    ], cwd=Path(__file__).resolve().parents[2], text=True)
+
+    # Verify rendered JSON includes ROM chapter and preserves audio_source="Ruxin".
+    import re
+    packet_match = re.search(r'<script id="study-passages" type="application/json">(.*?)</script>', rendered_html, re.S)
+    assert packet_match
+    passages = json.loads(packet_match[1])
+    rom_parts = [p for p in passages if p["book"]["code"] == "ROM" and p["chapter"] == 1]
+    assert len(rom_parts) == 1
+    assert rom_parts[0]["entries"][0]["audio_source"] == "Ruxin"
+
+    # Now verify check_public queries original-audio with source="Ruxin" (not hardcoded NYSC).
+    requested_params = []
+
+    class Reader:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def get(self, path, params=None):
+            requested_params.append((path, params))
+            if path == "/resources/scripture-study":
+                return study.httpx.Response(200, text=rendered_html, request=study.httpx.Request("GET", study.PUBLIC_URL + path))
+            assert path == "/api/public/original-audio/rom-1-1-32"
+            assert params == {"source": "Ruxin"}
+            payload = {"sections": [{
+                "passage": "rom-1-1-32-ruxin-rom-1-U01",
+                "study_version": version,
+                "sermons": [{
+                    "source_id": "rom-lec-1",
+                    "media_url": "/audio/rom1.mp3",
+                    "stretches": [{"start": 2, "end": 10}],
+                }],
+            }]}
+            return study.httpx.Response(200, json=payload, request=study.httpx.Request("GET", study.PUBLIC_URL + path))
+
+    monkeypatch.setattr(study.httpx, "Client", Reader)
+    study.run(data)
+    assert study.state(data, release)["status"] == "published"
+    assert ("/api/public/original-audio/rom-1-1-32", {"source": "Ruxin"}) in requested_params

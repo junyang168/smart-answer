@@ -308,3 +308,142 @@ def test_scripture_study_run_parallel_workers_and_triage_summary(tmp_path, monke
     assert factory_calls >= 1
     assert len(seen_threads) >= 1
     assert (auto.preview_root(data) / "study" / series_id / "triage-summary.md").is_file()
+
+
+def test_process_queue_blocks_next_series_when_prior_unresolved(tmp_path):
+    """Single-series discipline: do not start s-second while s-first is in needs_attention."""
+    data = tmp_path / "data"
+    _make_series(data, "s-first", ["U01"])
+    _make_series(data, "s-second", ["U01"])
+    auto.approve_and_enqueue(data, "s-first", approved_by="owner", wake_worker=False, unready_units_fn=lambda d, s: [])
+    auto.approve_and_enqueue(data, "s-second", approved_by="owner", wake_worker=False, unready_units_fn=lambda d, s: [])
+
+    ran: list[str] = []
+
+    def fail_first(cfg, **kwargs):
+        ran.append(cfg["series"])
+        sf = auto.state_path(data, cfg["series"])
+        sf.parent.mkdir(parents=True, exist_ok=True)
+        sf.write_text(json.dumps({
+            "schema_version": "v1",
+            "series": cfg["series"],
+            "units": {"U01": {"recordings": {"__unit__": {"status": "needs_attention"}}}},
+        }), encoding="utf-8")
+        return 1, {"all_passed": False}
+
+    res = auto.process_queue(data, orchestrate_fn=fail_first)
+    assert ran == ["s-first"]
+    assert res.get("blocked_by") == ["s-first"]
+    assert auto.series_slides_status(data, "s-second")["status"] == "queued"
+
+
+def test_render_report_escalates_recurring_category_from_ledger(tmp_path):
+    ledger = tmp_path / "slides_one_off_repair_ledger.jsonl"
+    orch._append_repair_ledger(ledger, [
+        {"series": "2007-matthew-24-28", "unit_id": "U17", "category": "scripture", "slide": "S0051", "passed_after": True}
+    ])
+    md = orch.render_report({
+        "series": "2014-romans-1",
+        "updated_at": "2026-12-08T00:00:00Z",
+        "units": {
+            "U04": {"recordings": {"__unit__": {
+                "status": "needs_attention",
+                "findings": [{"slide": "S0010", "criterion": "scripture", "severity": "major", "evidence": "missing verse"}],
+            }}},
+        },
+    }, ledger_path=ledger)
+    assert "跨系列台帳升格警示" in md
+    assert "2007-matthew-24-28" in md
+    assert "U04(S0010)" in md
+
+
+def test_repair_unit_once_enforces_one_round_cap_and_writes_ledger(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    sdir = _make_series(data, "2014-romans-1", ["U01"])
+    run_root = sdir / "slides-orchestrator"
+    att3 = run_root / "U01" / "attempt-3"
+    att3.mkdir(parents=True, exist_ok=True)
+    (att3 / "round1.semantic-eval.json").write_text(json.dumps({
+        "checks": [{"slide": "S0012", "criterion": "faithfulness", "passed": False, "evidence": "over-compressed"}]
+    }, ensure_ascii=False), encoding="utf-8")
+
+    fake_plan = {
+        "series": "2014-romans-1",
+        "run_root": str(run_root),
+        "units": [{
+            "unit_id": "U01",
+            "passage": "rom-1-1-7",
+            "as_chapter": "rom-1-1-32",
+            "recordings": [{
+                "source_id": "__unit__",
+                "passage": "rom-1-1-7",
+                "status": "pending",
+                "selection": {},
+                "context": {},
+                "unit_argument_sha256": "a" * 64,
+                "decisions_sha256": "b" * 64,
+            }],
+        }],
+    }
+    monkeypatch.setattr(orch, "plan_series", lambda *a, **k: fake_plan)
+
+    called_dirs: list[Path] = []
+
+    def fake_run(data_root, passage, sub_id, out_dir, **kwargs):
+        called_dirs.append(Path(out_dir))
+        assert kwargs["revise_from"] == att3
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
+        return {"status": "passed"}
+
+    staged_calls: list[str] = []
+
+    def fake_stage(d, passage, uid, dirs, as_chapter=None):
+        staged_calls.append(uid)
+        return {"status": "preview", "version": "c" * 64}
+
+    receipt = orch.repair_unit_once(
+        {"series": "2014-romans-1", "series_dir": str(sdir)},
+        "U01",
+        data_dir=data,
+        run_fn=fake_run,
+        stage_fn=fake_stage,
+    )
+    assert receipt["status_after"] == "passed"
+    assert called_dirs == [run_root / "U01" / "attempt-4"]
+    assert staged_calls == ["U01"]
+    ledger = data / "unit_argument_series" / orch.SLIDES_REPAIR_LEDGER
+    rows = orch._load_repair_ledger(ledger)
+    assert len(rows) == 1 and rows[0]["category"] == "faithfulness" and rows[0]["passed_after"] is True
+
+    with pytest.raises(ValueError, match="1-round bounded repair"):
+        orch.repair_unit_once(
+            {"series": "2014-romans-1", "series_dir": str(sdir)},
+            "U01",
+            data_dir=data,
+            run_fn=fake_run,
+            stage_fn=fake_stage,
+        )
+
+
+def test_infer_unit_chapters_supports_non_matthew_books_and_intro_inheritance():
+    units = [
+        {"unit_id": "U01", "passage": "羅馬書全卷引論"},
+        {"unit_id": "U02", "passage": "羅馬書1:1–7"},
+        {"unit_id": "U03", "passage": "羅馬書3:10"},
+        {"unit_id": "U04", "passage": "約伯記苦難敘事"},
+    ]
+    assert orch._infer_unit_chapters(units) == [
+        "rom-1-1-32",
+        "rom-1-1-32",
+        "rom-3-1-31",
+        "rom-3-1-31",
+    ]
+
+
+def test_resolve_chapter_supports_non_matthew_books():
+    from backend.pipeline.chapter_material import resolve_chapter
+
+    ch = resolve_chapter("rom-1-1-32")
+    assert ch.passage == "rom-1-1-32"
+    with pytest.raises(KeyError):
+        resolve_chapter("rom-1-1-99")
