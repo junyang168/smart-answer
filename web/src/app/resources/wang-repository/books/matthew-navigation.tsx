@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import type { SourceCount } from "./navigation";
 
 export type ReadingDeckLink = {
@@ -181,39 +182,6 @@ export function MatthewBook({
         <section aria-labelledby="matthew-selection" className="space-y-4">
           <h2 id="matthew-selection" className="font-serif text-2xl font-bold">{details?.title ?? (source || "按章查找")}</h2>
           {details && <p className="text-stone-700">{details.format} · {details.description}</p>}
-          {selected?.id === "notes" && Boolean(navigation.notes_overviews?.length) && (
-            <section aria-labelledby="notes-overviews" className="space-y-2 rounded-2xl border border-stone-200 bg-white px-4 py-3 sm:px-5">
-              <h3 id="notes-overviews" className="font-serif text-lg font-bold">結構與總覽</h3>
-              {navigation.notes_overviews?.map((topic) => (
-                <div key={topic.title}>
-                  <h4 className="text-sm font-medium text-stone-600">{topic.title}</h4>
-                  <ul className="divide-y divide-stone-100">
-                    {topic.items.map((item) => (
-                      <li key={item.href} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                        {item.reading_deck ? (
-                          <>
-                            <span className="font-medium text-stone-900">{item.title}</span>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Link href={item.reading_deck.href} prefetch={false} className={primaryAction}>
-                                圖文精讀
-                              </Link>
-                              <Link href={item.href} prefetch={false} className={action}>
-                                閱讀筆記
-                              </Link>
-                            </div>
-                          </>
-                        ) : (
-                          <Link href={item.href} prefetch={false} className="flex min-h-11 items-center text-sm font-medium text-amber-900 underline underline-offset-4">
-                            {item.title}
-                          </Link>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </section>
-          )}
           {selected?.items ? (
             <>
               <p className="text-sm text-stone-600">教會名稱未記錄</p>
@@ -221,44 +189,138 @@ export function MatthewBook({
             </>
           ) : (
             <ol className="divide-y divide-stone-100 overflow-hidden rounded-2xl border border-stone-200 bg-white">
-              {displayed.map((chapter) => (
-                <li key={chapter.chapter} className={`px-4 py-3 sm:px-5 ${source
-                  ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1"
-                  : "space-y-3"} ${chapterInPreparation(source, chapter.chapter) ? "bg-stone-100 text-stone-600" : ""}`}>
-                  <h3 className="font-serif text-lg font-bold">第 {chapter.chapter} 章</h3>
-                  {chapter.sources.filter((item) => !source || item.name === source).map((item) => {
-                    if (chapterInPreparation(item.name, chapter.chapter)) {
-                      return (
-                        <div key={item.name} className={source ? "contents" : "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg bg-stone-100 px-3 py-2 text-stone-600"}>
-                          {!source && <p className="font-medium">{sourceNames[item.name]}</p>}
-                          <p className="col-start-2 row-start-1 text-sm font-semibold">整理校對中</p>
-                        </div>
-                      );
-                    }
-                    const page = chapter.pages?.find((candidate) => candidate.source === item.name);
-                    const href = `${path}/${chapter.chapter}?source=${encodeURIComponent(item.name)}`;
-                    const notes = item.name === "教授釋經筆記";
-                    return (
-                      <div key={item.name} className={source ? "contents" : "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1"}>
-                        {!source && <p className="font-medium">{sourceNames[item.name] ?? item.name}</p>}
-                        <div className="col-start-2 row-start-1 flex flex-wrap justify-end gap-2 whitespace-nowrap">
-                          {page?.reading_deck && (
-                            <Link href={page.reading_deck.href} className={primaryAction} prefetch={false}>
-                              圖文精讀
-                            </Link>
-                          )}
-                          {page && !page.ai_voice && !page.reading_deck && <Link href={href} className={action} prefetch={false}>
-                            {page.kind === "passages" ? "按段落聽原聲" : page.media === "video" ? "逐節觀看" : "聆聽原聲"}
-                          </Link>}
-                          {notes && item.count > 0 && <Link href={`${href}&view=notes`} className={action} prefetch={false}>閱讀筆記</Link>}
-                          {!notes && !page && <Link href={href} className={action} prefetch={false}>查看講道</Link>}
-                        </div>
-                        {page?.title && <p className="col-span-full text-sm text-stone-600">{page.title}</p>}
+              {(() => {
+                const overviewItems =
+                  selected?.id === "notes"
+                    ? (navigation.notes_overviews ?? []).flatMap((topic) => topic.items)
+                    : [];
+                const findOverview = (keyword: string) =>
+                  overviewItems.find((item) => item.href.includes(keyword) || item.title.includes(keyword));
+                const renderOverviewRow = (
+                  key: string,
+                  label: string,
+                  subtitle: string,
+                  item: { title: string; href: string; reading_deck?: ReadingDeckLink } | undefined,
+                ) => {
+                  if (!item) return null;
+                  return (
+                    <li
+                      key={key}
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 bg-amber-50/40 px-4 py-3 sm:px-5"
+                    >
+                      <h3 className="font-serif text-lg font-bold text-stone-950">{label}</h3>
+                      <div className="col-start-2 row-start-1 flex flex-wrap justify-end gap-2">
+                        {item.reading_deck && (
+                          <Link href={item.reading_deck.href} className={primaryAction} prefetch={false}>
+                            圖文精讀
+                          </Link>
+                        )}
+                        <Link href={item.href} className={action} prefetch={false}>
+                          閱讀筆記
+                        </Link>
                       </div>
-                    );
-                  })}
-                </li>
-              ))}
+                      <p className="col-span-full text-sm text-stone-600">{subtitle}</p>
+                    </li>
+                  );
+                };
+
+                const introItem = findOverview("馬太福音結構");
+                const sermonIntroItem = findOverview("引言：登山寶訓");
+                const sermonSummaryItem = findOverview("總結：登山寶訓");
+
+                return (
+                  <>
+                    {renderOverviewRow(
+                      "overview-intro",
+                      "導論",
+                      introItem?.title ?? "福音書的可信性與馬太福音的結構",
+                      introItem,
+                    )}
+                    {displayed.map((chapter) => (
+                      <Fragment key={chapter.chapter}>
+                        {chapter.chapter === 5 &&
+                          renderOverviewRow("overview-sermon-intro", "登山寶訓 · 引言", "登山寶訓的結構", sermonIntroItem)}
+                        <li
+                          className={`px-4 py-3 sm:px-5 ${
+                            source
+                              ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1"
+                              : "space-y-3"
+                          } ${chapterInPreparation(source, chapter.chapter) ? "bg-stone-100 text-stone-600" : ""}`}
+                        >
+                          <h3 className="font-serif text-lg font-bold">第 {chapter.chapter} 章</h3>
+                          {chapter.sources
+                            .filter((item) => !source || item.name === source)
+                            .map((item) => {
+                              if (chapterInPreparation(item.name, chapter.chapter)) {
+                                return (
+                                  <div
+                                    key={item.name}
+                                    className={
+                                      source
+                                        ? "contents"
+                                        : "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg bg-stone-100 px-3 py-2 text-stone-600"
+                                    }
+                                  >
+                                    {!source && <p className="font-medium">{sourceNames[item.name]}</p>}
+                                    <p className="col-start-2 row-start-1 text-sm font-semibold">整理校對中</p>
+                                  </div>
+                                );
+                              }
+                              const page = chapter.pages?.find((candidate) => candidate.source === item.name);
+                              const href = `${path}/${chapter.chapter}?source=${encodeURIComponent(item.name)}`;
+                              const notes = item.name === "教授釋經筆記";
+                              const displayTitle =
+                                notes && chapter.chapter === 1 && page?.title
+                                  ? page.title.replace(/^福音書可信嗎、全書三大段，/, "")
+                                  : page?.title;
+                              return (
+                                <div
+                                  key={item.name}
+                                  className={
+                                    source
+                                      ? "contents"
+                                      : "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1"
+                                  }
+                                >
+                                  {!source && <p className="font-medium">{sourceNames[item.name] ?? item.name}</p>}
+                                  <div className="col-start-2 row-start-1 flex flex-wrap justify-end gap-2">
+                                    {page?.reading_deck && (
+                                      <Link href={page.reading_deck.href} className={primaryAction} prefetch={false}>
+                                        圖文精讀
+                                      </Link>
+                                    )}
+                                    {page && !page.ai_voice && !page.reading_deck && (
+                                      <Link href={href} className={action} prefetch={false}>
+                                        {page.kind === "passages"
+                                          ? "按段落聽原聲"
+                                          : page.media === "video"
+                                            ? "逐節觀看"
+                                            : "聆聽原聲"}
+                                      </Link>
+                                    )}
+                                    {notes && item.count > 0 && (
+                                      <Link href={`${href}&view=notes`} className={action} prefetch={false}>
+                                        閱讀筆記
+                                      </Link>
+                                    )}
+                                    {!notes && !page && (
+                                      <Link href={href} className={action} prefetch={false}>
+                                        查看講道
+                                      </Link>
+                                    )}
+                                  </div>
+                                  {displayTitle && <p className="col-span-full text-sm text-stone-600">{displayTitle}</p>}
+                                </div>
+                              );
+                            })}
+                        </li>
+                        {chapter.chapter === 7 &&
+                          renderOverviewRow("overview-sermon-summary", "登山寶訓 · 總結", "登山寶訓的文學結構", sermonSummaryItem)}
+                      </Fragment>
+                    ))}
+                  </>
+                );
+              })()}
             </ol>
           )}
         </section>
