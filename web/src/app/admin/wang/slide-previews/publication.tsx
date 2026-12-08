@@ -8,7 +8,7 @@ import { redirect } from "next/navigation";
 import { authConfig } from "@/app/utils/auth";
 
 type Unit = { id: string; published: string | null; passage: string;
-  choices: { chapter: string; version: string; title: string; study_ready: boolean; study_input: string | null; study_pending: boolean;
+  choices: { chapter: string; version: string; title: string; source?: string; study_ready: boolean; study_input: string | null; study_pending: boolean;
     study_automatic: { status: string; detail?: string } | null }[] };
 type Series = { id: string; title: string; units: Unit[] };
 const studyLabels: Record<string, string> = {
@@ -27,9 +27,10 @@ const studyLabels: Record<string, string> = {
 const route = "/admin/wang/slide-previews";
 export const canPublish = (role: unknown) => role === "admin" || role === "editor";
 
-function publicChapter(passage: string) {
+function publicChapter(passage: string, source?: string) {
   const [book, chapter] = passage.split("-");
-  return `/resources/wang-repository/books/${book}/${chapter}?source=紐約靈命進深會`;
+  const query = source ? `?source=${encodeURIComponent(source)}` : "";
+  return `/resources/wang-repository/books/${book}/${chapter}${query}`;
 }
 
 async function run(args: string[]) {
@@ -90,7 +91,7 @@ export async function Publication({ version }: { version?: string }) {
           ? <span className="ml-2 text-green-800">{choices[i]?.study_pending ? "查經資料已備妥" : "查經資料已發布"}</span>
           : <span className="ml-2 text-amber-900">尚無已核對的查經資料</span>)}
         {u.published && choices[i]?.version === u.published && <Link prefetch={false} className="ml-2 underline"
-          href={publicChapter(choices[i]!.chapter)}>查看公開章頁</Link>}
+          href={publicChapter(choices[i]!.chapter, choices[i]!.source)}>查看公開章頁</Link>}
       </li>)}</ul>
       {complete && !current && <form action={publish.bind(null, request)}>
         {missingStudyCount > 0 && <p className="mb-2 text-sm text-amber-900">

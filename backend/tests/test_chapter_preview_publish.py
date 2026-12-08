@@ -190,3 +190,4 @@ def test_inventory_skips_notes_series_without_audio_ranges(tmp_path):
     inv = pub.inventory(data)
     assert [g["id"] for g in inv] == ["audio-series"]
     assert inv[0]["units"][0]["choices"][0]["version"] == v
+    assert inv[0]["units"][0]["choices"][0]["source"] == "Ruxin"
