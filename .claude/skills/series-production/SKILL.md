@@ -60,7 +60,7 @@ description: 端到端執行與運維一個講道系列的「論證層 → 逐�
   - 排除系統性缺陷後，對剩餘孤立偶發單元執行上限 **2 輪** 的受控定點修補：`backend/.venv/bin/python -m backend.pipeline.series_unit_pipeline --series <SERIES> --phase repair`（每輪自動歸檔 `.repair_r{N}_before/`、寫 `repair-r{N}-receipt.json`、重跑完整獨立審核、全綠才入庫）。
   - 每次定點修補的問題都會自動寫入跨系列台帳 `unit_argument_series/one_off_repair_ledger.jsonl`。**下一個系列跑完做 RCA 時，必須同時檢查此台帳**：凡先前當作「偶發」的問題在跨系列再次出現，立刻升格為 **systemic issue**，透過改 prompt 或改程式碼＋補回歸測試根治。
 - **重點規則**：任何單元重做或重新入庫，系列論證自動標為過期；重跑按請求 SHA 重放未變步驟。
-- **交接閘門**：所有單元入庫並通過檢核（ready for PPT generation）後，由負責人在 `/admin/wang/series/[seriesId]` 點擊「核准論證層並排隊生成 PPT」。
+- **交接閘門（自動觸發 PPT）**：一旦該系列全部單元入庫 PostgreSQL（`allLoaded=True`），管線直接自動呼叫 `series_slides_automatic.approve_and_enqueue(..., approved_by="auto_all_units_loaded")` 排入階段 2 PPT 生成隊列，無需人工按鈕；最終公開發布（`/admin/wang/slide-previews` → `published/catalog.json`）仍保留人工抽查與發布閘門。
 
 ### 階段 2：逐節聆聽 PPT 生成（`series_slides_automatic`）
 - **權威設計**：

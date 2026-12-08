@@ -228,3 +228,25 @@ def test_build_repair_request_scopes_large_unit_under_payload_limit(monkeypatch)
     assert len(req["sentences"]) < len(cand["sentences"])
     assert "N1" in req["nodes"]
     assert "existing_node_ids" in req
+
+
+def test_maybe_auto_enqueue_slides_enqueues_only_when_not_approved_and_ready(tmp_path, monkeypatch):
+    from backend.pipeline import series_slides_automatic as ssa
+    from backend.pipeline import series_unit_pipeline as sup
+
+    calls = []
+    monkeypatch.setattr(ssa, "series_slides_status", lambda data, sid: {"status": "not_approved"})
+    monkeypatch.setattr(
+        ssa,
+        "approve_and_enqueue",
+        lambda data, sid, **kw: calls.append((sid, kw)) or {"status": "queued"},
+    )
+    res = sup.maybe_auto_enqueue_slides("s1", data_base_dir=tmp_path)
+    assert res == {"status": "enqueued", "slides_status": "queued"}
+    assert len(calls) == 1 and calls[0][1]["approved_by"] == "auto_all_units_loaded"
+
+    # Already queued -> no duplicate enqueue
+    monkeypatch.setattr(ssa, "series_slides_status", lambda data, sid: {"status": "queued"})
+    res2 = sup.maybe_auto_enqueue_slides("s1", data_base_dir=tmp_path)
+    assert res2 == {"status": "already_queued"}
+    assert len(calls) == 1

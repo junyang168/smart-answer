@@ -788,6 +788,32 @@ def _resolve_unit_review_model(review_model: str, candidate: Optional[dict[str, 
     return review_model
 
 
+def maybe_auto_enqueue_slides(
+    series_id: str,
+    *,
+    data_base_dir: Path = DEFAULT_DATA_BASE_DIR,
+    approved_by: str = "auto_all_units_loaded",
+) -> Optional[dict[str, Any]]:
+    """Auto-enqueue Stage 2 PPT generation once all units of a series are loaded in PostgreSQL."""
+    try:
+        from backend.pipeline import series_slides_automatic as ssa
+
+        status = ssa.series_slides_status(Path(data_base_dir), series_id)
+        if status.get("status") != "not_approved":
+            return {"status": "already_" + str(status.get("status"))}
+        enqueued = ssa.approve_and_enqueue(
+            Path(data_base_dir),
+            series_id,
+            approved_by=approved_by,
+            wake_worker=True,
+        )
+        return {"status": "enqueued", "slides_status": enqueued.get("status")}
+    except Exception as exc:  # noqa: BLE001
+        if exc.__class__.__name__ == "SeriesNotReadyError":
+            return {"status": "not_ready", "detail": str(exc)}
+        return {"status": "skipped_error", "detail": str(exc)}
+
+
 def run_phase_b(
     series_id: str,
     *,
@@ -931,12 +957,18 @@ def run_phase_b(
         unit_ids=unit_ids,
         write_report=unit_ids is None,
     )
+    slides_auto_enqueue = (
+        maybe_auto_enqueue_slides(series_id, data_base_dir=data_base_dir)
+        if auto_load and conn is None
+        else None
+    )
     return {
         "phase": "b",
         "series_id": series_id,
         "series_dir": str(series_dir),
         "unit_count": len(unit_summaries),
         "units": unit_summaries,
+        **({"slides_auto_enqueue": slides_auto_enqueue} if slides_auto_enqueue is not None else {}),
         "triage": {
             "ready_for_db_count": triage["ready_for_db_count"],
             "blocked_count": triage["blocked_count"],
