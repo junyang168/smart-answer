@@ -64,6 +64,7 @@ def inventory(data):
                     automatic = state(data, StudyRelease(sid, uid, version)) if (
                         existing.get("version") == version and existing.get("study_prepare")) else None
                     choices.append({"version": version, "chapter": obj["chapter"], "title": obj["title"],
+                                    "source": obj["source"],
                                     "study_automatic": automatic,
                                     "study_input": study_input,
                                     "study_ready": study_input is not None,
