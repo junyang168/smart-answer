@@ -693,3 +693,11 @@ def test_grammar_words_includes_shishi_tense_term():
     lines = [{"id": "U001", "start": 0.0, "end": 10.0, "text": "這裡原文的動詞是用過去時態。"}]
     res = chapter_slide_eval.evaluate(slides, lines, candidates=["rom-7-1-25"])
     assert not any("他在講原文或文法" in p for p in res["problems"])
+
+
+def test_reads_scripture_ignores_embedded_parenthetical_gloss():
+    """Dallas Romans 4 U13 S0041: editorial Greek gloss inside verse quote must not break reads_scripture."""
+    from backend.pipeline.chapter_slide_eval import Bible, reads_scripture
+
+    text = "提前2:4 神願意萬人(πάντας ἀνθρώπους 所有的人)得救，明白真道。"
+    assert reads_scripture(text, "1ti-2-4", Bible()) is True
