@@ -261,3 +261,7 @@ def test_extract_prompt_carries_target_verse_and_thesis_invariants():
     assert "不可在例證前過早截斷 positions[1]" in EXTRACT_PROMPT
     assert "必須保留在實際延伸的父題經節上" in EXTRACT_PROMPT
     assert "包括緊接同章 previous_unit 之後" in EXTRACT_PROMPT
+    assert "針對看似反例的經文" in EXTRACT_PROMPT
+    assert "比照父入口的完整起訖範圍" in EXTRACT_PROMPT
+    assert "絕不可把該大段離題閒談併入 positions[1]" in EXTRACT_PROMPT
+    assert "明示「把上禮拜所講的觀念簡單複習一下」" in EXTRACT_PROMPT
