@@ -21,18 +21,20 @@ def test_preview_uses_edited_media_and_source_clock(monkeypatch):
     assert audio.project(projected, None) == projected
 
 
-def test_hold_preserves_existing_snapshot(tmp_path, monkeypatch):
-    index = {"selection_preview": True, "sections": [{"sermons": [{"transcript_id": "lecture", "stretches": [{"start": 1, "end": 10}]}]}]}
-    saved = {"playback": index}
-    version = audio.digest(saved)
-    path = tmp_path / (version + ".json")
-    original = json.dumps({**saved, "version": version})
-    path.write_text(original)
-    monkeypatch.setattr(audio, "preview_root", lambda _: tmp_path)
-    monkeypatch.setattr(audio, "recording_edit", lambda *_: {"decisions": [{"decision": "hold", "interval": [3, 21]}]})
-    with pytest.raises(ValueError, match="unresolved"):
-        audio.refresh_snapshot(None, path)
-    assert path.read_text() == original
+def test_hold_keeps_original_audio_uncut_and_does_not_block(tmp_path, monkeypatch, caplog):
+    row = {"transcript_id": "lecture", "stretches": [{"start": 1, "end": 10}],
+           "media_url": "original.mp3", "transcript": [{"at": 2, "end": 5, "text": "保留"}],
+           "slides": [{"at": 1, "seconds": 9, "points": [{"at": 2}]}]}
+    index = {"selection_preview": True, "sections": [{"sermons": [row]}]}
+    monkeypatch.setattr(audio, "recording_edit", lambda *_: {
+        "decisions": [{"decision": "hold", "interval": [3, 21]}],
+        "excluded": [],
+    })
+    with caplog.at_level("WARNING"):
+        projected = audio.project(index, None)
+    assert projected["sections"][0]["sermons"][0]["media_url"] == "original.mp3"
+    assert projected["sections"][0]["sermons"][0]["stretches"] == [{"start": 1, "end": 10}]
+    assert any("keeping 1 held audio boundary" in rec.message for rec in caplog.records)
 
 
 def test_caption_begins_at_verified_reentry_after_a_cut():
