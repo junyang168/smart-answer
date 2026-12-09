@@ -394,8 +394,12 @@ def demote(nodes, edges, claims):
 def theme_question(theme, theme_sentences, parts):
     """The question of a theme argument: his question from the theme, split into the parts his wording asks."""
     q = theme["question"]
-    return ({"existing_claim": "", "statement": q["statement"], "at": list(q["at"]), "parts": parts},
-            {x: theme_sentences[x] for x in q["at"]})
+    at = list(q.get("at") or [])
+    if not at:
+        # Editorial theme questions have no single ref sentence; ground on member units' anchor sentences.
+        at = list(dict.fromkeys(m["at"][0] for m in theme.get("members", []) if m.get("at")))
+    return ({"existing_claim": "", "statement": q["statement"], "at": at, "parts": parts},
+            {x: theme_sentences[x] for x in at if x in theme_sentences})
 
 
 def check_parts(r):
@@ -422,9 +426,12 @@ def run(series_dir, root, ports, theme=None):
         if theme:
             # Parts follow the clauses of his question (owner 2026-11-30), not the sub-themes it was merged from.
             tq = theme["theme"]["question"]
+            q_at = list(tq.get("at") or [])
+            if not q_at:
+                q_at = list(dict.fromkeys(m["at"][0] for m in theme["theme"].get("members", []) if m.get("at")))
             parts = _step(root, "question", ports,
                           {"question": tq["statement"],
-                           "sentences": [[x, theme["sentences"][x]["text"]] for x in tq["at"]]},
+                           "sentences": [[x, theme["sentences"][x]["text"]] for x in q_at if x in theme["sentences"]]},
                           THEME_PARTS, THEME_PARTS_PROMPT, check_parts, unchanged)["parts"]
             question, q_sentences = theme_question(theme["theme"], theme["sentences"], parts)
             sentences = {**q_sentences, **sentences}
