@@ -754,3 +754,37 @@ def test_inputs_fingerprint_ignores_graph_edge_order():
     base = {"snapshot": "v1", "scope": {"unit": "U02"}, "graph": {"nodes": [], "edges": [edge_a, edge_b]}, "audio": {}, "verses": {}}
     reordered = {"snapshot": "v1", "scope": {"unit": "U02"}, "graph": {"nodes": [], "edges": [edge_b, edge_a]}, "audio": {}, "verses": {}}
     assert _inputs_fingerprint(base) == _inputs_fingerprint(reordered)
+
+
+def test_series_study_status_summarizes_catalog_and_status(tmp_path):
+    from backend.pipeline import scripture_study_automatic as study
+
+    data = tmp_path / "data"
+    dest = study.preview_root(data) / "published"
+    dest.mkdir(parents=True, exist_ok=True)
+    series = "達拉斯聖道教會：羅馬書釋經（二）羅 5–6"
+    v1 = "a" * 64
+    v2 = "b" * 64
+    study.write_json(
+        dest / "catalog.json",
+        {
+            series: {
+                "U01": {"version": v1, "study": "s1"},
+                "U02": {"version": v2},
+            }
+        },
+    )
+    study.write_json(study.StudyRelease(series, "U01", v1).directory(data) / "status.json", {"status": "published"})
+    study.write_json(study.StudyRelease(series, "U02", v2).directory(data) / "status.json", {"status": "no_entries"})
+
+    summary = study.series_study_status(data, [series, "dallas-romans-2"], unit_count=2)
+    assert summary is not None
+    assert summary["status"] == "published"
+    assert summary["done_count"] == 2
+    assert summary["published_count"] == 1
+    assert summary["no_entries_count"] == 1
+
+    study.write_json(study.StudyRelease(series, "U02", v2).directory(data) / "status.json", {"status": "review_required"})
+    summary2 = study.series_study_status(data, [series], unit_count=2)
+    assert summary2["status"] == "needs_attention"
+    assert summary2["needs_attention_count"] == 1

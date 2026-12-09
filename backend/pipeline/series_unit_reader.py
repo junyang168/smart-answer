@@ -325,6 +325,7 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
                 "has_run": True,
                 "status": status,
                 "slides_pipeline": _safe_slides_status(data_base_dir, folder.name),
+                "study_pipeline": _safe_study_status(data_base_dir, folder.name, seg.get("series") or "", unit_count),
             }
             if seg.get("source_type") == "notes_manuscript":
                 srcs = seg.get("sources") or []
@@ -395,6 +396,7 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
                     "argument_excluded": excluded,
                     **({"argument_excluded_reason": excluded_reason} if excluded_reason else {}),
                     "slides_pipeline": None,
+                    "study_pipeline": None,
                 }
             )
 
@@ -441,6 +443,7 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
                             "independent_lectures": False,
                             "argument_excluded": False,
                             "slides_pipeline": None,
+                            "study_pipeline": None,
                         }
                     )
         except Exception:  # noqa: BLE001
@@ -457,6 +460,17 @@ def _safe_slides_status(data_base_dir: Path, series_id: str) -> dict[str, Any] |
         from backend.pipeline.series_slides_automatic import series_slides_status
 
         return series_slides_status(Path(data_base_dir), series_id)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _safe_study_status(
+    data_base_dir: Path, series_id: str, series_title: str = "", unit_count: int = 0
+) -> dict[str, Any] | None:
+    try:
+        from backend.pipeline.scripture_study_automatic import series_study_status
+
+        return series_study_status(Path(data_base_dir), [series_title, series_id], unit_count=unit_count)
     except Exception:  # noqa: BLE001
         return None
 
@@ -560,6 +574,9 @@ def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
         "theme_arguments": [x for x in (_series_argument(folder, labels, theme=d.name)
                                         for d in sorted((folder / "themes").glob("*/")) if d.is_dir()) if x],
         "slides_pipeline": _safe_slides_status(data_base_dir, series_id),
+        "study_pipeline": _safe_study_status(
+            data_base_dir, series_id, seg.get("series") or "", len(unit_rows)
+        ),
     }
 
 
