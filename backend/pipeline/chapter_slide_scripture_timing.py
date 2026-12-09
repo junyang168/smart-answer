@@ -86,6 +86,7 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
     texts = {slug: _scripture_text(slug, bible) for slug in known}
     matches = {}
     explicit = {}
+    explicit_verse_refs = {}
     previous = set()
     active = set()
     for sid, text in source.items():
@@ -96,6 +97,7 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
         said_books = {ref["slug_book"] for item in said if (ref := parse_reference(item)) is not None}
         bare_books = {slug for slug in bare_book_slugs(text, known)
                       if (ref := parse_reference(slug)) is not None and ref["slug_book"] not in said_books}
+        explicit_verse_refs[sid] = explicit_refs
         explicit[sid] = explicit_refs | bare_books
         quoted = _QUOTED_WORDS.findall(text)
         matches[sid] = {slug for slug in known if reads_scripture(text, slug, bible)
@@ -160,10 +162,10 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
             target_ref = parse_reference(slug)
             cited_sids = [
                 sid for sid in source
-                if slug in explicit[sid]
+                if slug in explicit_verse_refs[sid]
                 or (target_ref is not None and any(
                     (eref := parse_reference(ref)) is not None and scripture_covers(eref, target_ref)
-                    for ref in explicit[sid]
+                    for ref in explicit_verse_refs[sid]
                 ))
             ]
             min_sid = cited_sids[0] if cited_sids else None

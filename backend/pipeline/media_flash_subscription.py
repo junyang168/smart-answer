@@ -62,6 +62,12 @@ class FlashSubscription:
                 raise error('Subscription ACP '+method+': '+json.dumps(event['error']))
             return event['result']
 
+    _RETIRED_FLASH_SUCCESSORS={
+        'gemini-3.8-flash-low':'gemini-4-hydrogen-low',
+        'gemini-3.8-flash-medium':'gemini-4-hydrogen-medium',
+        'gemini-3.8-flash-high':'gemini-4-hydrogen-high',
+    }
+
     def generate(self,model,parts,prompt,schema):
         from backend.pipeline.slide_visual_evidence import check_schema
         try:
@@ -73,7 +79,10 @@ class FlashSubscription:
             session=self.rpc('session/new',{'cwd':str(self.folder.resolve()),'mcpServers':[]})
             models=session.get('models',{})
             available={m['modelId'] for m in models.get('availableModels',[])}
-            if model not in available:raise SubscriptionSetupError('Exact Flash subscription model unavailable: '+model)
+            if model not in available:
+                successor=self._RETIRED_FLASH_SUCCESSORS.get(model)
+                if successor in available:model=successor
+                else:raise SubscriptionSetupError('Exact Flash subscription model unavailable: '+model)
             sid=session['sessionId']
             self.rpc('session/set_model',{'sessionId':sid,'modelId':model})
             content=[{'type':'text','text':prompt+'\nReturn only JSON matching this schema. Do not use tools.\n'+json.dumps(schema)},*parts]
