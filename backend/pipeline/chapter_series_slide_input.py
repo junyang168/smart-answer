@@ -174,13 +174,14 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
                 s0.get("source_id") and s1.get("source_id") and s0.get("source_id") != s1.get("source_id")
             )
             # Never force a one_slide constraint across two recordings (timestamps reset per recording)
-            # or across >80 sentences (U09 N17 spanned S0248..S0849 across 2 lectures, forcing 84 points onto 1 slide).
+            # or across >50 sentences (e.g. Dallas 4 U14 C007 had 2 illustrates leaves at S0009 and
+            # S0072 with 12 unrelated claims in between, forcing 64 sentences onto 1 slide).
             too_long = (
                 different_source
                 or (isinstance(t0, (int, float)) and isinstance(t1, (int, float)) and (t1 < t0 or t1 - t0 > 300.0))
-                or (last - first > 80)
+                or (last - first > 50)
             )
-            if not too_long and (listed or (len(leaves) <= 6 and last - first <= 50)):
+            if not too_long and (listed or len(leaves) <= 6):
                 cases.append({
                     "kind": "one_slide", "owner": "argument", "node": parent,
                     "from": positions[first], "to": positions[last],
