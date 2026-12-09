@@ -280,3 +280,8 @@ def test_auto_infer_chapters_and_series_dir_cli_without_config(tmp_path):
     assert rc == 1  # pending units not run yet
     plan = orch.plan_series({"series": series_dir.name, "series_dir": str(series_dir)}, run_root=tmp_path / "run")
     assert [u["as_chapter"] for u in plan["units"]] == ["mat-17-1-27", "mat-17-1-27", "mat-17-1-27"]
+
+
+def test_chapter_for_passage_handles_bare_chapter_with_parenthetical_subtitle():
+    assert orch._chapter_for_passage("羅11（揀選專題引言）") == "rom-11-1-36"
+    assert orch._chapter_for_passage("羅11（揀選專題引言）", preferred_book="rom") == "rom-11-1-36"
