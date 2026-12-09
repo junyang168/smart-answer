@@ -45,6 +45,22 @@ def bare_verse_slugs(text: str, known) -> set[str]:
 
 
 _BOOK_NAMES = dict(CHINESE_BOOKS)
+_COMPACT_CITATION = re.compile(r"([一-龥]{1,6})\s*(\d+[:：]\d+(?:\s*[-–—]\s*\d+)?)")
+
+
+def _compact_citation_slugs(text: str) -> list[str]:
+    """Extract compact written citations embedded in Chinese prose (e.g. 「在羅8:12-13命令」)."""
+    from backend.api.scripture import reference_slugs
+
+    found: list[str] = []
+    for match in _COMPACT_CITATION.finditer(text or ""):
+        prefix, nums = match.group(1), match.group(2).replace("：", ":").replace("–", "-").replace("—", "-")
+        for i in range(len(prefix)):
+            slugs = reference_slugs(f"{prefix[i:]}{nums}")
+            if slugs:
+                found.extend(slugs)
+                break
+    return found
 
 
 def bare_book_slugs(text: str, known) -> set[str]:
@@ -74,6 +90,7 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
     active = set()
     for sid, text in source.items():
         said = [slug for _, slug in spoken_references(_SPOKEN_FILLER.sub("", text))]
+        said += _compact_citation_slugs(text)
         said += sorted(bare_verse_slugs(text, known) or bare_verse_slugs(text, active))
         explicit_refs = {slug for slug in known if any(_related(slug, ref) for ref in said)}
         said_books = {ref["slug_book"] for item in said if (ref := parse_reference(item)) is not None}
