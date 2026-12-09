@@ -603,19 +603,46 @@ def _earlier_term_introduction(
     return None
 
 
-def parse_unit_verses(text: str, chapter: Chapter, chapters: tuple[int, ...]) -> list[str] | None:
+def parse_unit_verses(
+    text: str,
+    chapter: Chapter,
+    chapters: tuple[int, ...],
+    *,
+    chapter_books: dict[int, str] | None = None,
+) -> list[str] | None:
     """Verse labels of a series unit that spans chapters (U16: 太13:53–58, 太14, 太15:21–28);
-    each label must fall in one of the unit's own chapters."""
-    book = chapter_material.verse_range(chapter.passage)[0]
+    each label must fall in one of the unit's own chapters.
+
+    If `text` explicitly names a book (e.g. `馬太福音 5:17-18` or `太 5:17-18`), preserves that
+    book. For bare `chapter:verse` (e.g. `5:17-18`), prefers `chapter_books[chapter_num]` when
+    the slide's displayed scriptures unambiguously identify a cross-book chapter (e.g. Ruxin
+    Romans 9 U10 expounding Matt 5:17-18 under a rom-7 chapter).
+    """
+    raw_text = str(text or "").strip()
+    if raw_text:
+        from backend.api.scripture import parse_reference, slide_reference_slugs
+
+        explicit_slugs = slide_reference_slugs(raw_text)
+        if explicit_slugs:
+            valid = []
+            for slug in explicit_slugs:
+                ref = parse_reference(slug)
+                if ref is None or ref["chapter"] not in chapters:
+                    return None
+                valid.append(slug)
+            return valid
+    default_book = chapter_material.verse_range(chapter.passage)[0]
     out: list[str] = []
-    for match in chapter_exposition._VERSE.finditer(str(text or "")):
+    for match in chapter_exposition._VERSE.finditer(raw_text):
         first_chapter, first, second_chapter, last = match.groups()
         if second_chapter and second_chapter != first_chapter:
             return None
+        ch_num = int(first_chapter)
         start, end = int(first), int(last) if last else int(first)
-        if end < start or int(first_chapter) not in chapters:
+        if end < start or ch_num not in chapters:
             return None
-        out.append(f"{book}-{int(first_chapter)}-{start}" + (f"-{end}" if end != start else ""))
+        book = (chapter_books or {}).get(ch_num, default_book)
+        out.append(f"{book}-{ch_num}-{start}" + (f"-{end}" if end != start else ""))
     return out or None
 
 
@@ -734,12 +761,6 @@ def check(
                    if not any(a <= point["sentence"] <= b for a, b in list_spans)] if listed else points
         if len(points) < FEWEST_POINTS or len(counted) > limit:
             problems.append(f"{title}: 要點 {len(points)} 條")
-        verse_field = str(slide.get("verses") or "")
-        verses = ([] if allow_no_chapter_verses and not verse_field.strip()
-                  else parse_unit_verses(verse_field, chapter, unit_chapters) if unit_chapters
-                  else parse_slide_verses(verse_field, chapter))
-        if verses is None:
-            problems.append(f"{title}: 經節讀不出來或不在這一章（{slide.get('verses')}）")
         scriptures = []
         for item in slide.get("scriptures") or []:
             slugs = slide_reference_slugs(str(item.get("ref") or ""))
@@ -763,6 +784,17 @@ def check(
                           or reads_scripture(text_at[item["sentence"]], item["slug"], bible)] + confirmed
         scriptures = merge_scripture_ranges(scriptures, own_ids)
         shown = [parse_reference(item["slug"]) for item in scriptures]
+        books_by_ch: dict[int, set[str]] = {}
+        for ref in shown:
+            if ref is not None:
+                books_by_ch.setdefault(ref["chapter"], set()).add(ref["slug_book"])
+        chapter_books = {ch: next(iter(bks)) for ch, bks in books_by_ch.items() if len(bks) == 1}
+        verse_field = str(slide.get("verses") or "")
+        verses = ([] if allow_no_chapter_verses and not verse_field.strip()
+                  else parse_unit_verses(verse_field, chapter, unit_chapters, chapter_books=chapter_books) if unit_chapters
+                  else parse_slide_verses(verse_field, chapter))
+        if verses is None:
+            problems.append(f"{title}: 經節讀不出來或不在這一章（{slide.get('verses')}）")
         for line in own:
             for _, slug in spoken_references(line["text"]):
                 if not _covers(shown, parse_reference(slug)):

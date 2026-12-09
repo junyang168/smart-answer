@@ -503,6 +503,19 @@ def test_locate_cuv_span_handles_variants_and_translator_brackets_fail_closed():
     assert loc(vmat28, "名") is None
 
 
+def test_parse_unit_verses_preserves_cross_book_reference_from_text_or_slide_scriptures():
+    """Ruxin Romans 9 U10: Matt 5:17-18 expounded under rom-7-1-25 must NOT become rom-5-17-18."""
+    from backend.pipeline.chapter_material import resolve_chapter
+
+    rom7 = resolve_chapter("rom-7-1-25")
+    # Explicit book name in verses field
+    assert chapter_slides.parse_unit_verses("馬太福音 5:17-18", rom7, (5, 7, 11)) == ["mat-5-17-18"]
+    # Bare 5:17-18 disambiguated by the slide's own displayed scriptures ({5: "mat"})
+    assert chapter_slides.parse_unit_verses("5:17-18", rom7, (5, 7, 11), chapter_books={5: "mat"}) == ["mat-5-17-18"]
+    # Without cross-book hint, falls back to chapter's own book
+    assert chapter_slides.parse_unit_verses("7:12", rom7, (5, 7, 11)) == ["rom-7-12"]
+
+
 def test_a_verse_read_again_later_on_the_slide_appears_again():
     kept = [{"id": "U001", "start": 0.0, "end": 100.0,
              "text": "以賽亞書六十一章七節。接著講別的。馬太五章五節。又是以賽亞六十一章第七節所預言的。"}]
