@@ -871,6 +871,8 @@ def check(
                 except (OSError, ValueError):
                     verse_cache[path] = {}
             text = verse_cache[path].get(str(note["verse"]), "")
+            if text.strip() == "併於上節" and note["verse"] > 1:
+                text = verse_cache[path].get(str(note["verse"] - 1), "")
             resolved_span = _locate_cuv_span(text, note["span"])
             if resolved_span is not None:
                 note = {**note, "span": resolved_span}

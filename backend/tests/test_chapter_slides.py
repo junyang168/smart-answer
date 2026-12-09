@@ -841,3 +841,29 @@ def test_cross_book_same_chapter_never_overrides_unit_default_chapter():
     problems, _, slides = chapter_slides.check(raw_slides, kept, rom8, unit_chapters=(1, 3, 5, 6, 8))
     assert not problems
     assert slides[0]["verses"] == ["rom-8-3"]
+
+
+def test_inline_note_on_cuv_merged_verse_locates_span_in_previous_verse():
+    """Dallas Romans 4 U03: CUV Acts 1:25 is '併於上節' (merged into 1:24); verse=25 must locate span in 1:24."""
+    from backend.pipeline.chapter_material import Chapter
+
+    rom11 = Chapter("rom-11-1-36", "Dallas", ())
+    kept = [
+        {"id": "U1", "start": 0, "end": 10, "text": "使徒行傳一章二十四到二十五節說猶大往自己的地方去了。"},
+    ]
+    raw_slides = [{
+        "first": "S0001", "title": "猶大的結局", "verses": "11:1",
+        "points": [
+            {"sentence": "S0001", "text": "使徒行傳記載猶大往自己的地方去了"},
+            {"sentence": "S0001", "text": "此處不可曲解為預定論"},
+        ],
+        "scriptures": [{"sentence": "S0001", "ref": "徒1:24-25"}],
+        "inline_notes": [{
+            "sentence": "S0001", "scripture": "act-1-24-25", "verse": 25,
+            "span": "往自己的地方去了", "original": "πορευθῆναι εἰς τὸν τόπον τὸν ἴδιον",
+            "explanation": "去到屬於他自己的地方",
+        }],
+    }]
+    problems, _, slides = chapter_slides.check(raw_slides, kept, rom11)
+    assert not problems
+    assert slides[0]["inline_notes"][0]["verse"] == 25

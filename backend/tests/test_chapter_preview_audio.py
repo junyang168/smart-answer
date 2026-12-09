@@ -65,6 +65,23 @@ def test_title_survives_cut_when_its_point_is_in_the_next_stretch():
     assert [(slide["at"], slide["points"]) for slide in shown] == [(10, []), (17, [{"at": 20}])]
 
 
+def test_projected_caption_clamps_rounding_inversion_so_playback_stays_valid():
+    """Dallas Romans 4 U11: 10ms retimer rounding inversion (at=2064.9, end=2064.89) must not fail seam check."""
+    row = {
+        "stretches": [{"start": 2060.0, "end": 2070.0}],
+        "transcript": [{"at": 2064.9, "end": 2064.89, "text": "我舉例來說，"}],
+    }
+    edit = {
+        "clock": [{"start": 2060.0, "end": 2070.0, "media_start": 0.0}],
+        "media": "listening-cut-test.mp3",
+        "excluded": [[0.0, 10.0]],
+        "audio_sha256": "source",
+    }
+    proj = audio.cuts._project_row(row, edit)
+    assert proj["transcript"][0]["end"] == 2064.9
+    assert audio.cuts.playback_problems({"sermons": [proj]}) == []
+
+
 def test_mp3_source_clock_retains_gaps_between_audio_frames(tmp_path):
     import subprocess
 
