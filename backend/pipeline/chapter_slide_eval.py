@@ -38,7 +38,7 @@ _GREEK_TRANSLIT = {
     "ο": "o", "π": "p", "ρ": "r", "σ": "s", "ς": "s", "τ": "t", "υ": "u",
     "φ": "ph", "χ": "ch", "ψ": "ps", "ω": "o",
 }
-_GRAMMAR_WORDS = re.compile(r"原文|希臘文|希伯來文|亞蘭文|文法|語法|時態|現在式|將來式|未來式|過去式|不定過去|複數|單數|後綴|字根|語態")
+_GRAMMAR_WORDS = re.compile(r"原文|希臘文|希伯來文|亞蘭文|文法|語法|時態|時式|現在式|將來式|未來式|過去式|不定過去|複數|單數|後綴|字根|語態")
 _EDITORIAL_ORIGINAL_GLOSS = re.compile(r"[（(]\s*[Ͱ-Ͽἀ-῿֐-׿\s,.;:·]+\s*[）)]")
 # A language name alone is background, not a note to show (owner 2026-12-01, U11: 「只懂希臘文的人
 # 不會這樣講」 argues from the Aramaic setting). He is explaining the original only when the

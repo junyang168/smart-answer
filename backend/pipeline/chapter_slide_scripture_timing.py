@@ -136,13 +136,29 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
         if not candidates:
             # Piecemeal reading across multiple sentences (e.g. Ruxin Romans 8 U18 S0492-S0502
             # expounding John 5:24 clause by clause with Greek notes): check cumulative overlap.
+            # When the verse (or a range covering it) is explicitly cited on this slide (e.g.
+            # Dallas Romans 3 U09 S0051 citing 羅8:12-13), anchor at/after the citation so earlier
+            # sentences from another verse (e.g. S0008 reading rom-8-10-11) cannot hijack it.
             verse_bigrams = _bigrams(texts[slug])
+            target_ref = parse_reference(slug)
+            cited_sids = [
+                sid for sid in source
+                if slug in explicit[sid]
+                or (target_ref is not None and any(
+                    (eref := parse_reference(ref)) is not None and scripture_covers(eref, target_ref)
+                    for ref in explicit[sid]
+                ))
+            ]
+            min_sid = cited_sids[0] if cited_sids else None
             matching_sids = [
                 sid for sid, txt in source.items()
-                if len(_bigrams(txt) & verse_bigrams) >= 2
+                if (min_sid is None or sid >= min_sid)
+                and (not matches[sid] or slug in matches[sid])
+                and len(_bigrams(txt) & verse_bigrams) >= 2
             ]
             combined_overlap = _overlap(" ".join(source[sid] for sid in matching_sids), texts[slug]) if matching_sids else 0.0
-            if len(matching_sids) >= 2 and combined_overlap >= 0.25:
+            if ((min_sid is not None and matching_sids and combined_overlap >= 0.20)
+                    or (len(matching_sids) >= 2 and combined_overlap >= 0.25)):
                 placements.add((matching_sids[0], slug))
                 continue
             # A cited passage he never reads (U02: 「教訓人又醫治百姓諸般的病症」 borrows 4:23's

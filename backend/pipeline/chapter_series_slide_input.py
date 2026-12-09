@@ -76,15 +76,18 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
     return selection, positions
 
 
-def unit_chapters(passage: str, first_segment_verses: list[str]) -> list[int]:
+def unit_chapters(passage: str, first_segment_verses: list[str], *, default_passage: str = "") -> list[int]:
     """Chapters of the unit's own book named in its passage (「太13:53–58；太14；太15:21–28；可1」
     → 13, 14, 15). Other books are labelled through scriptures, not the slide's verse field."""
     from backend.api.scripture import reference_slugs
 
-    book = first_segment_verses[0].split("-")[0]
+    default_parts = default_passage.split("-") if default_passage else []
+    book = default_parts[0] if len(default_parts) >= 2 and default_parts[1].isdigit() else first_segment_verses[0].split("-")[0]
     parts = passage.replace("–", "-").split("；")
     name = re.match(r"\D+", parts[0].strip())
     chapters: set[int] = set()
+    if len(default_parts) >= 2 and default_parts[1].isdigit():
+        chapters.add(int(default_parts[1]))
     for part in parts:
         for slug in reference_slugs(part) or []:
             if slug.split("-")[0] == book:
@@ -456,7 +459,7 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *,
 
     context = {
         "argument_cases": list_cases(argument, positions),
-        **({"unit_chapters": chapters} if len(chapters := unit_chapters(unit["passage"], verses)) > 1 else {}),
+        **({"unit_chapters": chapters} if len(chapters := unit_chapters(unit["passage"], verses, default_passage=passage)) > 1 else {}),
         # A unit that spans several recordings is cut at each recording's edge: a node whose text
         # sits in another lecture is not in this lecture's claims. Keep the whole unit's links
         # (node IDs only) so a question can still reach the points that answer it (U15).
