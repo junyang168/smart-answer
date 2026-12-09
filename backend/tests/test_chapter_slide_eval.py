@@ -663,14 +663,14 @@ def test_greek_transliteration_in_point_satisfies_original_term_check():
 
 
 def test_piecemeal_fallback_anchors_at_explicit_citation_and_skips_earlier_verse():
-    """Dallas Romans 3 U09: rom-8-13 cited at S0051 must not be hijacked by S0008 reading rom-8-10-11."""
+    """Dallas Romans 3 U09: rom-8-13 cited in compact form '在羅8:12-13命令' at S0051 must not be hijacked by S0008."""
     from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
     from backend.pipeline.chapter_slide_eval import Bible
 
     source = {
-        "S0008": "因此，保羅在第八章第十節跟十一節說：基督若在你們心裡，身體就因罪而死，心靈卻因義而活。",
-        "S0009": "然而叫耶穌從死裡復活者的靈，若住在你們心裡，那叫基督耶穌從死裡復活的，也必藉著住在你們心裡的聖靈，使你們必死的身體又活過來。",
-        "S0051": "所以保羅在羅馬書八章十二節到十三節命令基督徒，靠著聖靈治死身體的惡行，必要活著。",
+        "S0008": "因此，保羅在第八章第十節跟十一節必須來說明：『雖然你們的身體因罪而死，聖靈因義帶來生命。』",
+        "S0009": "這位聖靈將來要使你們必死的身體又活過來。",
+        "S0051": "所以保羅在羅8:12-13命令基督徒靠聖靈治死身體（σώμα, physical body）的惡行。",
     }
     placements, problems = _readings_for_slide(
         {"title": "聖靈賜生命"}, source, {"rom-8-10-11", "rom-8-13"}, set(), Bible(), ask=lambda *a, **kw: {}
