@@ -668,6 +668,7 @@ def test_piecemeal_fallback_anchors_at_explicit_citation_and_skips_earlier_verse
     from backend.pipeline.chapter_slide_eval import Bible
 
     source = {
+        "S0001": "各位看，羅馬書第八章強調：耶穌完成救贖的工作後，聖靈帶來義和生命。",
         "S0008": "因此，保羅在第八章第十節跟十一節必須來說明：『雖然你們的身體因罪而死，聖靈因義帶來生命。』",
         "S0009": "這位聖靈將來要使你們必死的身體又活過來。",
         "S0051": "所以保羅在羅8:12-13命令基督徒靠聖靈治死身體（σώμα, physical body）的惡行。",
