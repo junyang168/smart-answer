@@ -744,3 +744,13 @@ def test_completed_preview_series_stages_study_before_human_publish(tmp_path, mo
     assert inv[0]["units"][0]["choices"][0]["study_ready"] is True
     assert listening.promote(data, "ruxin-rom-staged", {"U01": version}, whole=True, previous={}, apply=True) == 1
     assert "study" in listening.catalog(data)["ruxin-rom-staged"]["U01"]
+
+
+def test_inputs_fingerprint_ignores_graph_edge_order():
+    from backend.pipeline.scripture_study_automatic import _inputs_fingerprint
+
+    edge_a = {"from_id": "C01", "to_id": "C02", "relation": "supports", "reason": "r1", "at": [1, 2]}
+    edge_b = {"from_id": "C03", "to_id": "C04", "relation": "contrasts", "reason": "r2", "at": [5]}
+    base = {"snapshot": "v1", "scope": {"unit": "U02"}, "graph": {"nodes": [], "edges": [edge_a, edge_b]}, "audio": {}, "verses": {}}
+    reordered = {"snapshot": "v1", "scope": {"unit": "U02"}, "graph": {"nodes": [], "edges": [edge_b, edge_a]}, "audio": {}, "verses": {}}
+    assert _inputs_fingerprint(base) == _inputs_fingerprint(reordered)
