@@ -373,19 +373,19 @@ def test_list_cases_skips_one_slide_across_recordings_or_over_80_sentences():
     cases = list_cases(argument, positions)
     assert not any(c["kind"] == "one_slide" for c in cases)
 
-    # Same recording, timestamps within 300s, listed=True, but >80 sentences apart: still must not force one_slide.
-    many = [{"source_id": "L1", "start": float(i), "end": float(i + 1), "text": f"句{i}"} for i in range(1, 95)]
-    pos_many = {i: f"S{i:04d}" for i in range(1, 95)}
+    # Same recording, timestamps within 300s, listed=True, but >50 sentences apart (Dallas 4 U14 C007: S0009..S0072): must not force one_slide.
+    many = [{"source_id": "L1", "start": float(i), "end": float(i + 1), "text": f"句{i}"} for i in range(1, 80)]
+    pos_many = {i: f"S{i:04d}" for i in range(1, 80)}
     arg_many = {
         "sentences": many,
         "nodes": {
-            "N17": {"kind": "claim", "at": [1]},
-            "N18": {"kind": "evidence", "at": [1]},
-            "N52": {"kind": "evidence", "at": [90]},
+            "C007": {"kind": "claim", "at": [9]},
+            "N18": {"kind": "evidence", "at": [9]},
+            "N52": {"kind": "evidence", "at": [72]},
         },
         "edges": [
-            {"from_id": "N18", "to_id": "N17", "relation": "illustrates", "at": [1]},
-            {"from_id": "N52", "to_id": "N17", "relation": "illustrates", "at": [90]},
+            {"from_id": "N18", "to_id": "C007", "relation": "illustrates", "at": [9]},
+            {"from_id": "N52", "to_id": "C007", "relation": "illustrates", "at": [72]},
         ],
     }
     assert not any(c["kind"] == "one_slide" for c in list_cases(arg_many, pos_many))
