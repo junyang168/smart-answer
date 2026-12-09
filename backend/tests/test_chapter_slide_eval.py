@@ -632,3 +632,31 @@ def test_piecemeal_clause_by_clause_reading_places_wanted_verse_at_first_clause(
     )
     assert not problems
     assert ("S0492", "jhn-5-24") in placements
+
+
+def test_greek_transliteration_in_point_satisfies_original_term_check():
+    """Dallas Romans 3 U05 S0028/S0036: writing 'sarx' in a point satisfies the Greek term check for 'σάρξ'."""
+    from backend.pipeline import chapter_slide_eval
+
+    slides_ok = [
+        {
+            "first": "S0001", "last": "S0001", "title": "七章的展開與摘要",
+            "points": [{"sentence": "S0001", "text": "七章5–6節先談屬 sarx 的處境。"}],
+            "scriptures": [],
+        },
+    ]
+    slides_missing = [
+        {
+            "first": "S0001", "last": "S0001", "title": "七章的展開與摘要",
+            "points": [{"sentence": "S0001", "text": "七章5–6節先談這個處境（unrelated English word）。"}],
+            "scriptures": [],
+        },
+    ]
+    lines = [
+        {"id": "U001", "start": 0.0, "end": 10.0, "text": "你看七章五節到六節，談到屬「σάρξ, sarx」的情況。"},
+    ]
+    res_ok = chapter_slide_eval.evaluate(slides_ok, lines, candidates=["rom-7-1-25"])
+    assert not any("他在講原文或文法" in p for p in res_ok["problems"])
+
+    res_missing = chapter_slide_eval.evaluate(slides_missing, lines, candidates=["rom-7-1-25"])
+    assert any("他在講原文或文法" in p for p in res_missing["problems"])
