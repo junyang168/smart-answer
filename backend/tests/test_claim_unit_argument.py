@@ -351,11 +351,11 @@ def test_diagnose_graph_structure_flags_isolated_multicomp_and_suspicious_edges(
     assert diag["isolated_nodes"] == ["C003"]
     assert diag["component_count"] == 2
     flags_by_idx = {e["edge_index"]: set(e["flags"]) for e in diag["suspicious_edges"]}
-    assert "backward_support" in flags_by_idx[1]
     assert "oral_or_slide_transition_support" in flags_by_idx[1]
     assert "bidirectional_pair" in flags_by_idx[2]
     assert "bidirectional_pair" in flags_by_idx[3]
-    assert any(f.startswith("long_range_support") for f in flags_by_idx[4])
+    # Normal long-range / backward support (edge 4: C001->N2) must NOT trigger noisy false alarms
+    assert 4 not in flags_by_idx
 
     # Clean 1-component forward graph needs zero audit calls
     clean_nodes = {

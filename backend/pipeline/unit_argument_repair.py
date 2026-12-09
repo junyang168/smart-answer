@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import shutil
+import subprocess
 from typing import Any, Optional
 
 from backend.pipeline import argument_fidelity as fidelity
@@ -39,6 +40,26 @@ LEDGER_FILENAME = "one_off_repair_ledger.jsonl"
 DEFAULT_MAX_REPAIR_ROUNDS = 2
 RECEIPT_FILENAME = "repair-r1-receipt.json"
 ARCHIVE_DIRNAME = ".repair_r1_before"
+
+
+_CACHED_CODE_SHA: Optional[str] = None
+
+
+def _current_code_sha() -> str:
+    global _CACHED_CODE_SHA
+    if _CACHED_CODE_SHA is None:
+        try:
+            out = subprocess.check_output(
+                ["git", "rev-parse", "--short", "HEAD"],
+                cwd=Path(__file__).resolve().parents[2],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=3,
+            ).strip()
+            _CACHED_CODE_SHA = out or "unknown"
+        except Exception:  # noqa: BLE001
+            _CACHED_CODE_SHA = "unknown"
+    return _CACHED_CODE_SHA
 
 
 def _round_paths(unit_dir: Path, round_num: int) -> tuple[Path, Path, Path]:
@@ -643,6 +664,7 @@ def repair_unit_once(
 
     ledger_entry = {
         "timestamp": repair_receipt["timestamp"],
+        "code_sha": _current_code_sha(),
         "round": round_num,
         "series_id": series_id,
         "unit_id": unit_id,
@@ -669,6 +691,57 @@ def repair_unit_once(
     }
 
 
+def _resume_unreviewed_units(
+    series_id: str,
+    unreviewed_unit_ids: list[str],
+    *,
+    data_base_dir: Path,
+    review_model: str,
+    auto_load: bool,
+) -> list[str]:
+    """Resume Phase B review for interrupted units that already have unit-argument.json on disk."""
+    series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
+    resumed: list[str] = []
+    for uid in unreviewed_unit_ids:
+        unit_dir = series_dir / "units" / uid
+        arg_path = unit_dir / "unit-argument.json"
+        if not arg_path.exists():
+            continue
+        candidate = json.loads(arg_path.read_text(encoding="utf-8"))
+        unit_gpt = sup._build_gpt_client()
+        fid_dir = unit_dir / "fidelity"
+        if not (fid_dir / "prefilter.json").exists():
+            ports = artifacts.Models(unit_gpt, unit_dir)
+            rows = fidelity.records(candidate)
+            risk = fidelity.prefilter(rows, fid_dir, ports)
+            pre = fidelity.prefilter_report(rows, risk, candidate=candidate)
+            pre["usage"] = fidelity.usage(fid_dir)
+            fid_dir.mkdir(parents=True, exist_ok=True)
+            (fid_dir / "prefilter.json").write_text(
+                json.dumps(pre, ensure_ascii=False, indent=1), encoding="utf-8"
+            )
+        rt_dir = unit_dir / "roundtrip"
+        if not (rt_dir / "03_stage1_reconstruction.json").exists():
+            roundtrip.run_verification(
+                arg_path,
+                rt_dir,
+                stage1_only=True,
+                reuse_stage1=False,
+                reconstructor_client=unit_gpt,
+            )
+        sup.run_phase_b(
+            series_id,
+            data_base_dir=data_base_dir,
+            unit_ids=[uid],
+            workers=1,
+            review_model=review_model,
+            wait_on_quota=True,
+            auto_load=auto_load,
+        )
+        resumed.append(uid)
+    return resumed
+
+
 def repair_series_blocked(
     series_id: str,
     *,
@@ -680,10 +753,22 @@ def repair_series_blocked(
 ) -> dict[str, Any]:
     """Run up to ``max_rounds`` bounded targeted repair rounds on blocked units of a series."""
     series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
+    resumed_unreviewed: list[str] = []
     if unit_ids:
         targets = list(unit_ids)
     else:
         triage = sup.series_review_triage(series_id, data_base_dir=data_base_dir, write_report=True)
+        unreviewed = list(triage.get("unreviewed_units") or [])
+        if unreviewed:
+            resumed_unreviewed = _resume_unreviewed_units(
+                series_id,
+                unreviewed,
+                data_base_dir=data_base_dir,
+                review_model=review_model,
+                auto_load=auto_load,
+            )
+            if resumed_unreviewed:
+                triage = sup.series_review_triage(series_id, data_base_dir=data_base_dir, write_report=True)
         targets = [b["unit_id"] for b in triage.get("blocked_units") or []]
 
     results = []
@@ -718,6 +803,7 @@ def repair_series_blocked(
     return {
         "phase": "repair",
         "series_id": series_id,
+        "resumed_unreviewed": resumed_unreviewed,
         "results": results,
         "ready_for_db_count": triage_after.get("ready_for_db_count"),
         "blocked_count": triage_after.get("blocked_count"),

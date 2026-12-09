@@ -768,6 +768,10 @@ def series_review_triage(
         for cat, matched in rt_distortion_clusters.items():
             current_pattern_units[f"rt_distortion:{cat}"] = set(matched)
         for pat, matched in sorted(current_pattern_units.items()):
+            # Avoid alert fatigue: require >= 2 units in THIS series plus >= 3 total series
+            # across history before escalating a cross-series red flag.
+            if len(matched) < 2:
+                continue
             hist = ledger_by_pattern.get(pat)
             if not hist:
                 continue

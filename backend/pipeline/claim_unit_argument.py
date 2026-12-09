@@ -438,11 +438,6 @@ def diagnose_graph_structure(reading, nodes, edges):
         if rel == "supports":
             from_at = nodes[a]["at"]
             to_at = nodes[b]["at"]
-            if min(from_at) > max(to_at) + BACKWARD_SUPPORT_MARGIN and nodes[b]["kind"] != "question":
-                reasons.append("backward_support")
-            gap = _min_position_gap(from_at, to_at)
-            if gap >= LONG_RANGE_SUPPORT_GAP:
-                reasons.append(f"long_range_support(gap={gap})")
             edge_at = edge.get("at") or []
             lo_end, hi_end = min(max(from_at), max(to_at)), max(min(from_at), min(to_at))
             crosses_slide = any(lo_end < spos < hi_end for spos in slide_positions)
