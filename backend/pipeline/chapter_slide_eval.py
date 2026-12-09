@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from tempfile import NamedTemporaryFile
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,13 @@ READING_SHARE = 0.7
 #: 已顯示的經文只要有一節與這句這麼相近，就算畫面上有他念的經文。
 SHOWN_SHARE = 0.5
 _ORIGINAL_SCRIPT = re.compile(r"[Ͱ-Ͽἀ-῿֐-׿]")
+_GREEK_WORD = re.compile(r"[Ͱ-Ͽἀ-῿]{2,}")
+_GREEK_TRANSLIT = {
+    "α": "a", "β": "b", "γ": "g", "δ": "d", "ε": "e", "ζ": "z", "η": "e",
+    "θ": "th", "ι": "i", "κ": "k", "λ": "l", "μ": "m", "ν": "n", "ξ": "x",
+    "ο": "o", "π": "p", "ρ": "r", "σ": "s", "ς": "s", "τ": "t", "υ": "u",
+    "φ": "ph", "χ": "ch", "ψ": "ps", "ω": "o",
+}
 _GRAMMAR_WORDS = re.compile(r"原文|希臘文|希伯來文|亞蘭文|文法|語法|時態|現在式|將來式|未來式|過去式|不定過去|複數|單數|後綴|字根|語態")
 _EDITORIAL_ORIGINAL_GLOSS = re.compile(r"[（(]\s*[Ͱ-Ͽἀ-῿֐-׿\s,.;:·]+\s*[）)]")
 # A language name alone is background, not a note to show (owner 2026-12-01, U11: 「只懂希臘文的人
@@ -43,6 +51,29 @@ _EXPLAINS_ORIGINAL = re.compile(
 
 
 _S2T = None
+
+
+def _greek_transliterations(text: str) -> set[str]:
+    """Return lowercase Latin transliterations for Greek words appearing in `text`."""
+    out: set[str] = set()
+    for word in _GREEK_WORD.findall(text):
+        stripped = "".join(
+            ch for ch in unicodedata.normalize("NFD", word.lower())
+            if not unicodedata.combining(ch)
+        )
+        base = "".join(_GREEK_TRANSLIT.get(ch, "") for ch in stripped)
+        if len(base) >= 3:
+            out.add(base)
+            if "u" in base:
+                out.add(base.replace("u", "y"))
+    return out
+
+
+def _mentions_transliteration(text: str, translits: set[str]) -> bool:
+    if not translits:
+        return False
+    words = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", text)}
+    return bool(words & translits)
 
 
 def _to_traditional(text: str) -> str:
@@ -190,8 +221,14 @@ def evaluate(
         spoken_only = _EDITORIAL_ORIGINAL_GLOSS.sub("", spoken_only)
         if _ORIGINAL_SCRIPT.search(spoken_only) or _EXPLAINS_ORIGINAL.search(spoken_only):
             notes = [n for n in slide.get("inline_notes", []) if n.get("original") or n.get("explanation")]
-            mentioned = any(_ORIGINAL_SCRIPT.search(p["text"]) or _GRAMMAR_WORDS.search(p["text"])
-                            or "原" in p["text"] for p in slide["points"])
+            translits = _greek_transliterations(spoken_only)
+            mentioned = any(
+                _ORIGINAL_SCRIPT.search(p["text"])
+                or _GRAMMAR_WORDS.search(p["text"])
+                or "原" in p["text"]
+                or _mentions_transliteration(p["text"], translits)
+                for p in slide["points"]
+            )
             if not notes and not mentioned:
                 problems.append(f"{slide['title']}（{line['id']}）: 他在講原文或文法，這一張沒有原文註解或相應要點")
     return {"problems": problems, "checked_sentences": len(lines)}
