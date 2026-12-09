@@ -297,10 +297,19 @@ def test_compile_recording_clamps_small_asr_boundary_overlap():
     assert sel_7s["pieces"][1]["start"] == 1424.0
     assert sel_7s["pieces"][1]["end"] == 1516.0
 
-    # >10s overlap still fails closed.
+    # Up to 60s ASR boundary start jitter (e.g. Dallas Romans 1 2019-3-17 挽回祭/S0031: 1209..1299 after 1211.1..1255.4) is clamped when end > prev_end.
+    proj_46s = project_script([
+        {"index": 1, "start_time": 1211.1, "end_time": 1255.4, "text": "第一段十個字。"},
+        {"index": 2, "start_time": 1209.0, "end_time": 1299.0, "text": "第二段十個字。"},
+    ])
+    sel_46s, _ = _compile_recording(rows, proj_46s, "L1", "rom-3-1-31", "U01", "T", "sha", ["3:25-26"])
+    assert sel_46s["pieces"][1]["start"] == 1255.4
+    assert sel_46s["pieces"][1]["end"] == 1299.0
+
+    # >60s overlap still fails closed.
     proj_bad = project_script([
         {"index": 1, "start_time": 100.0, "end_time": 200.0, "text": "第一段十個字。"},
-        {"index": 2, "start_time": 185.0, "end_time": 250.0, "text": "第二段十個字。"},
+        {"index": 2, "start_time": 135.0, "end_time": 250.0, "text": "第二段十個字。"},
     ])
     with pytest.raises(ValueError, match="Overlapping source times"):
         _compile_recording(rows, proj_bad, "L1", "rom-13-1-14", "U01", "T", "sha", ["13:1-7"])

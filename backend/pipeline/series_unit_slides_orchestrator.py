@@ -108,16 +108,23 @@ def _chapter_for_passage(passage_text: str, *, preferred_book: str | None = None
     """Resolve default chapter slug from a unit's Chinese passage string (any Bible book)."""
     from backend.api.scripture import reference_slugs
 
-    normalized = slide_input._normalize_passage_numerals(passage_text)
+    normalized = slide_input._normalize_passage_numerals(re.sub(r"[（(][^）)]*[）)]", "", passage_text))
     clauses = [c.strip() for c in re.split(r"[；;]", normalized) if c.strip()]
     # Ignore trailing cross-reference clauses explicitly marked as 旁證/旁证.
     primary_clauses = [clauses[0]] + [c for c in clauses[1:] if "旁證" not in c and "旁证" not in c] if clauses else []
     target_text = "；".join(primary_clauses)
     parts = [p.strip() for p in re.split(r"[；;、,，]", target_text) if p.strip()]
+
+    def _part_slugs(part: str) -> list[str]:
+        slugs = reference_slugs(part) or []
+        if not slugs and re.search(r"\d+$", part):
+            slugs = reference_slugs(f"{part}:1") or []
+        return slugs
+
     if preferred_book:
         pref = preferred_book.lower()
         for part in parts:
-            for slug in reference_slugs(part) or []:
+            for slug in _part_slugs(part):
                 book, chap = slug.split("-")[:2]
                 if book.lower() == pref and chap.isdigit():
                     return _book_chapter_slug(book, int(chap))
@@ -128,14 +135,14 @@ def _chapter_for_passage(passage_text: str, *, preferred_book: str | None = None
         raise ValueError(f"Cannot resolve {pref} chapter from passage: {passage_text!r}")
 
     for part in parts:
-        for slug in reference_slugs(part) or []:
+        for slug in _part_slugs(part):
             if slug.startswith("mat-"):
                 return matthew_chapter_slug(int(slug.split("-")[1]))
     match = re.search(r"(?:馬太福音|馬太|太)\s*(\d+)", target_text)
     if match:
         return matthew_chapter_slug(int(match.group(1)))
     for part in parts:
-        for slug in reference_slugs(part) or []:
+        for slug in _part_slugs(part):
             book, chap = slug.split("-")[:2]
             if chap.isdigit():
                 return _book_chapter_slug(book, int(chap))
