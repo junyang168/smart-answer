@@ -713,3 +713,108 @@ def test_verified_repeat_does_not_displace_the_first_actual_reading(tmp_path):
                                                cuv_root=tmp_path, verified_scriptures=verified)
     assert not problems
     assert slides[0]["scriptures"] == [{"sentence": "S0002", "slug": "mat-13-17"}, *verified]
+
+
+def test_unit_chapter_books_resolves_bare_cross_book_verses_on_continuation_slides():
+    from backend.pipeline.chapter_material import Chapter
+
+    rom_chapter = Chapter('rom-3-1-31', 'Ruxin', ())
+    kept = [
+        {"id": "U1", "start": 0, "end": 10, "text": "耶穌說律法一點一畫也不能廢去，都要成全。"},
+        {"id": "U2", "start": 10, "end": 20, "text": "接著看綿羊山羊的比喻，作在我這弟兄中一個最小的身上。"},
+        {"id": "U3", "start": 20, "end": 30, "text": "這是延續說明前面的審判原則，沒有新讀經文。"},
+        {"id": "U4", "start": 30, "end": 40, "text": "馬可福音七章十九節說各樣食物都是潔淨的，仍呼應成全律法。"},
+    ]
+    raw_slides = [
+        {
+            "first": "S0001", "title": "成全律法", "verses": "5:18",
+            "points": [
+                {"sentence": "S0001", "text": "律法一點一畫都不能廢去"},
+                {"sentence": "S0001", "text": "基督來乃是要成全律法"},
+            ],
+            "scriptures": [{"sentence": "S0001", "ref": "馬太福音 5:18"}],
+        },
+        {
+            "first": "S0002", "title": "綿羊與山羊", "verses": "25:32-46",
+            "points": [
+                {"sentence": "S0002", "text": "作在最小弟兄身上"},
+                {"sentence": "S0002", "text": "就是作在主自己身上"},
+            ],
+            "scriptures": [{"sentence": "S0002", "ref": "馬太福音 25:40"}],
+        },
+        {
+            "first": "S0003", "title": "延續說明", "verses": "25:40, 25:45",
+            "points": [
+                {"sentence": "S0003", "text": "審判的根據在於對弟兄的態度"},
+                {"sentence": "S0003", "text": "正面與反面原則前後呼應"},
+            ],
+            "scriptures": [],
+        },
+        {
+            "first": "S0004", "title": "潔淨條例與成全", "verses": "5:18",
+            "points": [
+                {"sentence": "S0004", "text": "各樣食物都是潔淨的"},
+                {"sentence": "S0004", "text": "禮儀成全不違背律法本意"},
+            ],
+            "scriptures": [{"sentence": "S0004", "ref": "馬可福音 7:19"}],
+        },
+    ]
+    problems, _, slides = chapter_slides.check(
+        raw_slides,
+        kept,
+        rom_chapter,
+        unit_chapters=(5, 7, 25),
+    )
+    assert not problems
+    assert slides[0]["verses"] == ["mat-5-18"]
+    assert slides[1]["verses"] == ["mat-25-32-46"]
+    assert slides[2]["verses"] == ["mat-25-40", "mat-25-45"]
+    assert slides[3]["verses"] == ["mat-5-18"]
+
+
+def test_unit_chapter_books_keeps_default_book_when_unit_chapter_is_ambiguous():
+    from backend.pipeline.chapter_material import Chapter
+
+    rom_chapter = Chapter('rom-3-1-31', 'Ruxin', ())
+    kept = [
+        {"id": "U1", "start": 0, "end": 10, "text": "羅馬書五章一節講因信稱義。"},
+        {"id": "U2", "start": 10, "end": 20, "text": "馬太福音五章十八節講成全律法。"},
+        {"id": "U3", "start": 20, "end": 30, "text": "這裡沒有顯示新經文，只寫五章一節。"},
+    ]
+    raw_slides = [
+        {
+            "first": "S0001", "title": "因信稱義", "verses": "5:1",
+            "points": [
+                {"sentence": "S0001", "text": "因信稱義得與神相和"},
+                {"sentence": "S0001", "text": "藉主耶穌基督進入恩典"},
+            ],
+            "scriptures": [{"sentence": "S0001", "ref": "羅馬書 5:1"}],
+        },
+        {
+            "first": "S0002", "title": "成全律法", "verses": "5:18",
+            "points": [
+                {"sentence": "S0002", "text": "律法一點一畫都不能廢去"},
+                {"sentence": "S0002", "text": "都要成全"},
+            ],
+            "scriptures": [{"sentence": "S0002", "ref": "馬太福音 5:18"}],
+        },
+        {
+            "first": "S0003", "title": "延續羅馬書", "verses": "5:1",
+            "points": [
+                {"sentence": "S0003", "text": "延續討論因信稱義"},
+                {"sentence": "S0003", "text": "回到本章主軸"},
+            ],
+            "scriptures": [],
+        },
+    ]
+    problems, _, slides = chapter_slides.check(
+        raw_slides,
+        kept,
+        rom_chapter,
+        unit_chapters=(5,),
+    )
+    assert not problems
+    # Slide-level unambiguous book still wins on slides 1 & 2; ambiguous chapter 5 falls back to default_book on slide 3.
+    assert slides[0]["verses"] == ["rom-5-1"]
+    assert slides[1]["verses"] == ["mat-5-18"]
+    assert slides[2]["verses"] == ["rom-5-1"]

@@ -641,7 +641,7 @@ def parse_unit_verses(
         start, end = int(first), int(last) if last else int(first)
         if end < start or ch_num not in chapters:
             return None
-        book = (chapter_books or {}).get(ch_num, default_book)
+        book = (chapter_books or {}).get(ch_num, default_book).lower()
         out.append(f"{book}-{ch_num}-{start}" + (f"-{end}" if end != start else ""))
     return out or None
 
@@ -712,6 +712,19 @@ def check(
         problems.append("投影片的第一句沒有按次序遞增")
     if problems:
         return problems, unshown, []
+
+    unit_books_by_ch: dict[int, set[str]] = {}
+    for item in verified_scriptures:
+        ref = parse_reference(item["slug"])
+        if ref is not None:
+            unit_books_by_ch.setdefault(ref["chapter"], set()).add(ref["slug_book"].lower())
+    for slide in slides:
+        for item in slide.get("scriptures") or []:
+            for slug in slide_reference_slugs(str(item.get("ref") or "")):
+                ref = parse_reference(slug)
+                if ref is not None:
+                    unit_books_by_ch.setdefault(ref["chapter"], set()).add(ref["slug_book"].lower())
+    unit_chapter_books = {ch: next(iter(bks)) for ch, bks in unit_books_by_ch.items() if len(bks) == 1}
 
     normalised: list[dict[str, Any]] = []
     verse_cache: dict[Path, dict[str, str]] = {}
@@ -787,8 +800,9 @@ def check(
         books_by_ch: dict[int, set[str]] = {}
         for ref in shown:
             if ref is not None:
-                books_by_ch.setdefault(ref["chapter"], set()).add(ref["slug_book"])
-        chapter_books = {ch: next(iter(bks)) for ch, bks in books_by_ch.items() if len(bks) == 1}
+                books_by_ch.setdefault(ref["chapter"], set()).add(ref["slug_book"].lower())
+        slide_chapter_books = {ch: next(iter(bks)) for ch, bks in books_by_ch.items() if len(bks) == 1}
+        chapter_books = {**unit_chapter_books, **slide_chapter_books}
         verse_field = str(slide.get("verses") or "")
         verses = ([] if allow_no_chapter_verses and not verse_field.strip()
                   else parse_unit_verses(verse_field, chapter, unit_chapters, chapter_books=chapter_books) if unit_chapters
