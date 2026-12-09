@@ -271,5 +271,6 @@ def test_extract_prompt_carries_target_verse_and_thesis_invariants():
     assert "跳過該簡短重述與無關旁論" in EXTRACT_PROMPT
     assert "口頭謙稱「複習上週內容」" in EXTRACT_PROMPT
     assert "留待後續入口才展開的後半句寫成該入口主標題" in EXTRACT_PROMPT
+    assert "絕不可將該他章問答旁支誤掛到目標節建題" in EXTRACT_PROMPT
     assert "絕不可只填開頭小段" in EXTRACT_PROMPT
     assert "只保留後堂完整入口" in EXTRACT_PROMPT
