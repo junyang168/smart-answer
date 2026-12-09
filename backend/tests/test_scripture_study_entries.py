@@ -265,3 +265,5 @@ def test_extract_prompt_carries_target_verse_and_thesis_invariants():
     assert "比照父入口的完整起訖範圍" in EXTRACT_PROMPT
     assert "絕不可把該大段離題閒談併入 positions[1]" in EXTRACT_PROMPT
     assert "明示「把上禮拜所講的觀念簡單複習一下」" in EXTRACT_PROMPT
+    assert "絕不可只填開頭小段" in EXTRACT_PROMPT
+    assert "只保留後堂完整入口" in EXTRACT_PROMPT
