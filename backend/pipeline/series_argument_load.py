@@ -211,9 +211,10 @@ def build_package(data: dict[str, Any], verify: dict[str, Any], store: Store, *,
     # was later re-synced by another unit.
     context_fragments = []
     for frag in fragments.values():
-        doc_gen = docs[frag["source_id"]].get("source_generation")
-        if doc_gen is not None and frag.get("source_generation") != doc_gen:
-            context_fragments.append({**frag, "source_generation": doc_gen})
+        doc = docs[frag["source_id"]]
+        expected_sha = str(doc.get("source_body_sha256") or doc.get("source_sha256") or "")
+        if expected_sha and str(frag.get("source_sha256") or "") != expected_sha:
+            context_fragments.append({**frag, "source_sha256": expected_sha})
         else:
             context_fragments.append(frag)
 
