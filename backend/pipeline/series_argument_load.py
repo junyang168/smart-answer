@@ -206,12 +206,22 @@ def build_package(data: dict[str, Any], verify: dict[str, Any], store: Store, *,
     docs = store.objects("source_documents", source_ids)
     if len(docs) != len(source_ids):
         raise ValueError(f"source documents not in the store: {sorted(set(source_ids) - set(docs))}")
+    # Context fragments are never written (owned() excludes CONTEXT_COLLECTIONS); align their
+    # in-memory source_generation to the current stored SourceDocument when a shared lecture
+    # was later re-synced by another unit.
+    context_fragments = []
+    for frag in fragments.values():
+        doc_gen = docs[frag["source_id"]].get("source_generation")
+        if doc_gen is not None and frag.get("source_generation") != doc_gen:
+            context_fragments.append({**frag, "source_generation": doc_gen})
+        else:
+            context_fragments.append(frag)
 
     package = {
         "schema_version": "wang_shared_knowledge_v1.2",
         "package_id": f"THEME-{series_id}-{theme}" if theme else f"SERIES-{series_id}",
         "source_documents": [_strip(d) for d in docs.values()],
-        "source_fragments": list(fragments.values()),
+        "source_fragments": context_fragments,
         "questions": [{
             "question_id": question_id, "series_node_id": "Q", "text": q["statement"],
             "parts": q.get("parts") or [], "questioner": "professor", "question_type": "open_question",
