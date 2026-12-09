@@ -13,6 +13,19 @@ type SlidesPipelineSummary = {
   needs_attention_count: number;
 };
 
+type StudyPipelineSummary = {
+  status: "published" | "completed" | "running" | "queued" | "needs_attention" | "waiting_source" | "not_started";
+  unit_count: number;
+  done_count: number;
+  published_count: number;
+  no_entries_count: number;
+  staged_count: number;
+  running_count: number;
+  queued_count: number;
+  needs_attention_count: number;
+  waiting_source_count: number;
+};
+
 type SeriesItem = {
   id: string;
   catalog_id?: string;
@@ -30,6 +43,7 @@ type SeriesItem = {
   argument_excluded?: boolean;
   argument_excluded_reason?: string;
   slides_pipeline?: SlidesPipelineSummary | null;
+  study_pipeline?: StudyPipelineSummary | null;
 };
 
 type GroupBucket = {
@@ -99,6 +113,58 @@ function slidesBadge(sp?: SlidesPipelineSummary | null) {
     );
   }
   return <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-500">PPT 待核准</span>;
+}
+
+function studyBadge(sp?: StudyPipelineSummary | null) {
+  if (!sp) return null;
+  const readyCount = sp.done_count + sp.staged_count;
+  if (sp.status === "published") {
+    return (
+      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+        查經已發布 {sp.done_count}/{sp.unit_count}
+      </span>
+    );
+  }
+  if (sp.status === "completed") {
+    return (
+      <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-medium text-teal-700">
+        查經已預備 {readyCount}/{sp.unit_count}
+      </span>
+    );
+  }
+  if (sp.status === "running") {
+    return (
+      <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+        查經生成中 {readyCount}/{sp.unit_count}
+      </span>
+    );
+  }
+  if (sp.status === "queued") {
+    return (
+      <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-700">
+        查經已排隊
+      </span>
+    );
+  }
+  if (sp.status === "waiting_source") {
+    return (
+      <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-900">
+        查經待來源 {sp.waiting_source_count}
+      </span>
+    );
+  }
+  if (sp.status === "needs_attention") {
+    return (
+      <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-700">
+        查經需處理 {sp.needs_attention_count}
+      </span>
+    );
+  }
+  return (
+    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-500">
+      查經待準備 {readyCount}/{sp.unit_count}
+    </span>
+  );
 }
 
 function StatusPills({
@@ -444,6 +510,7 @@ export default function SeriesListPage() {
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {badge}
                                 {slidesBadge(s.slides_pipeline)}
+                                {studyBadge(s.study_pipeline)}
                               </div>
                             </div>
                             <p className="mt-1 text-xs text-slate-500">

@@ -1120,6 +1120,88 @@ def retry_units(data, series, units):
             shutil.move(str(item), str(archive / item.name))
 
 
+def series_study_status(data, series_keys, unit_count: int = 0) -> dict | None:
+    """Summarize Stage 3 scripture-study progress for a series from catalog & status files."""
+    if isinstance(series_keys, str):
+        keys = [series_keys]
+    else:
+        keys = [k for k in series_keys if k]
+    if not keys:
+        return None
+    cat = catalog(data)
+    series_name = next((k for k in keys if k in cat), None)
+    if not series_name:
+        return None
+    rows = cat.get(series_name) or {}
+    if not rows:
+        return None
+
+    counts = {
+        "published": 0,
+        "no_entries": 0,
+        "staged": 0,
+        "running": 0,
+        "queued": 0,
+        "needs_attention": 0,
+        "waiting_source": 0,
+    }
+    for unit, row in rows.items():
+        version = row.get("version")
+        st_name = ""
+        if version:
+            st_file = StudyRelease(series_name, unit, version).directory(data) / "status.json"
+            if st_file.is_file():
+                try:
+                    st_name = str(json.loads(st_file.read_text()).get("status") or "")
+                except (OSError, ValueError):
+                    st_name = ""
+        if st_name in ("review_required", "source_changed"):
+            counts["needs_attention"] += 1
+        elif st_name == "waiting_source":
+            counts["waiting_source"] += 1
+        elif st_name == "no_entries":
+            counts["no_entries"] += 1
+        elif st_name in ("staged", "staged_published"):
+            counts["staged"] += 1
+        elif st_name == "published" or (row.get("study") and not row.get("staged_only")):
+            counts["published"] += 1
+        elif st_name == "preparing":
+            counts["running"] += 1
+        elif row.get("study_prepare"):
+            counts["queued"] += 1
+
+    total = max(int(unit_count or 0), len(rows))
+    done_count = counts["published"] + counts["no_entries"]
+    ready_count = done_count + counts["staged"]
+    if counts["needs_attention"] > 0:
+        status = "needs_attention"
+    elif counts["waiting_source"] > 0:
+        status = "waiting_source"
+    elif counts["running"] > 0:
+        status = "running"
+    elif counts["queued"] > 0:
+        status = "queued"
+    elif done_count >= total:
+        status = "published"
+    elif ready_count >= total:
+        status = "completed"
+    else:
+        status = "not_started"
+
+    return {
+        "status": status,
+        "unit_count": total,
+        "done_count": done_count,
+        "published_count": counts["published"],
+        "no_entries_count": counts["no_entries"],
+        "staged_count": counts["staged"],
+        "running_count": counts["running"],
+        "queued_count": counts["queued"],
+        "needs_attention_count": counts["needs_attention"],
+        "waiting_source_count": counts["waiting_source"],
+    }
+
+
 REVIEW_MODEL = "gemini-4-neon-high"
 
 
