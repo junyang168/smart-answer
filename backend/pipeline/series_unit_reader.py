@@ -232,6 +232,7 @@ def _read_unit_from_db(series_id: str, unit_id: str) -> Optional[dict[str, Any]]
                 SELECT v.collection, v.object_id, v.payload
                   FROM wang_knowledge.object_versions v
                  WHERE v.change_set_id = %s
+                 ORDER BY v.collection, v.object_id
                 """,
                 (cs_id,),
             ).fetchall()
@@ -274,6 +275,7 @@ def _read_unit_from_db(series_id: str, unit_id: str) -> Optional[dict[str, Any]]
                 }
             )
 
+    edges.sort(key=lambda e: (e["from_id"], e["to_id"], e["relation"], e["reason"], tuple(e["at"])))
     return {
         "source": "db",
         "change_set_id": cs_id,

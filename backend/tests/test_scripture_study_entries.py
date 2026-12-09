@@ -265,5 +265,11 @@ def test_extract_prompt_carries_target_verse_and_thesis_invariants():
     assert "比照父入口的完整起訖範圍" in EXTRACT_PROMPT
     assert "絕不可把該大段離題閒談併入 positions[1]" in EXTRACT_PROMPT
     assert "明示「把上禮拜所講的觀念簡單複習一下」" in EXTRACT_PROMPT
+    assert "結尾僅用約一分鐘簡短宣讀總結投影片" in EXTRACT_PROMPT
+    assert "援引他卷經文如羅 8:2–4 展開數分鐘完整神學論證" in EXTRACT_PROMPT
+    assert "就把 verses 拉成跨越未講解經節" in EXTRACT_PROMPT
+    assert "跳過該簡短重述與無關旁論" in EXTRACT_PROMPT
+    assert "口頭謙稱「複習上週內容」" in EXTRACT_PROMPT
+    assert "留待後續入口才展開的後半句寫成該入口主標題" in EXTRACT_PROMPT
     assert "絕不可只填開頭小段" in EXTRACT_PROMPT
     assert "只保留後堂完整入口" in EXTRACT_PROMPT

@@ -535,6 +535,23 @@ def _saved_request_model(directory: Path, subdir: str) -> str | None:
     return None
 
 
+def _inputs_fingerprint(frozen: dict) -> str:
+    graph = frozen.get("graph")
+    if isinstance(graph, dict) and isinstance(graph.get("edges"), list):
+        edges = sorted(
+            graph["edges"],
+            key=lambda e: (
+                e.get("from_id", ""),
+                e.get("to_id", ""),
+                e.get("relation", ""),
+                e.get("reason", ""),
+                tuple(e.get("at") or []),
+            ),
+        )
+        frozen = {**frozen, "graph": {**graph, "edges": edges}}
+    return digest(frozen)
+
+
 def _prepare_unit(data, release):
     directory = release.directory(data)
     row = current(data, release)
@@ -554,9 +571,9 @@ def _prepare_unit(data, release):
         set_state(data, release, "waiting_source", "論證來源與聆聽快照無法逐錄音對齊")
         return None
     frozen = {"snapshot": release.version, "scope": scope, "graph": graph, "audio": audio, "verses": verses}
-    fingerprint = digest(frozen)
+    fingerprint = _inputs_fingerprint(frozen)
     frozen_path = directory / "inputs.json"
-    if frozen_path.is_file() and digest(json.loads(frozen_path.read_text())) != fingerprint:
+    if frozen_path.is_file() and _inputs_fingerprint(json.loads(frozen_path.read_text())) != fingerprint:
         set_state(data, release, "source_changed", "已保存的論證或來源版本已變更")
         return None
     if not frozen_path.exists():
@@ -644,8 +661,8 @@ def _review_stage(
     new_scope, new_graph, new_audio, new_verses = preview_inputs(
         data, prepared.release.series, prepared.release.version, published=is_published
     )
-    if digest({"snapshot": prepared.release.version, "scope": new_scope, "graph": new_graph,
-               "audio": new_audio, "verses": new_verses}) != prepared.fingerprint:
+    if _inputs_fingerprint({"snapshot": prepared.release.version, "scope": new_scope, "graph": new_graph,
+                           "audio": new_audio, "verses": new_verses}) != prepared.fingerprint:
         set_state(data, prepared.release, "source_changed", "核對期間論證或來源版本已變更")
         return "done", None
     receipt = {
