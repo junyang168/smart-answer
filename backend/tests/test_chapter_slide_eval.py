@@ -701,3 +701,78 @@ def test_reads_scripture_ignores_embedded_parenthetical_gloss():
 
     text = "提前2:4 神願意萬人(πάντας ἀνθρώπους 所有的人)得救，明白真道。"
     assert reads_scripture(text, "1ti-2-4", Bible()) is True
+
+
+def test_reads_scripture_normalizes_deity_pronouns():
+    """Dallas Romans 5 U04 S0009: 祂/祢 in edited transcripts matches 他/你 in CUV."""
+    from backend.pipeline.chapter_slide_eval import Bible, reads_scripture
+
+    text = "十四到十五節：然而人未曾信祂，怎麼能求祂呢？"
+    assert reads_scripture(text, "rom-10-14-15", Bible()) is True
+
+
+def test_piecemeal_fallback_trims_leading_subset_mentions():
+    """Dallas Romans 5 U04 S0034-S0039: earlier '以色列人' mentions must not hijack Rom 10:21 from S0039."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0034": "好，你看以色列人因為缺少信、不信，所以沒有得救。",
+        "S0035": "以色列人不能硬辯說他們不知道，神把救恩計划啟示在舊約聖經裡面。",
+        "S0039": "以色列人雖是悖逆頂嘴的百姓，神卻仍整天伸手招呼他們。",
+    }
+    placements, problems = _readings_for_slide(
+        {"title": "福音條件已成就"}, source, {"rom-10-21"}, set(), Bible(), ask=lambda *a, **kw: {}
+    )
+    assert not problems
+    assert ("S0039", "rom-10-21") in placements
+    assert ("S0034", "rom-10-21") not in placements
+
+
+def test_explicit_co_cited_verse_not_blocked_by_other_match_on_same_sentence():
+    """Dallas Romans 5 U14 S0025: matching mrk-16-16 on S0025 must not suppress explicitly cited 1ti-2-4."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0019": "保羅所說的『以色列人雖多如海沙，得救的不過是剩下的餘數』（羅9:27），正說明多數以色列人因不信而未能承受救恩。",
+        "S0025": "聖經明確指出『神願萬人得救』（提前2:4），但同時要求『信而受洗的必然得救』（可16:16），這兩者並行不悖。",
+    }
+    asked_keys = []
+
+    def fake_ask(state, questions, *args, **kwargs):
+        asked_keys.extend(questions.keys())
+        return {}
+
+    placements, problems = _readings_for_slide(
+        {"title": "揀選與信心"}, source, {"rom-9-27", "1ti-2-4", "mrk-16-16"}, set(), Bible(), ask=fake_ask
+    )
+    assert not problems
+    assert "1ti-2-4:S0025" in asked_keys
+    assert ("S0025", "mrk-16-16") in placements
+    assert ("S0025", "1ti-2-4") in placements
+
+
+def test_stale_active_chapter_bare_verse_does_not_wipe_verbatim_match():
+    """Dallas Romans 6 U07 S0302-S0303: stale ch.12 active bare verse must not wipe out verbatim rom-13-8."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0296": "羅馬書十二章第九節到二十一節就是談到政府的作用的前文，羅 12:9-21 『愛人不可虛假，惡要厭惡，善要親近。",
+        "S0298": "你的仇敵若餓了，就給他吃；若渴了，就給他喝。",
+        "S0302": "到了十三章第一節到七節，講到政府的作用。",
+        "S0303": "然而到了第八節到第十節，政府的功用下面一段聖經又回歸到愛的教導，『凡事都不可虧欠人，唯有彼此相愛，要常以為虧欠。",
+        "S0305": "愛是不加害於人的，所以愛就完全了律法。』",
+    }
+    placements, problems = _readings_for_slide(
+        {"title": "在愛的環境中互動"},
+        source,
+        {"rom-12-9-10", "rom-12-20-21", "rom-13-8", "rom-13-10"},
+        set(),
+        Bible(),
+        ask=lambda *a, **kw: {},
+    )
+    assert not problems
+    assert ("S0303", "rom-13-8") in placements
+    assert ("S0305", "rom-13-10") in placements

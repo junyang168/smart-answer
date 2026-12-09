@@ -92,8 +92,11 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
     for sid, text in source.items():
         said = [slug for _, slug in spoken_references(_SPOKEN_FILLER.sub("", text))]
         said += _compact_citation_slugs(text)
-        said += sorted(bare_verse_slugs(text, known) or bare_verse_slugs(text, active))
+        known_bare = sorted(bare_verse_slugs(text, known))
+        said += known_bare
+        active_bare = sorted(bare_verse_slugs(text, active)) if not known_bare else []
         explicit_refs = {slug for slug in known if any(_related(slug, ref) for ref in said)}
+        active_bare_refs = {slug for slug in known if any(_related(slug, ref) for ref in active_bare)}
         said_books = {ref["slug_book"] for item in said if (ref := parse_reference(item)) is not None}
         bare_books = {slug for slug in bare_book_slugs(text, known)
                       if (ref := parse_reference(slug)) is not None and ref["slug_book"] not in said_books}
@@ -105,6 +108,18 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
         if explicit[sid]:
             matches[sid] &= explicit[sid]
             active = set(explicit[sid])
+        elif active_bare_refs:
+            # Bare verse numbers inferred from the previous active chapter (e.g. 「二十三節」)
+            # disambiguate competing parallel readings, but must not wipe out a verbatim match
+            # from another chapter when the speaker moved chapters without naming the book
+            # (Dallas Romans 6 U07 S0302–S0303).
+            if matches[sid] & active_bare_refs:
+                matches[sid] &= active_bare_refs
+                explicit[sid] = set(active_bare_refs)
+                active = set(active_bare_refs)
+            elif not matches[sid]:
+                explicit[sid] = set(active_bare_refs)
+                active = set(active_bare_refs)
         elif matches[sid]:
             # When the professor is already reading a passage and quotes a short clause
             # shared by a parallel Gospel (e.g. Luke 20:10 vs Mark 12:3), keep the active
@@ -139,7 +154,7 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
             "criteria": {"start": "開始讀這一處經文", "other": "沒有開始讀這一處", "uncertain": "不能確定"}}
         for slug in sorted(pending) for sid in source
         if (not explicit[sid] or slug in explicit[sid] or any(_same_chapter(slug, ref) for ref in explicit[sid])) and
-           (not matches[sid] or any(_related(slug, ref) or _same_chapter(slug, ref) for ref in matches[sid]))
+           (not matches[sid] or slug in explicit_verse_refs[sid] or any(_related(slug, ref) or _same_chapter(slug, ref) for ref in matches[sid]))
     }
     answers = {}
     if questions:
@@ -172,12 +187,23 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
             matching_sids = [
                 sid for sid, txt in source.items()
                 if (min_sid is None or sid >= min_sid)
-                and (not matches[sid] or slug in matches[sid])
+                and (not matches[sid] or slug in matches[sid] or slug in explicit_verse_refs[sid])
                 and len(_bigrams(txt) & verse_bigrams) >= 2
             ]
+            # Drop leading sentences whose matched verse bigrams are a strict subset of a
+            # later sentence's matched bigrams (e.g. Dallas Romans 5 U04 S0034-S0036 only
+            # mention 「以色列人」, while S0039 actually quotes Rom 10:21 verbatim).
+            while len(matching_sids) >= 2:
+                first_hit = _bigrams(source[matching_sids[0]]) & verse_bigrams
+                if any(first_hit < (_bigrams(source[later]) & verse_bigrams) for later in matching_sids[1:]):
+                    matching_sids.pop(0)
+                else:
+                    break
             combined_overlap = _overlap(" ".join(source[sid] for sid in matching_sids), texts[slug]) if matching_sids else 0.0
             if ((min_sid is not None and matching_sids and combined_overlap >= 0.20)
-                    or (len(matching_sids) >= 2 and combined_overlap >= 0.25)):
+                    or (len(matching_sids) >= 2 and combined_overlap >= 0.25)
+                    or (len(matching_sids) == 1 and verse_bigrams
+                        and len(_bigrams(source[matching_sids[0]]) & verse_bigrams) / len(verse_bigrams) >= 0.50)):
                 placements.add((matching_sids[0], slug))
                 continue
             # A cited passage he never reads (U02: 「教訓人又醫治百姓諸般的病症」 borrows 4:23's
