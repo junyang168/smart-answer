@@ -89,6 +89,10 @@ else
   log "Keeping rollback: none recorded"
 fi
 
+# Snapshot running commands once before the loop so `grep -Fq "$path"` never
+# matches its own argument list inside `ps -ax -o args=`.
+PROCESS_ARGS="$(ps -ax -o args= 2>/dev/null || true)"
+
 removed=0
 freed_kb=0
 shopt -s nullglob
@@ -107,7 +111,7 @@ for path in "$RELEASES_DIR"/*; do
 
   # Never delete a release directory while a long-running worker (e.g. slides
   # queue) started from that release is still alive.
-  if ps -ax -o args= 2>/dev/null | grep -Fq "$path"; then
+  if grep -Fq "$path" <<<"$PROCESS_ARGS"; then
     log "Keeping in-use: $name"
     continue
   fi
