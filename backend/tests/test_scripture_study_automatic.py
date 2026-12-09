@@ -142,7 +142,7 @@ def test_backfill_and_empty_result_never_expose_a_fake_entry(release_case, appro
     if approved:
         assert checked[0]["entries"] == [] and len(checked[0]["text"]) == 34
     assert study.state(data, release)["status"] == expected
-    assert [len(m.calls) for m in models] == [1, 1]
+    assert [len(m.calls) for m in models] == ([1, 1] if approved else [2, 2])
     row = listening.catalog(data)["series"]["U19"]
     assert ("study" in row) is approved
     assert ("study_receipt" in row) is approved
@@ -317,25 +317,39 @@ class SequenceModel:
         return self.answers.pop(0)
 
 
-def test_major_finding_stops_without_revision(release_case, monkeypatch):
+@pytest.mark.parametrize("second_approved", [True, False])
+def test_major_finding_gets_single_bounded_revision(release_case, monkeypatch, second_approved):
     data, versions, _ = release_case
     entry = {"id": "topic", "title": "一題", "intro": "", "verses": [13, 13],
              "nodes": ["C1"], "positions": [1, 1], "section": "mat-19-1-30-series-U18", "extension_of": ""}
-    gen = SequenceModel("gpt", [{"entries": [entry]}])
-    rev = SequenceModel("neon", [{
-        "approved": False,
-        "findings": [
-            {"severity": "minor", "detail": "邊界微調"},
-            {"severity": "major", "detail": "掛錯經節"},
-        ],
-        "issues": [],
-    }])
+    revised = {**entry, "title": "修正後標題"}
+    gen = SequenceModel("gpt", [{"entries": [entry]}, {"entries": [revised]}])
+    rev = SequenceModel("neon", [
+        {
+            "approved": False,
+            "findings": [
+                {"severity": "minor", "detail": "邊界微調"},
+                {"severity": "major", "detail": "掛錯經節"},
+            ],
+            "issues": [],
+        },
+        {
+            "approved": second_approved,
+            "findings": [] if second_approved else [{"severity": "major", "detail": "仍掛錯經節"}],
+            "issues": [],
+        },
+    ])
     monkeypatch.setattr(study, "wake", lambda path: study.run(path, clients=(gen, rev), verify=lambda *_: None))
     listening.publish_request(data, request(versions, "U18"), apply=True)
     release = study.StudyRelease("series", "U18", versions["U18"])
-    assert study.state(data, release)["status"] == "review_required"
-    assert "掛錯經節" in study.state(data, release)["detail"]
-    assert [len(gen.calls), len(rev.calls)] == [1, 1]
+    assert [len(gen.calls), len(rev.calls)] == [2, 2]
+    assert gen.calls[1]["revision_feedback"]["major_issues"] == ["掛錯經節"]
+    assert gen.calls[1]["revision_feedback"]["minor_issues"] == ["邊界微調"]
+    if second_approved:
+        assert study.state(data, release)["status"] == "published"
+    else:
+        assert study.state(data, release)["status"] == "review_required"
+        assert "仍掛錯經節" in study.state(data, release)["detail"]
 
 
 @pytest.mark.parametrize("second_approved", [True, False])

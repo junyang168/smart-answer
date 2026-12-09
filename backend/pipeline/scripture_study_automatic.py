@@ -641,18 +641,23 @@ def _review_stage(
         return "done", None
     if not verdict.approved or verdict.findings or verdict.issues:
         if round_idx == 0:
-            # Major issues stop immediately so we inspect system/prompt causes; minor-only issues get one revision.
-            minor_only = bool(verdict.findings) and all(f.severity == "minor" for f in verdict.findings)
-            if not minor_only:
-                set_state(data, prepared.release, "review_required", "；".join(verdict.issues) or "獨立核對未通過")
-                return "done", None
+            # Allow one bounded revision for both major and minor findings; the revised
+            # candidate must still pass a full independent re-review with zero findings.
             if current(data, prepared.release) is None:
                 return "done", None
+            major_issues = [f.detail for f in verdict.findings if f.severity == "major"]
+            minor_issues = [f.detail for f in verdict.findings if f.severity == "minor"]
+            if not major_issues and not minor_issues:
+                major_issues = list(verdict.issues)
             return "revise", {
                 "initial_verdict": verdict,
-                "feedback": {"previous_entries": selection["entries"], "minor_issues": [f.detail for f in verdict.findings]},
+                "feedback": {
+                    "previous_entries": selection["entries"],
+                    "major_issues": major_issues,
+                    "minor_issues": minor_issues,
+                },
             }
-        set_state(data, prepared.release, "review_required", "；".join(verdict.issues) or "局部修正後獨立核對仍未通過")
+        set_state(data, prepared.release, "review_required", "；".join(verdict.issues) or "修訂後獨立核對仍未通過")
         return "done", None
     row = current(data, prepared.release)
     if row is None:
@@ -727,16 +732,19 @@ def write_triage_summary(data, series):
     rows = catalog(data).get(series, {})
     issues = []
     ready_count = 0
+    rev1_recovered = 0
     for unit, row in sorted(rows.items()):
         if not row.get("study_prepare"):
             continue
         rel = StudyRelease(series, unit, row["version"])
         st = state(data, rel)
         status = st.get("status") or ("published" if row.get("study") else "queued")
-        if status in {"published", "no_entries"} or row.get("study"):
-            ready_count += 1
-            continue
         directory = rel.directory(data)
+        if status in {"published", "no_entries", "staged", "staged_published"} or row.get("study"):
+            ready_count += 1
+            if (directory / "selection-rev1").is_dir():
+                rev1_recovered += 1
+            continue
         candidate_note = ""
         ans = next((directory / "selection").rglob("answer.json"), None) if (directory / "selection").is_dir() else None
         if ans and ans.is_file():
@@ -753,11 +761,12 @@ def write_triage_summary(data, series):
 
     out_dir = preview_root(data) / "study" / series
     out_dir.mkdir(mode=0o750, parents=True, exist_ok=True)
+    first_pass = max(0, ready_count - rev1_recovered)
     lines = [
         f"# 查經入口自動生成 Triage 摘要：{series}",
         "",
         f"- 更新時間：`{datetime.now(timezone.utc).isoformat()}`",
-        f"- 完成進度：**{ready_count} / {sum(1 for r in rows.values() if r.get('study_prepare'))}**",
+        f"- 完成進度：**{ready_count} / {sum(1 for r in rows.values() if r.get('study_prepare'))}**（首輪通過：{first_pass}，經 rev1 修訂通過：{rev1_recovered}）",
         "",
     ]
     if not issues:

@@ -205,24 +205,21 @@ def test_distinct_questions_share_playback_and_verses():
 def test_extract_prompt_aligns_exclusion_and_structural_constraints_with_reviewer():
     from backend.pipeline.scripture_study_entries import EXTRACT_PROMPT
 
+    # Guard against patch-on-patch prompt bloat (previously grew past 5,400 chars).
+    assert len(EXTRACT_PROMPT) <= 2200
     for phrase in (
-        "絕不可僅憑投影片標註或單元歸屬建立入口",
-        "只收錄實際展開目標經文",
-        "例證、牧養勸勉、僅短暫順帶提到",
-        "嚴禁把與目標經文無關的旁引他章或他卷講解掛到目標章經節上",
-        "此類回扣本段主旨的專題展開應收錄為本段的主入口延續或延伸入口",
-        "讀經但明確延後、未實際展開講解的經節不計入 verses",
-        "不得把中間跳過或未展開的經節拉進 verses",
-        "首題不可把留待後段講解或從未講解的經節一併填入",
-        "positions[0] 必須往前包進該核心論證的起點",
-        "不可為了單純詞語呼應而把整單元開頭通讀或無關插話併入本題",
-        "嚴禁跨越不同 source 的邊界",
-        "不可因「不重列同題」而遺漏續講錄音",
-        "若新堂只是簡短前情回顧",
-        "仍屬目標章的有效專題入口，不可誤回空陣列",
-        "若輸入含有 omitted_positions 或 omitted_nodes",
-        "落在該入口自己的 positions[0]..positions[1] 閉區間內",
-        "延伸題也不可引用只出現在父題範圍內的節點",
+        "只收錄實際展開目標經文的獨立釋經講解",
+        "必須回傳空陣列 []",
+        "no_target_chapter_mentions",
+        "逐節對照 target 和合本經文",
+        "絕不可把 verses 拉成跨越中間未講解經節的寬區間",
+        "嚴禁跨 source",
+        "omitted_positions",
+        "第四個困難",
+        "不可因「不重列同題」而遺漏",
+        "口頭謙稱「複習上週」",
+        "positions[0]..positions[1] 閉區間內",
+        "延伸題不可引用只在父題範圍內的節點",
         "嚴禁超出原話",
     ):
         assert phrase in EXTRACT_PROMPT
@@ -240,40 +237,18 @@ def test_study_packet_marks_omitted_and_unresolved_positions_and_nodes():
     assert "OMIT" in pkt["omitted_nodes"]
 
 
-def test_extract_prompt_carries_target_verse_and_thesis_invariants():
-    from backend.pipeline.scripture_study_entries import EXTRACT_PROMPT
+def test_study_packet_flags_no_target_chapter_mentions():
+    from backend.pipeline.scripture_study_entries import study_packet
 
-    assert "逐節對照 target 的和合本經文內容" in EXTRACT_PROMPT
-    assert "不可因 reading_matches 為空就直接照抄投影片" in EXTRACT_PROMPT
-    assert "開頭主旨釋經必須留在入口內" in EXTRACT_PROMPT
-    assert "不可誤判為單純牧養勸勉而回空陣列" in EXTRACT_PROMPT
-    assert "多處平行經文並列引用的佐證之一" in EXTRACT_PROMPT
-    assert "必須回空陣列" in EXTRACT_PROMPT
-    assert "短暫引用目標章某節作為複習或例證" in EXTRACT_PROMPT
-    assert "橫跨大段無關插敘或歷史故事" in EXTRACT_PROMPT
-    assert "前堂先以他卷經文完整建立核心神學前提" in EXTRACT_PROMPT
-    assert "不可因「不重列同題」或「前堂援引他卷」而遺漏" in EXTRACT_PROMPT
-    assert "該段總體結構釋經本身必須另立涵蓋全段經節的總覽入口" in EXTRACT_PROMPT
-    assert "不可誤回空陣列" in EXTRACT_PROMPT
-    assert "把相鄰的他章獨立釋經" in EXTRACT_PROMPT
-    assert "不可借用下一段才區分的新概念" in EXTRACT_PROMPT
-    assert "絕不可為了避開長例證而把例證前的總論／前提切掉" in EXTRACT_PROMPT
-    assert "不可在例證前過早截斷 positions[1]" in EXTRACT_PROMPT
-    assert "必須保留在實際延伸的父題經節上" in EXTRACT_PROMPT
-    assert "包括緊接同章 previous_unit 之後" in EXTRACT_PROMPT
-    assert "針對看似反例的經文" in EXTRACT_PROMPT
-    assert "比照父入口的完整起訖範圍" in EXTRACT_PROMPT
-    assert "絕不可把該大段離題閒談併入 positions[1]" in EXTRACT_PROMPT
-    assert "明示「把上禮拜所講的觀念簡單複習一下」" in EXTRACT_PROMPT
-    assert "結尾僅用約一分鐘簡短宣讀總結投影片" in EXTRACT_PROMPT
-    assert "援引他卷經文如羅 8:2–4 展開數分鐘完整神學論證" in EXTRACT_PROMPT
-    assert "就把 verses 拉成跨越未講解經節" in EXTRACT_PROMPT
-    assert "跳過該簡短重述與無關旁論" in EXTRACT_PROMPT
-    assert "口頭謙稱「複習上週內容」" in EXTRACT_PROMPT
-    assert "留待後續入口才展開的後半句寫成該入口主標題" in EXTRACT_PROMPT
-    assert "絕不可將該他章問答旁支誤掛到目標節建題" in EXTRACT_PROMPT
-    assert "他章問答脈絡中夾雜長篇個人例證" in EXTRACT_PROMPT
-    assert "續講錄音開頭（標有「（續）」）若以數分鐘完整連讀經文" in EXTRACT_PROMPT
-    assert "以「我再給你們看幾處聖經」將目標章某節與他章經文並列舉證" in EXTRACT_PROMPT
-    assert "絕不可只填開頭小段" in EXTRACT_PROMPT
-    assert "只保留後堂完整入口" in EXTRACT_PROMPT
+    spec, graph, audio, verses = material()
+    spec["book"] = "ROM"
+    spec["chapter"] = 11
+    graph["sentences"] = [
+        {"source_id": "2019-12-08 羅馬書11章7揀選", "time": "0:01", "text": "我們看約翰福音六章七十節，耶穌揀選了十二個門徒。"},
+    ]
+    pkt = study_packet(spec, graph, audio, verses)
+    assert pkt.get("no_target_chapter_mentions") is True
+
+    graph["sentences"].append({"source_id": "2019-12-08 羅馬書11章7揀選", "time": "0:10", "text": "羅馬書十一章第七節講的是揀選。"})
+    pkt2 = study_packet(spec, graph, audio, verses)
+    assert "no_target_chapter_mentions" not in pkt2
