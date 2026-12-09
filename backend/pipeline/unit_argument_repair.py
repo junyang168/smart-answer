@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import shutil
+import subprocess
 from typing import Any, Optional
 
 from backend.pipeline import argument_fidelity as fidelity
@@ -36,8 +37,45 @@ from backend.pipeline import evidence_refresh as artifacts
 from backend.pipeline import series_unit_pipeline as sup
 
 LEDGER_FILENAME = "one_off_repair_ledger.jsonl"
+DEFAULT_MAX_REPAIR_ROUNDS = 2
 RECEIPT_FILENAME = "repair-r1-receipt.json"
 ARCHIVE_DIRNAME = ".repair_r1_before"
+
+
+_CACHED_CODE_SHA: Optional[str] = None
+
+
+def _current_code_sha() -> str:
+    global _CACHED_CODE_SHA
+    if _CACHED_CODE_SHA is None:
+        try:
+            out = subprocess.check_output(
+                ["git", "rev-parse", "--short", "HEAD"],
+                cwd=Path(__file__).resolve().parents[2],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=3,
+            ).strip()
+            _CACHED_CODE_SHA = out or "unknown"
+        except Exception:  # noqa: BLE001
+            _CACHED_CODE_SHA = "unknown"
+    return _CACHED_CODE_SHA
+
+
+def _round_paths(unit_dir: Path, round_num: int) -> tuple[Path, Path, Path]:
+    return (
+        unit_dir / f"repair-r{round_num}-receipt.json",
+        unit_dir / f".repair_r{round_num}_before",
+        unit_dir / f"repair-r{round_num}-call",
+    )
+
+
+def _next_repair_round(unit_dir: Path, max_rounds: int) -> Optional[int]:
+    for r in range(1, max_rounds + 1):
+        receipt_path, _, _ = _round_paths(unit_dir, r)
+        if not receipt_path.exists():
+            return r
+    return None
 
 VALID_KINDS = ("evidence", "observation", "example", "position", "question", "claim")
 VALID_ATTRIBUTIONS = ("explicit", "direct_inference", "editorial")
@@ -110,6 +148,32 @@ REPAIR_PROMPT = (
 ) + unit_arg.SPEAKER_RULE
 
 
+def has_high_severity_issues(fid_summary: dict[str, Any], rt_diff: dict[str, Any]) -> bool:
+    """Return True if any high-severity omission/distortion or stance_inversion remains."""
+    if int(fid_summary.get("total_nodes") or 0) <= 0:
+        return True
+    omissions = (
+        rt_diff.get("core_argument_omissions")
+        if isinstance(rt_diff.get("core_argument_omissions"), list)
+        else rt_diff.get("omissions") or []
+    )
+    distortions = (
+        rt_diff.get("stance_and_logic_distortions")
+        if isinstance(rt_diff.get("stance_and_logic_distortions"), list)
+        else rt_diff.get("distortions") or []
+    )
+    for item in omissions:
+        if isinstance(item, dict) and str(item.get("severity") or "").strip().lower() == "high":
+            return True
+    for item in distortions:
+        if isinstance(item, dict):
+            sev = str(item.get("severity") or "").strip().lower()
+            sub = str(item.get("subtype") or "").strip().lower()
+            if sev == "high" or sub == "stance_inversion":
+                return True
+    return False
+
+
 def _extract_blocking_findings(
     fid_summary: dict[str, Any],
     rt_diff: dict[str, Any],
@@ -127,6 +191,18 @@ def _extract_blocking_findings(
     )
     omissions = sup._blocking_items(raw_omissions)
     distortions = sup._blocking_items(raw_distortions)
+    # Edge case: if core_units_missing > 0 blocked the unit but every listed omission was rated low,
+    # include low omissions (or missing original_units) so repair still has actionable targets.
+    if not (fid_findings or omissions or distortions):
+        metrics = rt_diff.get("summary_metrics") if isinstance(rt_diff, dict) else None
+        if isinstance(metrics, dict) and int(metrics.get("core_units_missing") or 0) > 0:
+            omissions = [item for item in raw_omissions if isinstance(item, dict)]
+            if not omissions and isinstance(rt_diff.get("original_units"), list):
+                omissions = [
+                    u
+                    for u in rt_diff["original_units"]
+                    if isinstance(u, dict) and str(u.get("coverage") or "").lower() == "missing"
+                ]
     return {
         "fidelity_findings": fid_findings,
         "roundtrip_omissions": omissions,
@@ -358,10 +434,10 @@ def apply_patch(candidate: dict[str, Any], patch: dict[str, Any]) -> dict[str, A
     return updated
 
 
-def _archive_pre_repair(unit_dir: Path) -> Path:
-    archive_dir = unit_dir / ARCHIVE_DIRNAME
+def _archive_pre_repair(unit_dir: Path, round_num: int = 1) -> Path:
+    _, archive_dir, _ = _round_paths(unit_dir, round_num)
     if archive_dir.exists():
-        raise RuntimeError(f"Pre-repair archive already exists at {archive_dir}; max 1 repair round allowed")
+        raise RuntimeError(f"Pre-repair archive already exists at {archive_dir}; round {round_num} already used")
     archive_dir.mkdir(parents=True, exist_ok=False)
     to_move = [
         "unit-argument.json",
@@ -443,14 +519,16 @@ def repair_unit_once(
     review_model: str = sup.DEFAULT_REVIEW_MODEL,
     auto_load: bool = True,
     skip_review: bool = False,
+    max_rounds: int = DEFAULT_MAX_REPAIR_ROUNDS,
 ) -> dict[str, Any]:
-    """Run at most 1 bounded targeted repair round on a blocked unit, then independently re-review."""
+    """Run one bounded targeted repair round (up to ``max_rounds``), then independently re-review."""
     series_root = Path(data_base_dir) / "unit_argument_series"
     series_dir = series_root / series_id
     unit_dir = series_dir / "units" / unit_id
-    receipt_path = unit_dir / RECEIPT_FILENAME
-    if receipt_path.exists():
-        raise RuntimeError(f"{series_id}/{unit_id} already used its 1 bounded repair round ({receipt_path})")
+    round_num = _next_repair_round(unit_dir, max_rounds)
+    if round_num is None:
+        raise RuntimeError(f"{series_id}/{unit_id} already used its {max_rounds} bounded repair rounds")
+    receipt_path, _, call_dir = _round_paths(unit_dir, round_num)
 
     arg_path = unit_dir / "unit-argument.json"
     fid_path = unit_dir / "fidelity_summary.json"
@@ -480,7 +558,6 @@ def repair_unit_once(
     unit_gpt = gpt_client or sup._build_gpt_client()
     ports = artifacts.Models(unit_gpt, unit_dir)
     request_content = _build_repair_request(unit_id, candidate, findings, ports)
-    call_dir = unit_dir / "repair-r1-call"
     patch = creation.call(
         call_dir,
         ports,
@@ -495,7 +572,7 @@ def repair_unit_once(
     after_sha = artifacts.digest(repaired)
 
     # Archive immutable pre-repair artifacts BEFORE overwriting
-    _archive_pre_repair(unit_dir)
+    _archive_pre_repair(unit_dir, round_num)
 
     artifacts.save(unit_dir / "unit-argument.json", repaired)
     artifacts.save(unit_dir / "unit-argument-reading.json", unit_arg.blind_reading(repaired))
@@ -513,7 +590,8 @@ def repair_unit_once(
     (unit_dir / "unit-argument.md").write_text(unit_arg.render(repaired, arg_receipt), encoding="utf-8")
 
     repair_receipt = {
-        "version": "unit_argument_repair_r1_v1",
+        "version": f"unit_argument_repair_r{round_num}_v1",
+        "round": round_num,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "series_id": series_id,
         "unit_id": unit_id,
@@ -553,6 +631,7 @@ def repair_unit_once(
             unit_ids=[unit_id],
             workers=1,
             review_model=review_model,
+            wait_on_quota=True,
             auto_load=auto_load,
         )
         unit_res = (phase_b.get("units") or [{}])[0]
@@ -561,8 +640,32 @@ def repair_unit_once(
         db_sync_status = db_sync.get("status")
         post_reasons = list(db_sync.get("reasons") or [])
 
+        # Owner standing policy (#986): after exhausting max_rounds (2) with zero high-severity
+        # issues, auto-load rather than looping endlessly, while still logging to the ledger.
+        if (not post_clean) and auto_load and round_num >= max_rounds:
+            post_fid = json.loads((unit_dir / "fidelity_summary.json").read_text(encoding="utf-8"))
+            post_rt = json.loads((unit_dir / "roundtrip_diff.json").read_text(encoding="utf-8"))
+            if not has_high_severity_issues(post_fid, post_rt):
+                from dotenv import load_dotenv
+                from backend.pipeline import argument_review, unit_argument_load as loader
+
+                load_dotenv(".env")
+                with argument_review.connect() as conn:
+                    loader.load_series(
+                        conn,
+                        series_id,
+                        data_base_dir=data_base_dir,
+                        allow_unapproved=True,
+                        unit_ids=[unit_id],
+                    )
+                    conn.commit()
+                db_sync_status = "loaded_after_max_rounds_no_high"
+                sup.maybe_auto_enqueue_slides(series_id, data_base_dir=data_base_dir)
+
     ledger_entry = {
         "timestamp": repair_receipt["timestamp"],
+        "code_sha": _current_code_sha(),
+        "round": round_num,
         "series_id": series_id,
         "unit_id": unit_id,
         "before_sha256": before_sha,
@@ -588,6 +691,57 @@ def repair_unit_once(
     }
 
 
+def _resume_unreviewed_units(
+    series_id: str,
+    unreviewed_unit_ids: list[str],
+    *,
+    data_base_dir: Path,
+    review_model: str,
+    auto_load: bool,
+) -> list[str]:
+    """Resume Phase B review for interrupted units that already have unit-argument.json on disk."""
+    series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
+    resumed: list[str] = []
+    for uid in unreviewed_unit_ids:
+        unit_dir = series_dir / "units" / uid
+        arg_path = unit_dir / "unit-argument.json"
+        if not arg_path.exists():
+            continue
+        candidate = json.loads(arg_path.read_text(encoding="utf-8"))
+        unit_gpt = sup._build_gpt_client()
+        fid_dir = unit_dir / "fidelity"
+        if not (fid_dir / "prefilter.json").exists():
+            ports = artifacts.Models(unit_gpt, unit_dir)
+            rows = fidelity.records(candidate)
+            risk = fidelity.prefilter(rows, fid_dir, ports)
+            pre = fidelity.prefilter_report(rows, risk, candidate=candidate)
+            pre["usage"] = fidelity.usage(fid_dir)
+            fid_dir.mkdir(parents=True, exist_ok=True)
+            (fid_dir / "prefilter.json").write_text(
+                json.dumps(pre, ensure_ascii=False, indent=1), encoding="utf-8"
+            )
+        rt_dir = unit_dir / "roundtrip"
+        if not (rt_dir / "03_stage1_reconstruction.json").exists():
+            roundtrip.run_verification(
+                arg_path,
+                rt_dir,
+                stage1_only=True,
+                reuse_stage1=False,
+                reconstructor_client=unit_gpt,
+            )
+        sup.run_phase_b(
+            series_id,
+            data_base_dir=data_base_dir,
+            unit_ids=[uid],
+            workers=1,
+            review_model=review_model,
+            wait_on_quota=True,
+            auto_load=auto_load,
+        )
+        resumed.append(uid)
+    return resumed
+
+
 def repair_series_blocked(
     series_id: str,
     *,
@@ -595,38 +749,64 @@ def repair_series_blocked(
     unit_ids: Optional[list[str]] = None,
     review_model: str = sup.DEFAULT_REVIEW_MODEL,
     auto_load: bool = True,
+    max_rounds: int = DEFAULT_MAX_REPAIR_ROUNDS,
 ) -> dict[str, Any]:
-    """Run 1 bounded targeted repair round on blocked units of a series, then refresh triage."""
+    """Run up to ``max_rounds`` bounded targeted repair rounds on blocked units of a series."""
     series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
+    resumed_unreviewed: list[str] = []
     if unit_ids:
         targets = list(unit_ids)
     else:
         triage = sup.series_review_triage(series_id, data_base_dir=data_base_dir, write_report=True)
+        unreviewed = list(triage.get("unreviewed_units") or [])
+        if unreviewed:
+            resumed_unreviewed = _resume_unreviewed_units(
+                series_id,
+                unreviewed,
+                data_base_dir=data_base_dir,
+                review_model=review_model,
+                auto_load=auto_load,
+            )
+            if resumed_unreviewed:
+                triage = sup.series_review_triage(series_id, data_base_dir=data_base_dir, write_report=True)
         targets = [b["unit_id"] for b in triage.get("blocked_units") or []]
 
     results = []
     for uid in targets:
-        receipt = series_dir / "units" / uid / RECEIPT_FILENAME
-        if receipt.exists():
-            results.append({"unit_id": uid, "status": "skipped_already_repaired"})
-            continue
-        results.append(
-            repair_unit_once(
+        unit_dir = series_dir / "units" / uid
+        last_res: Optional[dict[str, Any]] = None
+        while True:
+            nxt = _next_repair_round(unit_dir, max_rounds)
+            if nxt is None:
+                if last_res is None:
+                    last_res = {"unit_id": uid, "status": "skipped_max_rounds_used"}
+                break
+            last_res = repair_unit_once(
                 series_id,
                 uid,
                 data_base_dir=data_base_dir,
                 review_model=review_model,
                 auto_load=auto_load,
+                max_rounds=max_rounds,
             )
-        )
+            if last_res.get("post_repair_clean") or last_res.get("status") == "already_clean":
+                break
+        results.append(last_res)
 
     triage_after = sup.series_review_triage(series_id, data_base_dir=data_base_dir, write_report=True)
+    slides_auto_enqueue = (
+        sup.maybe_auto_enqueue_slides(series_id, data_base_dir=data_base_dir)
+        if auto_load
+        else None
+    )
     ledger_summary = summarize_repair_ledger(Path(data_base_dir) / "unit_argument_series" / LEDGER_FILENAME)
     return {
         "phase": "repair",
         "series_id": series_id,
+        "resumed_unreviewed": resumed_unreviewed,
         "results": results,
         "ready_for_db_count": triage_after.get("ready_for_db_count"),
         "blocked_count": triage_after.get("blocked_count"),
+        **({"slides_auto_enqueue": slides_auto_enqueue} if slides_auto_enqueue is not None else {}),
         "ledger_summary": ledger_summary,
     }
