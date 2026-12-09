@@ -818,3 +818,26 @@ def test_unit_chapter_books_keeps_default_book_when_unit_chapter_is_ambiguous():
     assert slides[0]["verses"] == ["rom-5-1"]
     assert slides[1]["verses"] == ["mat-5-18"]
     assert slides[2]["verses"] == ["rom-5-1"]
+
+
+def test_cross_book_same_chapter_never_overrides_unit_default_chapter():
+    """Dallas Romans 3 U07 S0078: 2co-8-9 on a rom-8 slide must not coerce bare 8:3 into 2co-8-3."""
+    from backend.pipeline.chapter_material import Chapter
+
+    rom8 = Chapter('rom-8-1-39', 'Dallas', ())
+    kept = [
+        {"id": "U1", "start": 0, "end": 10, "text": "哥林多後書八章九節講主為我們成為貧窮，呼應羅馬書八章三節。"},
+    ]
+    raw_slides = [
+        {
+            "first": "S0001", "title": "基督成為貧窮", "verses": "8:3",
+            "points": [
+                {"sentence": "S0001", "text": "主原本富足卻為我們成為貧窮"},
+                {"sentence": "S0001", "text": "呼應羅馬書八章三節道成肉身"},
+            ],
+            "scriptures": [{"sentence": "S0001", "ref": "哥林多後書 8:9"}],
+        },
+    ]
+    problems, _, slides = chapter_slides.check(raw_slides, kept, rom8, unit_chapters=(1, 3, 5, 6, 8))
+    assert not problems
+    assert slides[0]["verses"] == ["rom-8-3"]

@@ -660,3 +660,35 @@ def test_greek_transliteration_in_point_satisfies_original_term_check():
 
     res_missing = chapter_slide_eval.evaluate(slides_missing, lines, candidates=["rom-7-1-25"])
     assert any("他在講原文或文法" in p for p in res_missing["problems"])
+
+
+def test_piecemeal_fallback_anchors_at_explicit_citation_and_skips_earlier_verse():
+    """Dallas Romans 3 U09: rom-8-13 cited at S0051 must not be hijacked by S0008 reading rom-8-10-11."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0008": "因此，保羅在第八章第十節跟十一節說：基督若在你們心裡，身體就因罪而死，心靈卻因義而活。",
+        "S0009": "然而叫耶穌從死裡復活者的靈，若住在你們心裡，那叫基督耶穌從死裡復活的，也必藉著住在你們心裡的聖靈，使你們必死的身體又活過來。",
+        "S0051": "所以保羅在羅馬書八章十二節到十三節命令基督徒，靠著聖靈治死身體的惡行，必要活著。",
+    }
+    placements, problems = _readings_for_slide(
+        {"title": "聖靈賜生命"}, source, {"rom-8-10-11", "rom-8-13"}, set(), Bible(), ask=lambda *a, **kw: {}
+    )
+    assert not problems
+    assert ("S0051", "rom-8-13") in placements
+    assert ("S0008", "rom-8-13") not in placements
+
+
+def test_grammar_words_includes_shishi_tense_term():
+    """Dallas Romans 3 U14 S0125: 過去時式 satisfies the original-term/grammar check."""
+    from backend.pipeline import chapter_slide_eval
+
+    slides = [{
+        "first": "S0001", "last": "S0001", "title": "過去時式與過去經驗",
+        "points": [{"sentence": "S0001", "text": "七章五至十三節使用過去時式，代表過去經驗。"}],
+        "scriptures": [],
+    }]
+    lines = [{"id": "U001", "start": 0.0, "end": 10.0, "text": "這裡原文的動詞是用過去時態。"}]
+    res = chapter_slide_eval.evaluate(slides, lines, candidates=["rom-7-1-25"])
+    assert not any("他在講原文或文法" in p for p in res["problems"])

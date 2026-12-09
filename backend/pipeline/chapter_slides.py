@@ -713,6 +713,7 @@ def check(
     if problems:
         return problems, unshown, []
 
+    default_book, default_chapter = chapter_material.verse_range(chapter.passage)[:2]
     unit_books_by_ch: dict[int, set[str]] = {}
     for item in verified_scriptures:
         ref = parse_reference(item["slug"])
@@ -724,7 +725,11 @@ def check(
                 ref = parse_reference(slug)
                 if ref is not None:
                     unit_books_by_ch.setdefault(ref["chapter"], set()).add(ref["slug_book"].lower())
-    unit_chapter_books = {ch: next(iter(bks)) for ch, bks in unit_books_by_ch.items() if len(bks) == 1}
+    unit_chapter_books = {
+        ch: next(iter(bks))
+        for ch, bks in unit_books_by_ch.items()
+        if len(bks) == 1 and ch != default_chapter
+    }
 
     normalised: list[dict[str, Any]] = []
     verse_cache: dict[Path, dict[str, str]] = {}
@@ -801,7 +806,11 @@ def check(
         for ref in shown:
             if ref is not None:
                 books_by_ch.setdefault(ref["chapter"], set()).add(ref["slug_book"].lower())
-        slide_chapter_books = {ch: next(iter(bks)) for ch, bks in books_by_ch.items() if len(bks) == 1}
+        slide_chapter_books = {
+            ch: next(iter(bks))
+            for ch, bks in books_by_ch.items()
+            if len(bks) == 1 and ch != default_chapter
+        }
         chapter_books = {**unit_chapter_books, **slide_chapter_books}
         verse_field = str(slide.get("verses") or "")
         verses = ([] if allow_no_chapter_verses and not verse_field.strip()
