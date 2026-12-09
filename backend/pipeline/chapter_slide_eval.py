@@ -149,15 +149,18 @@ def reads_scripture(text: str, slug: str, bible: Bible) -> bool:
         for v in verses:
             union.update(v)
         verses.append(union)
-    if any(_is_reading(sample, verse) for sample in _reading_samples(text) for verse in verses):
-        return True
-    # Long spoken sentences without quotation marks can still contain a verbatim verse clause
-    # (e.g. U18 S0111 ending with 12/12 exact CUV bigrams) or read a multi-verse passage in
-    # Greek word order (e.g. U17 S0058 with 41 matching bigrams at 62% share). Because `slug`
-    # was already selected for this slide, require high overlap to avoid incidental matches.
-    full = _bigrams(text)
-    if any(len(full & verse) >= 20 and _share(full, verse) >= 0.55 for verse in verses):
-        return True
+    stripped = re.sub(r"[（(][^）)]*[）)]", "", text)
+    candidates_text = (text, stripped) if stripped != text else (text,)
+    for candidate in candidates_text:
+        if any(_is_reading(sample, verse) for sample in _reading_samples(candidate) for verse in verses):
+            return True
+        # Long spoken sentences without quotation marks can still contain a verbatim verse clause
+        # (e.g. U18 S0111 ending with 12/12 exact CUV bigrams) or read a multi-verse passage in
+        # Greek word order (e.g. U17 S0058 with 41 matching bigrams at 62% share). Because `slug`
+        # was already selected for this slide, require high overlap to avoid incidental matches.
+        full = _bigrams(candidate)
+        if any(len(full & verse) >= 20 and _share(full, verse) >= 0.55 for verse in verses):
+            return True
     if not re.search(r"…+|\.{3,}", text):
         clauses = [c for c in re.split(r"[，、。；：？！]+", text) if c.strip()]
         for i, clause in enumerate(clauses):
