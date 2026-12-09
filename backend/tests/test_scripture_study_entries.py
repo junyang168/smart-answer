@@ -273,5 +273,6 @@ def test_extract_prompt_carries_target_verse_and_thesis_invariants():
     assert "留待後續入口才展開的後半句寫成該入口主標題" in EXTRACT_PROMPT
     assert "絕不可將該他章問答旁支誤掛到目標節建題" in EXTRACT_PROMPT
     assert "他章問答脈絡中夾雜長篇個人例證" in EXTRACT_PROMPT
+    assert "續講錄音開頭（標有「（續）」）若以數分鐘完整連讀經文" in EXTRACT_PROMPT
     assert "絕不可只填開頭小段" in EXTRACT_PROMPT
     assert "只保留後堂完整入口" in EXTRACT_PROMPT
