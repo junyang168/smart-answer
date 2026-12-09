@@ -85,8 +85,11 @@ def _to_traditional(text: str) -> str:
     return _S2T.convert(text)
 
 
+_DEITY_PRONOUNS = str.maketrans({"祂": "他", "祢": "你"})
+
+
 def _bigrams(text: str) -> set[str]:
-    han = "".join(re.findall(r"[㐀-鿿]", _to_traditional(text)))
+    han = "".join(re.findall(r"[㐀-鿿]", _to_traditional(text).translate(_DEITY_PRONOUNS)))
     return {han[i:i + 2] for i in range(len(han) - 1)}
 
 
