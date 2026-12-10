@@ -111,28 +111,6 @@ def build_package(data: dict[str, Any], verify: dict[str, Any], store: Store, *,
     ns = namespace(series_id, theme)
     sentences = data.get("sentences") or {}
 
-    node_ref: dict[str, str] = {}
-    for sid, node in data["series_claims"].items():
-        ref = node.get("existing_claim") or ""
-        if not ref:
-            # Design §5 houses a new cross-unit Claim in the lecture of his summary sentence.
-            # No series has needed one yet, so the loader refuses instead of guessing its form.
-            raise ValueError(f"series node {sid} has no unit Claim; new cross-unit Claims are not supported yet")
-        node_ref[sid] = unit_claim_id(series_id, ref)
-    if data["question"].get("existing_claim"):
-        raise ValueError("a series question that reuses a unit Claim is not supported yet")
-    question_id = f"{ns}-Q"
-    node_ref["Q"] = question_id
-
-    def endpoint(x: str) -> str:
-        return node_ref.get(x) or unit_claim_id(series_id, x)
-
-    claim_ids = sorted({endpoint(e[k]) for e in data["edges"] for k in ("from_id", "to_id")} - {question_id})
-    stored = store.objects("claims", claim_ids)
-    missing = [c for c in claim_ids if c not in stored]
-    if missing:
-        raise ValueError(f"unit Claims not in the store: {missing}")
-
     fragments: dict[str, dict[str, Any]] = {}
 
     def fragments_for(at: list[str]) -> list[str]:
@@ -149,6 +127,56 @@ def build_package(data: dict[str, Any], verify: dict[str, Any], store: Store, *,
             if fid not in out:
                 out.append(fid)
         return out
+
+    node_ref: dict[str, str] = {}
+    new_claims: list[dict[str, Any]] = []
+    new_claim_ids: set[str] = set()
+    for sid, node in data["series_claims"].items():
+        ref = node.get("existing_claim") or ""
+        if ref:
+            node_ref[sid] = unit_claim_id(series_id, ref)
+        else:
+            # Design §5: house a new cross-unit Claim under the theme/series namespace,
+            # anchored to the lecture's stored SourceFragments from its summary sentences.
+            new_cid = f"{ns}-{sid}"
+            node_ref[sid] = new_cid
+            new_claim_ids.add(new_cid)
+            c_at = list(node.get("at") or [])
+            c_frags = fragments_for(c_at)
+            new_claims.append({
+                "claim_id": new_cid,
+                "series_node_id": sid,
+                "statement": str(node.get("statement") or ""),
+                "claim_type": "series_claim",
+                "attribution": "professor",
+                "scripture_refs": [],
+                "topic_ids": [],
+                "topic_terms": [],
+                "evidence_step_ids": [],
+                "opposed_position_ids": [],
+                "source_fragment_id": c_frags[0],
+                "source_fragment_ids": c_frags,
+                "at": c_at,
+                "review_status": REVIEW_STATUS,
+                "maturity": REVIEW_STATUS,
+            })
+    if data["question"].get("existing_claim"):
+        raise ValueError("a series question that reuses a unit Claim is not supported yet")
+    question_id = f"{ns}-Q"
+    node_ref["Q"] = question_id
+
+    def endpoint(x: str) -> str:
+        return node_ref.get(x) or unit_claim_id(series_id, x)
+
+    claim_ids = sorted(
+        {endpoint(e[k]) for e in data["edges"] for k in ("from_id", "to_id")}
+        - {question_id}
+        - new_claim_ids
+    )
+    stored = store.objects("claims", claim_ids) if claim_ids else {}
+    missing = [c for c in claim_ids if c not in stored]
+    if missing:
+        raise ValueError(f"unit Claims not in the store: {missing}")
 
     verdict_by_edge = {(r["from"], r["to"]): r for r in verify.get("all") or []}
     q = data["question"]
@@ -178,12 +206,23 @@ def build_package(data: dict[str, Any], verify: dict[str, Any], store: Store, *,
     docs = store.objects("source_documents", source_ids)
     if len(docs) != len(source_ids):
         raise ValueError(f"source documents not in the store: {sorted(set(source_ids) - set(docs))}")
+    # Context fragments are never written (owned() excludes CONTEXT_COLLECTIONS); align their
+    # in-memory source_generation to the current stored SourceDocument when a shared lecture
+    # was later re-synced by another unit.
+    context_fragments = []
+    for frag in fragments.values():
+        doc = docs[frag["source_id"]]
+        expected_sha = str(doc.get("source_body_sha256") or doc.get("source_sha256") or "")
+        if expected_sha and str(frag.get("source_sha256") or "") != expected_sha:
+            context_fragments.append({**frag, "source_sha256": expected_sha})
+        else:
+            context_fragments.append(frag)
 
     package = {
         "schema_version": "wang_shared_knowledge_v1.2",
         "package_id": f"THEME-{series_id}-{theme}" if theme else f"SERIES-{series_id}",
         "source_documents": [_strip(d) for d in docs.values()],
-        "source_fragments": list(fragments.values()),
+        "source_fragments": context_fragments,
         "questions": [{
             "question_id": question_id, "series_node_id": "Q", "text": q["statement"],
             "parts": q.get("parts") or [], "questioner": "professor", "question_type": "open_question",
@@ -191,7 +230,7 @@ def build_package(data: dict[str, Any], verify: dict[str, Any], store: Store, *,
             "source_fragment_id": q_frags[0], "source_fragment_ids": q_frags, "at": list(q["at"]),
             "review_status": REVIEW_STATUS,
         }],
-        "position_nodes": [], "observations": [], "evidence_steps": [], "claims": [],
+        "position_nodes": [], "observations": [], "evidence_steps": [], "claims": new_claims,
         "knowledge_relations": knowledge_relations,
         "claim_relations": claim_relations,
     }

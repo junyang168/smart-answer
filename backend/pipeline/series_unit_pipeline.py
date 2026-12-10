@@ -1254,12 +1254,197 @@ def run_series_pipelined(
     }
 
 
+def _prune_wrong_theme_edges(theme_dir: Path) -> dict[str, Any]:
+    """Remove edges judged ``wrong`` by ``series-verify.json`` and log them in ``edits.json``."""
+    arg_path = theme_dir / "series-argument.json"
+    verify_path = theme_dir / "series-verify.json"
+    if not arg_path.exists() or not verify_path.exists():
+        return {"pruned_count": 0}
+    verify = json.loads(verify_path.read_text(encoding="utf-8"))
+    wrong_ids = {
+        str(row.get("edge_id") or "")
+        for row in (verify.get("all") or [])
+        if str(((row.get("final") or {}).get("verdict") or "")).strip().lower() == "wrong"
+    }
+    if not wrong_ids:
+        return {"pruned_count": 0}
+
+    before_bytes = arg_path.read_bytes()
+    before_sha = hashlib.sha256(before_bytes).hexdigest()
+    data = json.loads(before_bytes.decode("utf-8"))
+    edges = list(data.get("edges") or [])
+    kept: list[dict[str, Any]] = []
+    removed: list[dict[str, Any]] = []
+    for idx, edge in enumerate(edges, 1):
+        eid = f"E{idx:02d}"
+        if eid in wrong_ids:
+            removed.append(edge)
+        else:
+            kept.append(edge)
+    if not removed:
+        return {"pruned_count": 0}
+
+    data["edges"] = kept
+    after_bytes = (json.dumps(data, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+    _atomic_artifact_write(arg_path, after_bytes)
+    after_sha = hashlib.sha256(arg_path.read_bytes()).hexdigest()
+
+    edits_path = theme_dir / "edits.json"
+    history = json.loads(edits_path.read_text(encoding="utf-8")) if edits_path.exists() else []
+    history.append({
+        "removed": removed,
+        "reason": "series_argument_verify 判 wrong；依負責人 2026-12-09 規則自動剔除，Claim 留在各自單元",
+        "series_argument_sha256_before": before_sha,
+        "series_argument_sha256_after": after_sha,
+    })
+    _atomic_artifact_write(edits_path, (json.dumps(history, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
+    return {
+        "pruned_count": len(removed),
+        "before_sha256": before_sha,
+        "after_sha256": after_sha,
+    }
+
+
+def run_series_themes(
+    series_id: str,
+    *,
+    data_base_dir: Path = DEFAULT_DATA_BASE_DIR,
+    review_model: str = DEFAULT_REVIEW_MODEL,
+    auto_load: bool = True,
+) -> dict[str, Any]:
+    """Run series-level cross-unit theme discovery, theme argument, verification, wrong-edge pruning, and DB load."""
+    import subprocess
+    import sys
+    from backend.pipeline import argument_review, series_argument, series_argument_load, series_theme
+
+    series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
+    seg_path = series_dir / "segmentation.json"
+    if not seg_path.exists():
+        raise FileNotFoundError(f"Missing {seg_path}")
+    seg = json.loads(seg_path.read_text(encoding="utf-8"))
+    current_unit_shas = {
+        u["unit_id"]: hashlib.sha256((series_dir / "units" / u["unit_id"] / "unit-argument.json").read_bytes()).hexdigest()
+        for u in (seg.get("units") or [])
+        if (series_dir / "units" / u["unit_id"] / "unit-argument.json").exists()
+    }
+    themes_root = series_dir / "themes"
+    themes_path = themes_root / "themes.json"
+
+    gpt = None
+
+    def get_gpt() -> Any:
+        nonlocal gpt
+        if gpt is None:
+            gpt = _build_gpt_client()
+        return gpt
+
+    need_themes = True
+    if themes_path.exists():
+        existing_themes = json.loads(themes_path.read_text(encoding="utf-8"))
+        if existing_themes.get("unit_sha256") == current_unit_shas:
+            need_themes = False
+
+    if need_themes:
+        ports = artifacts.Models(get_gpt(), themes_root)
+        series_theme.run(series_dir, themes_root, ports)
+
+    themes_doc = json.loads(themes_path.read_text(encoding="utf-8"))
+    theme_results: list[dict[str, Any]] = []
+
+    def _run_verify(tdir: Path) -> dict[str, Any]:
+        cmd = [
+            sys.executable,
+            "-m",
+            "backend.pipeline.series_argument_verify",
+            "--series-argument",
+            str(tdir / "series-argument.json"),
+            "--out",
+            str(tdir),
+            "--review-model",
+            review_model,
+        ]
+        subprocess.check_output(cmd, text=True)
+        return json.loads((tdir / "series-verify.json").read_text(encoding="utf-8"))
+
+    for t in themes_doc.get("themes") or []:
+        tid = t["id"]
+        tdir = themes_root / tid
+        arg_path = tdir / "series-argument.json"
+        verify_path = tdir / "series-verify.json"
+
+        member_units = [m["unit"] for m in (t.get("members") or [])]
+        member_unit_shas = {u: current_unit_shas[u] for u in member_units if u in current_unit_shas}
+        need_arg = True
+        if arg_path.exists():
+            existing_arg = json.loads(arg_path.read_text(encoding="utf-8"))
+            if existing_arg.get("unit_sha256") == member_unit_shas:
+                need_arg = False
+        if need_arg:
+            t_ports = artifacts.Models(get_gpt(), tdir)
+            series_argument.run_theme(series_dir, tid, tdir, t_ports)
+
+        arg_sha = hashlib.sha256(arg_path.read_bytes()).hexdigest()
+        need_verify = True
+        if verify_path.exists():
+            existing_verify = json.loads(verify_path.read_text(encoding="utf-8"))
+            v_sha = existing_verify.get("series_argument_sha256_after") or existing_verify.get("series_argument_sha256")
+            if v_sha == arg_sha:
+                need_verify = False
+        verify_doc = _run_verify(tdir) if need_verify else json.loads(verify_path.read_text(encoding="utf-8"))
+
+        pruned = _prune_wrong_theme_edges(tdir)
+        if pruned.get("pruned_count", 0) > 0:
+            # Re-verify with 100% cached verdict reuse (0 extra LLM calls) so series-verify.json binds cleanly
+            verify_doc = _run_verify(tdir)
+
+        load_info: Optional[dict[str, Any]] = None
+        if auto_load:
+            arg_sha_final = hashlib.sha256(arg_path.read_bytes()).hexdigest()
+            try:
+                with argument_review.connect() as conn:
+                    store = series_argument_load.Store(conn)
+                    holder = store.series_holder(series_id, tid)
+                    if holder and holder.endswith("-" + arg_sha_final[:12]):
+                        load_info = {"status": "unchanged", "change_set_id": holder}
+                    else:
+                        loaded = series_argument_load.load_series(
+                            conn,
+                            tdir,
+                            series_id=series_id,
+                            replaces=holder,
+                            theme=tid,
+                        )
+                        load_info = {"status": "loaded", **loaded}
+            except Exception as exc:  # noqa: BLE001
+                load_info = {"status": "load_error", "error": str(exc)}
+
+        theme_results.append({
+            "theme_id": tid,
+            "question": (t.get("question") or {}).get("statement", ""),
+            "units": [m["unit"] for m in (t.get("members") or [])],
+            "edges": verify_doc.get("edges"),
+            "holds": verify_doc.get("holds"),
+            "weak": verify_doc.get("weak"),
+            "wrong": verify_doc.get("wrong"),
+            "pruned_wrong_edges": pruned.get("pruned_count", 0),
+            **({"db_load": load_info} if load_info is not None else {}),
+        })
+
+    return {
+        "phase": "themes",
+        "series_id": series_id,
+        "theme_count": len(theme_results),
+        "units_without_theme": list(themes_doc.get("units_without_theme") or []),
+        "themes": theme_results,
+    }
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Two-phase series unit segmentation & argument pipeline")
     parser.add_argument("--series", required=True, help="Series ID, e.g. 2016-nysc-matthew-5")
     parser.add_argument("--title", default=None, help="Optional display title for the series")
     parser.add_argument("--lectures", nargs="*", type=Path, default=None, help="Optional lecture filenames identifying API items (contents are not read)")
-    parser.add_argument("--phase", choices=["segment", "a", "b", "all", "recheck", "triage", "repair"], default="a", help="Pipeline phase to run")
+    parser.add_argument("--phase", choices=["segment", "a", "b", "all", "recheck", "triage", "repair", "themes"], default="a", help="Pipeline phase to run")
     parser.add_argument("--data-base-dir", type=Path, default=DEFAULT_DATA_BASE_DIR)
     parser.add_argument("--skip-roundtrip-stage1", action="store_true", help="Skip Stage 1 blind reconstruction in Phase A")
     parser.add_argument("--offline-dir", type=Path, help="Store segmentation and API packages for an offline unit trial")
@@ -1290,6 +1475,15 @@ def main(argv: Optional[list[str]] = None) -> int:
             args.series,
             data_base_dir=args.data_base_dir,
             unit_ids=args.units,
+            review_model=args.review_model,
+            auto_load=not args.no_load,
+        )
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+    if args.phase == "themes":
+        out["themes"] = run_series_themes(
+            args.series,
+            data_base_dir=args.data_base_dir,
             review_model=args.review_model,
             auto_load=not args.no_load,
         )

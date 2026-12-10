@@ -394,8 +394,12 @@ def demote(nodes, edges, claims):
 def theme_question(theme, theme_sentences, parts):
     """The question of a theme argument: his question from the theme, split into the parts his wording asks."""
     q = theme["question"]
-    return ({"existing_claim": "", "statement": q["statement"], "at": list(q["at"]), "parts": parts},
-            {x: theme_sentences[x] for x in q["at"]})
+    at = list(q.get("at") or [])
+    if not at:
+        # Editorial theme questions have no single ref sentence; ground on member units' anchor sentences.
+        at = list(dict.fromkeys(m["at"][0] for m in theme.get("members", []) if m.get("at")))
+    return ({"existing_claim": "", "statement": q["statement"], "at": at, "parts": parts},
+            {x: theme_sentences[x] for x in at if x in theme_sentences})
 
 
 def check_parts(r):
@@ -419,12 +423,36 @@ def run(series_dir, root, ports, theme=None):
                     raise ValueError(f"unit {uid} changed during the series argument run")
 
         base = {"series": seg.get("series", series_dir.name), "units": units}
+        member_claim_ids = (
+            {cid for m in theme["theme"].get("members", []) for cid in m.get("claims", [])}
+            if theme
+            else set()
+        )
+
+        def _fit_base(extra_bytes: int = 24000) -> dict:
+            if len(json.dumps(base, ensure_ascii=False).encode()) + extra_bytes <= creation.f.GPT_BYTES:
+                return base
+            compact_units = [
+                {
+                    **u,
+                    "claims": [
+                        c for c in u["claims"]
+                        if claims[c["id"]].get("top") or c["id"] in member_claim_ids
+                    ],
+                    "claim_edges": [],
+                }
+                for u in units
+            ]
+            return {"series": base["series"], "units": compact_units}
         if theme:
             # Parts follow the clauses of his question (owner 2026-11-30), not the sub-themes it was merged from.
             tq = theme["theme"]["question"]
+            q_at = list(tq.get("at") or [])
+            if not q_at:
+                q_at = list(dict.fromkeys(m["at"][0] for m in theme["theme"].get("members", []) if m.get("at")))
             parts = _step(root, "question", ports,
                           {"question": tq["statement"],
-                           "sentences": [[x, theme["sentences"][x]["text"]] for x in tq["at"]]},
+                           "sentences": [[x, theme["sentences"][x]["text"]] for x in q_at if x in theme["sentences"]]},
                           THEME_PARTS, THEME_PARTS_PROMPT, check_parts, unchanged)["parts"]
             question, q_sentences = theme_question(theme["theme"], theme["sentences"], parts)
             sentences = {**q_sentences, **sentences}
@@ -438,14 +466,16 @@ def run(series_dir, root, ports, theme=None):
             question = _step(root, "question", ports, {"series": base["series"], "units": brief, "opening": open_rows},
                              QUESTION, QUESTION_PROMPT, lambda r: check_question(r, sentences, claims), unchanged)
         # Step 2a: the answer to each part; 2b: the views he refutes to reach them.
-        answers = _step(root, "answers", ports, {**base, "question": question}, ANSWERS, ANSWERS_PROMPT,
+        fitted_base = _fit_base()
+        answers = _step(root, "answers", ports, {**fitted_base, "question": question}, ANSWERS, ANSWERS_PROMPT,
                         lambda r: check_answers(r, question, sentences, claims), unchanged)
         views = [{"id": k, "statement": v["statement"], "sentences": [[x, sentences[x]["text"]] for x in v["at"]],
                   "refuted_by": [{"claim": b["claim"], "statement": claims[b["claim"]]["statement"],
                                   "sentences": [[x, sentences[x]["text"]] for x in claims[b["claim"]]["at"]]}
                                  for b in v["refuted_by"]]} for k, v in positions.items()]
+        ref_extra = len(json.dumps({"question": question, "answers": answers["answers"], "positions": views}, ensure_ascii=False).encode()) + 24000
         refutations = _step(root, "refutations", ports,
-                            {"series": base["series"], "question": question, "answers": answers["answers"], "positions": views},
+                            {**_fit_base(ref_extra), "question": question, "answers": answers["answers"], "positions": views},
                             REFUTATIONS, REFUTATIONS_PROMPT,
                             lambda r: check_refutations(r, question, sentences, claims, positions, answers), unchanged)
         nodes = series_nodes(question, answers, refutations)
