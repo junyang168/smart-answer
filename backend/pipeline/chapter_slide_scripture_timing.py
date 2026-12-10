@@ -192,18 +192,25 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
             ]
             # Drop leading sentences whose matched verse bigrams are a strict subset of a
             # later sentence's matched bigrams (e.g. Dallas Romans 5 U04 S0034-S0036 only
-            # mention 「以色列人」, while S0039 actually quotes Rom 10:21 verbatim).
+            # mention 「以色列人」, while S0039 actually quotes Rom 10:21 verbatim), or
+            # incidental 2-bigram noise (e.g. 「也沒有」 at Dallas 6 U05 S0051) before a
+            # later sentence with >= 8 matched bigrams (S0056 quoting Isa 53:9).
             while len(matching_sids) >= 2:
                 first_hit = _bigrams(source[matching_sids[0]]) & verse_bigrams
-                if any(first_hit < (_bigrams(source[later]) & verse_bigrams) for later in matching_sids[1:]):
+                if any(
+                    first_hit < (later_hit := _bigrams(source[later]) & verse_bigrams)
+                    or (len(first_hit) <= 2 and len(later_hit) >= 8)
+                    for later in matching_sids[1:]
+                ):
                     matching_sids.pop(0)
                 else:
                     break
             combined_overlap = _overlap(" ".join(source[sid] for sid in matching_sids), texts[slug]) if matching_sids else 0.0
+            single_hit = (_bigrams(source[matching_sids[0]]) & verse_bigrams) if len(matching_sids) == 1 else set()
             if ((min_sid is not None and matching_sids and combined_overlap >= 0.20)
                     or (len(matching_sids) >= 2 and combined_overlap >= 0.25)
                     or (len(matching_sids) == 1 and verse_bigrams
-                        and len(_bigrams(source[matching_sids[0]]) & verse_bigrams) / len(verse_bigrams) >= 0.50)):
+                        and (len(single_hit) >= 8 or len(single_hit) / len(verse_bigrams) >= 0.50))):
                 placements.add((matching_sids[0], slug))
                 continue
             # A cited passage he never reads (U02: 「教訓人又醫治百姓諸般的病症」 borrows 4:23's

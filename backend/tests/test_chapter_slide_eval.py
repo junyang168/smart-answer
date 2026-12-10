@@ -776,3 +776,20 @@ def test_stale_active_chapter_bare_verse_does_not_wipe_verbatim_match():
     assert not problems
     assert ("S0303", "rom-13-8") in placements
     assert ("S0305", "rom-13-10") in placements
+
+
+def test_piecemeal_fallback_trims_incidental_two_bigram_noise_before_strong_quote():
+    """Dallas Romans 6 U05 S0051-S0056: incidental '也沒有' at S0051 must not hijack isa-53-9 from S0056."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0051": "聖經也沒有叫我們隨便接受，聖經也說你們要查考證據，你們說是神差你來，證據在哪裡？",
+        "S0056": "又比如說耶穌他沒有犯罪，原本仇敵想要使耶穌死後與惡人同埋，可是以賽亞書五十三章講，耶穌根本沒有犯罪，口中沒有詭詐之言，結果他死的時候沒有與惡人同葬。",
+    }
+    placements, problems = _readings_for_slide(
+        {"title": "以賽亞預言"}, source, {"isa-53-9"}, set(), Bible(), ask=lambda *a, **kw: {}
+    )
+    assert not problems
+    assert ("S0056", "isa-53-9") in placements
+    assert ("S0051", "isa-53-9") not in placements
