@@ -257,11 +257,18 @@ def wake(data: Path, *, active_release_file: Path | None = None) -> None:
     root = preview_root(Path(data))
     root.mkdir(mode=0o750, parents=True, exist_ok=True)
     python_exe, cwd = worker_python_and_cwd(REPO_ROOT, active_release_file=active_release_file)
+    env = os.environ.copy()
+    path_parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+    for extra in ("/opt/homebrew/bin", "/usr/local/bin"):
+        if extra not in path_parts and os.path.isdir(extra):
+            path_parts.insert(0, extra)
+    env["PATH"] = os.pathsep.join(path_parts)
     try:
         with (root / "slides-worker.log").open("ab") as log:
             subprocess.Popen(
                 [python_exe, "-m", __name__, "--data", str(Path(data).resolve())],
                 cwd=cwd,
+                env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=log,
