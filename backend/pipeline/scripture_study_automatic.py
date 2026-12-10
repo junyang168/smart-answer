@@ -1164,7 +1164,7 @@ def series_study_status(data, series_keys, unit_count: int = 0) -> dict | None:
                     st_name = str(json.loads(st_file.read_text()).get("status") or "")
                 except (OSError, ValueError):
                     st_name = ""
-        if st_name in ("review_required", "source_changed"):
+        if st_name in ("review_required", "source_changed", "call_unresolved"):
             counts["needs_attention"] += 1
         elif st_name == "waiting_source":
             counts["waiting_source"] += 1

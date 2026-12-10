@@ -140,7 +140,7 @@ def omitted_markers(graph, audio):
         except ValueError:
             omitted_positions.add(pos)
             continue
-        if not any(lo <= line["at"] < line["end"] <= hi for lo, hi in audible_stretches):
+        if not any(lo <= line["at"] <= line["end"] <= hi for lo, hi in audible_stretches):
             omitted_positions.add(pos)
     omitted_nodes = sorted(
         nid for nid, node in graph["nodes"].items()
@@ -349,7 +349,7 @@ def compile_passage(selection, graph, audio, verses, *, candidate=False):
                     line = boundary(sentences, position, recording['transcript'], edge='inside')
                 except ValueError:
                     return False
-                return any(lo <= line['at'] < line['end'] <= hi for lo, hi in segments)
+                return any(lo <= line['at'] <= line['end'] <= hi for lo, hi in segments)
 
             if any(not any(audible(p) for p in graph['nodes'][n]['at']) for n in row['nodes']):
                 raise ValueError('cited node has no verified sentence in the audible segments')

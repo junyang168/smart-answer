@@ -802,3 +802,8 @@ def test_series_study_status_summarizes_catalog_and_status(tmp_path):
     summary2 = study.series_study_status(data, [series], unit_count=2)
     assert summary2["status"] == "needs_attention"
     assert summary2["needs_attention_count"] == 1
+
+    study.write_json(study.StudyRelease(series, "U02", v2).directory(data) / "status.json", {"status": "call_unresolved"})
+    summary3 = study.series_study_status(data, [series], unit_count=2)
+    assert summary3["status"] == "needs_attention"
+    assert summary3["needs_attention_count"] == 1

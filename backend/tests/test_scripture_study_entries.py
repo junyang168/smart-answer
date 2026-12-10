@@ -252,3 +252,16 @@ def test_study_packet_flags_no_target_chapter_mentions():
     graph["sentences"].append({"source_id": "2019-12-08 羅馬書11章7揀選", "time": "0:10", "text": "羅馬書十一章第七節講的是揀選。"})
     pkt2 = study_packet(spec, graph, audio, verses)
     assert "no_target_chapter_mentions" not in pkt2
+
+
+def test_zero_duration_transcript_line_is_audible_not_omitted():
+    from backend.pipeline.scripture_study_entries import study_packet
+
+    spec, graph, audio, verses = material()
+    rec = audio["sections"][0]["sermons"][0]
+    rec["stretches"] = [dict(start=0, end=10)]
+    rec["transcript"][2] = dict(at=10.0, end=10.0, text=graph["sentences"][2]["text"])
+    graph["nodes"]["Z0"] = {"at": [3]}
+    pkt = study_packet(spec, graph, audio, verses)
+    assert 3 not in pkt.get("omitted_positions", [])
+    assert "Z0" not in pkt.get("omitted_nodes", [])
