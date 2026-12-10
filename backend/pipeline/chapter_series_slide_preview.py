@@ -69,7 +69,10 @@ def _ensure_media_available(data_root: Path, title: str) -> None:
     for media_name in ("source.mp4", "source.m4a", "source.wav", "source.mov"):
         src = review_dir / media_name
         if src.is_file():
-            ffmpeg = shutil.which("ffmpeg")
+            ffmpeg = shutil.which("ffmpeg") or next(
+                (p for p in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg") if os.path.isfile(p) and os.access(p, os.X_OK)),
+                None,
+            )
             if not ffmpeg:
                 return
             with tempfile.NamedTemporaryFile(dir=dest_dir, prefix=".media-", suffix=".mp3", delete=False) as tmp:
