@@ -793,3 +793,26 @@ def test_piecemeal_fallback_trims_incidental_two_bigram_noise_before_strong_quot
     assert not problems
     assert ("S0056", "isa-53-9") in placements
     assert ("S0051", "isa-53-9") not in placements
+
+
+def test_jev_questions_never_blocked_by_other_verse_match_or_bare_book():
+    """Simplification invariant: heuristic matches on a sentence must never hide it from JEV."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0001": "馬可福音說信而受洗的必然得救，同時也說神願意萬人得救。",
+    }
+    asked = []
+
+    def fake_ask(state, questions, *args, **kwargs):
+        asked.extend(questions.keys())
+        return {"1ti-2-4:S0001": "start"}
+
+    placements, problems = _readings_for_slide(
+        {"title": "並行經文"}, source, {"mrk-16-16", "1ti-2-4"}, set(), Bible(), ask=fake_ask
+    )
+    assert not problems
+    assert "1ti-2-4:S0001" in asked
+    assert ("S0001", "mrk-16-16") in placements
+    assert ("S0001", "1ti-2-4") in placements
