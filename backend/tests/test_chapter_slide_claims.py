@@ -626,7 +626,13 @@ def test_claim_sharing_initial_verse_reading_covered_on_later_exposition_slide()
                 "claim_id": "C035", "kind": "claim", "stated": "S0312",
                 "statement": "治理者應當殷勤盡本分",
                 "own_passages": [{"sentences": ["S0312"]}],
-                "evidence_steps": [],
+                "evidence_steps": [{
+                    "evidence_step_id": "edge-77",
+                    "step_type": "supports",
+                    "source_node_id": "N44",
+                    "statement": "羅馬書12:8說：『治理的，就當殷勤』",
+                    "anchors": [{"sentences": ["S0270"]}, {"sentences": ["S0312"]}],
+                }],
             },
         ],
     }

@@ -463,6 +463,13 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
         c['claim_id']: [s for p in c.get('own_passages', []) for s in p.get('sentences', [])]
         for c in context.get('claims', [])
     }
+    for c in context.get('claims', []):
+        for step in c.get('evidence_steps', []):
+            sid_key = step.get('evidence_step_id')
+            if sid_key:
+                claim_sentences.setdefault(sid_key, []).extend(
+                    s for a in step.get('anchors', []) for s in a.get('sentences', [])
+                )
     for rid, entry in sorted(index.items(), key=lambda kv: (kv[1]["first"], kv[0])):
         if rid in listened:
             continue
