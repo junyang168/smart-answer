@@ -232,7 +232,8 @@ def extract_entries(spec, graph, audio, verses, client, *, feedback=None, previo
             EXTRACT_PROMPT + "\n"
             "以下是初稿候選與獨立複核指出的修訂意見（包含 major_issues 與 minor_issues）。"
             "請逐項對照原句與經文確實修正所有指出的問題（包括補回遺漏段落、移除不符收錄條件的入口、"
-            "合併過度切分的論證、修正經節與起訖邊界，或於全段確無目標章實質釋經時回傳空陣列 []），"
+            "合併過度切分的論證、修正經節與起訖邊界，或於全段確無目標章實質釋經時回傳空陣列 []；"
+            "補回獨立專題段落時應另立獨立延伸入口，勿將不同經文或主題硬併入相鄰入口成超長段），"
             "保留其餘已合格入口，並確保輸出嚴格滿足單一 source、節點在 positions 內及所有原話規則。"
         )
         payload = {**packet, "revision_feedback": feedback}
