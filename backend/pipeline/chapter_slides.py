@@ -270,11 +270,9 @@ def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
         for spec in (point, properties["inline_notes"]["items"]):
             spec["properties"]["evidence_sentence"] = spec["properties"].pop("sentence")
             spec["required"] = ["evidence_sentence" if name == "sentence" else name for name in spec["required"]]
-        scripture = properties["scriptures"]["items"]
-        # Keep `sentence` as an optional property so the writer can anchor a verse
-        # explicitly (especially during revision rounds after reviewer feedback)
-        # without being overwritten or silently dropped by scripture_timing.
-        scripture["required"].remove("sentence")
+        # Keep `sentence` in both properties and required (OpenAI strict JSON schema
+        # requires every property to be listed in `required`); writer passes "" to use
+        # automatic timing or a valid sentence ID (e.g. "S0108") to anchor explicitly.
     # The cap goes only where parallel examples are shown item by item (U02); elsewhere the writer
     # must split a slide instead of writing eleven points (U10). A unit slide holds six.
     if claim_context.get("scope") == "subunit":
