@@ -158,6 +158,23 @@ def test_a_summary_over_branches_is_read_where_he_draws_it_together():
     assert bound[0]["writer_points"] == ["S0005", "S0007"]
 
 
+def test_two_slide_distant_argument_is_not_misclassified_as_branch_summary():
+    """1 Cor (2) U04 argument-8: premises on one distant slide (S0001) + conclusion on S0007
+    must keep S0001 in source_slides even when two unrelated branch_starts sit between them."""
+    from backend.pipeline import chapter_slide_arguments as A
+
+    source = [{"id": f"S{i:04d}", "text": f"句{i}。"} for i in range(1, 9)]
+    slides = [{"first": f"S{i:04d}", "last": f"S{i + 1:04d}", "title": "t",
+               "points": [{"sentence": f"S{i:04d}", "text": "p"}]} for i in (1, 3, 5, 7)]
+    context = {"claims": [], "argument_cases": [
+        {"kind": "branch_start", "source_text": "句3。"}, {"kind": "branch_start", "source_text": "句5。"}],
+        A.PLAN_KEY: [{"conclusion": "c", "conclusion_sentence": "S0008", "inference": "i", "reason": "r",
+                      "source_sentences": ["S0001", "S0002", "S0008"]}]}
+    [route] = A.review_requirements(context, source, slides)
+    assert not route.get("summarizes_branches")
+    assert set(route["source_slides"].values()) == {"S0001", "S0007"}
+
+
 def test_a_unit_argument_may_spread_over_distant_slides():
     """U11: five slides of Aramaic evidence before the conclusion are one argument."""
     from backend.pipeline import chapter_slide_arguments as A

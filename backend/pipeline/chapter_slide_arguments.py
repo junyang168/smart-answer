@@ -163,10 +163,15 @@ def review_requirements(context: dict, source: list[dict], slides: list[dict]) -
         conclusion = locations[route["conclusion_sentence"]]
         sources = sorted(route["source_sentences"])
         crossed = [sid for sid in branch_starts if sources[0] < sid <= sources[-1]]
-        if len(crossed) >= 2 and any(abs(indices[at] - indices[conclusion]) > 1 for at in locations.values()):
+        if (len(crossed) >= 2 and len(set(locations.values())) >= 3
+                and any(abs(indices[at] - indices[conclusion]) > 1 for at in locations.values())):
             # A summary over several branches (U03 S0065: 「馬太記載三個對耶穌反應的插曲」
             # over the three reactions, each on its own slide). The branches are checked
             # where they start; this inference is read where he draws it together.
+            # A two-slide argument (one distant premise slide + one conclusion slide, e.g.
+            # 1 Cor (2) U04 argument-8 S0101–S0107 on S0082 -> S0164 on S0163) is NOT a
+            # multi-branch summary and must keep its premise slide in source_slides so the
+            # review window includes it in context_slides.
             locations = {sid: at for sid, at in locations.items()
                          if abs(indices[at] - indices[conclusion]) <= 1}
             route = {**route, "summarizes_branches": True}
