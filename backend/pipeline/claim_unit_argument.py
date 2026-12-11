@@ -750,14 +750,17 @@ def connect(root, context, claims, ports, slides=None, *, enable_graph_audit=Tru
     if _request_bytes(ports, full_content) <= creation.f.GPT_BYTES:
         answer = slides.call(root / "connections", ports, "creation_unit_connections",
                                full_content, GRAPH, CONNECTION_PROMPT, context.reading.verify)
-        try:
-            nodes = bind_graph(context.reading, claims, questions, answer)
-        except ValueError as exc:
-            retry_content = {**full_content, "previous_validation_error": str(exc)}
-            if _request_bytes(ports, retry_content) > creation.f.GPT_BYTES:
-                raise
-            answer = slides.call(root / "connections-retry-01", ports, "creation_unit_connections",
-                                   retry_content, GRAPH, CONNECTION_PROMPT, context.reading.verify)
+        for retry_idx in (1, 2):
+            try:
+                nodes = bind_graph(context.reading, claims, questions, answer)
+                break
+            except ValueError as exc:
+                retry_content = {**full_content, "previous_validation_error": str(exc)}
+                if _request_bytes(ports, retry_content) > creation.f.GPT_BYTES:
+                    raise
+                answer = slides.call(root / f"connections-retry-{retry_idx:02d}", ports, "creation_unit_connections",
+                                       retry_content, GRAPH, CONNECTION_PROMPT, context.reading.verify)
+        else:
             nodes = bind_graph(context.reading, claims, questions, answer)
     else:
         merged_nodes = {}
