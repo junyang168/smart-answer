@@ -1176,7 +1176,7 @@ def series_study_status(data, series_keys, unit_count: int = 0) -> dict | None:
             counts["published"] += 1
         elif st_name == "preparing":
             counts["running"] += 1
-        elif row.get("study_prepare"):
+        elif st_name == "retry_pending" or row.get("study_prepare"):
             counts["queued"] += 1
 
     total = max(int(unit_count or 0), len(rows))
