@@ -44,6 +44,32 @@ def bare_verse_slugs(text: str, known) -> set[str]:
     return found
 
 
+_BARE_CHAPTER_VERSE_PATTERN = re.compile(
+    r"第?(?P<chapter>[一二三四五六七八九十百零兩两0-9]+)章\s*第?(?P<verse>[一二三四五六七八九十百零兩两0-9]+)節"
+)
+
+
+def bare_chapter_verse_slugs(text: str, known) -> set[str]:
+    """「第12章第一節」 said without a book name, when all cited verses on the slide belong
+    to one book (e.g. 1 Cor (3) U06 S0008 citing 1co-7-1, 1co-8-1, 1co-12-1)."""
+    books = set()
+    for slug in known:
+        ref = parse_reference(slug)
+        if not ref:
+            return set()
+        books.add(ref["slug"])
+    if len(books) != 1:
+        return set()
+    (book,) = books
+    found = set()
+    for match in _BARE_CHAPTER_VERSE_PATTERN.finditer(text or ""):
+        ch = chinese_number(match.group("chapter"))
+        vs = chinese_number(match.group("verse"))
+        if ch and vs:
+            found.add(f"{book}-{ch}-{vs}")
+    return found
+
+
 _BOOK_NAMES = dict(CHINESE_BOOKS)
 _COMPACT_CITATION = re.compile(r"([一-龥]{1,6})\s*(\d+[:：]\d+(?:\s*[-–—]\s*\d+)?)")
 
@@ -143,6 +169,7 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
     for sid, text in source.items():
         said = [slug for _, slug in spoken_references(_SPOKEN_FILLER.sub("", text))]
         said += _compact_citation_slugs(text)
+        said += sorted(bare_chapter_verse_slugs(text, known))
         known_bare = sorted(bare_verse_slugs(text, known))
         said += known_bare
         explicit_refs = {slug for slug in known if any(_related(slug, ref) for ref in said)}
