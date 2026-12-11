@@ -850,3 +850,33 @@ def test_point_timing_avoids_sentence_occupied_by_another_point_on_same_slide():
     assert results[1]["expected_sentence"] == "S0199"
     adjs = pt.timing_adjustments(slides, lines, results)
     assert adjs == [{"slide": "S0197", "point": 1, "from": "S0198", "to": "S0199"}]
+
+
+def test_reads_scripture_normalizes_cuv_orthographic_variants():
+    """1 Cor (3) U10 S0032-S0033: modern 做 matches CUV 作 in 1co-9-19-21."""
+    from backend.pipeline.chapter_slide_eval import Bible, reads_scripture
+
+    assert reads_scripture("我甚至是自由的，沒有人轄制我，但我甘心做了眾人的僕人。", "1co-9-19-21", Bible()) is True
+    assert reads_scripture("為要得更多的人：像猶太人，我就做猶太人；為要得猶太人。", "1co-9-19-21", Bible()) is True
+
+
+def test_bare_chapter_verse_slugs_places_bookless_chapter_verse_in_single_book_slide():
+    """1 Cor (3) U06 S0008: '第12章第一節論到屬靈的' in a 1co-only slide anchors 1co-12-1 at S0008."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0005": "論到你們信上所提的事。",
+        "S0007": "論到祭偶像之物。",
+        "S0008": "第12章第一節論到屬靈的。",
+    }
+    placements, problems = _readings_for_slide(
+        {"title": "論到三個主題"},
+        source,
+        {"1co-7-1", "1co-8-1", "1co-12-1"},
+        set(),
+        Bible(),
+        ask=lambda *a, **kw: {"1co-7-1:S0005": "start", "1co-8-1:S0007": "start"},
+    )
+    assert not problems
+    assert ("S0008", "1co-12-1") in placements

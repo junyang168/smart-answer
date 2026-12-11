@@ -85,11 +85,19 @@ def _to_traditional(text: str) -> str:
     return _S2T.convert(text)
 
 
-_DEITY_PRONOUNS = str.maketrans({"祂": "他", "祢": "你"})
+_CUV_VARIANTS = str.maketrans({
+    "祂": "他",
+    "祢": "你",
+    "做": "作",
+    "裡": "裏",
+    "着": "著",
+    "才": "纔",
+    "什": "甚",
+})
 
 
 def _bigrams(text: str) -> set[str]:
-    han = "".join(re.findall(r"[㐀-鿿]", _to_traditional(text).translate(_DEITY_PRONOUNS)))
+    han = "".join(re.findall(r"[㐀-鿿]", _to_traditional(text).translate(_CUV_VARIANTS)))
     return {han[i:i + 2] for i in range(len(han) - 1)}
 
 
