@@ -285,3 +285,25 @@ def test_auto_infer_chapters_and_series_dir_cli_without_config(tmp_path):
 def test_chapter_for_passage_handles_bare_chapter_with_parenthetical_subtitle():
     assert orch._chapter_for_passage("羅11（揀選專題引言）") == "rom-11-1-36"
     assert orch._chapter_for_passage("羅11（揀選專題引言）", preferred_book="rom") == "rom-11-1-36"
+
+
+def test_detect_repeated_attempt_findings_flags_consecutive_deadlock(tmp_path):
+    udir = tmp_path / "U04"
+    for n in (1, 2, 3):
+        adir = udir / f"attempt-{n}"
+        adir.mkdir(parents=True)
+        checks = [
+            {"slide": "S0187", "criterion": "timing", "passed": False, "severity": "major",
+             "evidence": "S0198 出現太晚 6.19 秒，應綁 S0197"},
+        ]
+        if n == 1:
+            checks.append({"slide": "S0124", "criterion": "faithfulness", "passed": False, "severity": "minor",
+                           "evidence": "fixed in attempt-2"})
+        (adir / "round1.semantic-eval.json").write_text(json.dumps({"checks": checks}, ensure_ascii=False))
+
+    alerts = orch._detect_repeated_attempt_findings(str(udir / "attempt-3"))
+    assert len(alerts) == 1
+    assert alerts[0]["slide"] == "S0187"
+    assert alerts[0]["criterion"] == "timing"
+    assert alerts[0]["streak"] == 3
+    assert alerts[0]["attempts"] == ["attempt-1", "attempt-2", "attempt-3"]

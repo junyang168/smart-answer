@@ -600,6 +600,67 @@ def _scripture_normalization_diffs(run_dir: str | None) -> list[str]:
     return diffs
 
 
+def _detect_repeated_attempt_findings(run_dir: str | None) -> list[dict[str, Any]]:
+    """Flag any (slide, criterion) failing across >=2 consecutive attempts of the same unit.
+
+    When the writer cannot clear the exact same (slide, criterion) across consecutive
+    revisions (e.g. attempt-1 -> attempt-2 -> attempt-3), it strongly signals a code or
+    timing/windowing deadlock rather than a one-off writer slip.
+    """
+    if not run_dir:
+        return []
+    rdir = Path(run_dir)
+    if not rdir.name.startswith("attempt-"):
+        return []
+    udir = rdir.parent
+    if not udir.is_dir():
+        return []
+    attempt_dirs = sorted(
+        (p for p in udir.glob("attempt-*") if p.is_dir()),
+        key=lambda p: (int(p.name.split("-", 1)[1]) if p.name.split("-", 1)[1].isdigit() else 999, p.name),
+    )
+    if len(attempt_dirs) < 2:
+        return []
+    per_attempt: list[tuple[str, dict[tuple[str, str], str]]] = []
+    for adir in attempt_dirs:
+        ev_path = adir / "round1.semantic-eval.json"
+        if not ev_path.is_file():
+            continue
+        try:
+            ev = json.loads(ev_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        failed: dict[tuple[str, str], str] = {}
+        for chk in ev.get("checks") or []:
+            if not chk.get("passed", True):
+                key = (str(chk.get("slide") or ""), str(chk.get("criterion") or ""))
+                failed[key] = str(chk.get("evidence") or "")
+        per_attempt.append((adir.name, failed))
+    if len(per_attempt) < 2:
+        return []
+    streaks: dict[tuple[str, str], list[str]] = {}
+    best_streak: dict[tuple[str, str], tuple[list[str], str]] = {}
+    for att_name, failed in per_attempt:
+        for key in list(streaks.keys()):
+            if key not in failed:
+                del streaks[key]
+        for key, evidence in failed.items():
+            streaks.setdefault(key, []).append(att_name)
+            cur = streaks[key]
+            if len(cur) >= 2 and len(cur) >= len(best_streak.get(key, ([], ""))[0]):
+                best_streak[key] = (list(cur), evidence)
+    return [
+        {
+            "slide": slide,
+            "criterion": criterion,
+            "attempts": attempts,
+            "streak": len(attempts),
+            "evidence": evidence,
+        }
+        for (slide, criterion), (attempts, evidence) in sorted(best_streak.items())
+    ]
+
+
 def _classify_rejection_problem(msg: str) -> str:
     if "這一張沒有要點屬於它的 Claim" in msg:
         return "missing_claim_on_slide"
@@ -661,6 +722,7 @@ def render_report(state: dict[str, Any], *, ledger_path: Path | None = None) -> 
     passed_units = 0
     issue_rows: list[str] = []
     norm_diffs: list[str] = []
+    deadlock_alerts: list[str] = []
     current_categories: dict[str, list[str]] = {}
     for uid in sorted(units):
         u = units[uid]
@@ -691,11 +753,24 @@ def render_report(state: dict[str, Any], *, ledger_path: Path | None = None) -> 
             )
             for diff in _scripture_normalization_diffs(r.get("run_dir")):
                 norm_diffs.append(f"- **{uid}** (`{source_id}`): {diff}")
+            for dl in _detect_repeated_attempt_findings(r.get("run_dir")):
+                deadlock_alerts.append(
+                    f"- **{uid}** (`{dl['slide']} {dl['criterion']}`)：連續 **{dl['streak']}** 輪重複失敗"
+                    f"（{' → '.join(dl['attempts'])}）→ **疑似程式／檢核死鎖，嚴禁當偶發直接重跑**；"
+                    f"原文：{dl['evidence'][:140].replace(chr(10), ' ')}"
+                )
 
     lines.extend([
         f"- 單元進度：**{passed_units} / {len(units)}** 全部通過",
         "",
     ])
+    if deadlock_alerts:
+        lines.extend([
+            "## 疑似程式死鎖告警（DEADLOCK / SYSTEMIC SUSPECT — 連續多輪同項失敗）",
+            "",
+            *deadlock_alerts,
+            "",
+        ])
     if not issue_rows:
         lines.append("所有單元錄音皆已通過，無失敗或待 RCA 項目。")
     else:
