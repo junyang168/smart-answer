@@ -16,5 +16,14 @@
     "legacyId": "44",
     "audioSource": "Ruxin",
     "chapterLabel": "章"
+  },
+  {
+    "code": "1CO",
+    "slug": "1-corinthians",
+    "name": "哥林多前書",
+    "aliases": ["林前", "哥林多前书", "1 Corinthians", "1Cor", "1CO"],
+    "legacyId": "45",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
   }
 ]
