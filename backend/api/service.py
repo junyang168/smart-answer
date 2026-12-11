@@ -1902,6 +1902,27 @@ def generate_sunday_service_ppt(date: str, *, output_path: Path | None = None, r
         if video:
             section_configs[key] = {"sections": [{"lines": ["播放 YouTube 影片"], "video_url": video}], "style": "lyrics"}
 
+    if service.second_hymn:
+        second_hymn = songs.get(service.second_hymn)
+        sections = scheduled_lyrics(second_hymn.lyrics_markdown, None) if second_hymn and second_hymn.lyrics_markdown else []
+        if not sections:
+            raise HTTPException(status_code=400, detail=f"第二首詩歌《{service.second_hymn}》缺少完整歌詞")
+        second_tokens = {"hymn": service.second_hymn}
+        _apply_song_replacements(second_tokens, "hymn", service.second_hymn, second_hymn)
+        second_tokens.pop("hymnLyrics", None)  # The shared template uses the current stanza.
+        config = section_configs.setdefault("hymnLyrics", {"sections": [], "style": "lyrics"})
+        worship_sections = config["sections"]
+        for number, section in enumerate(worship_sections, 1):
+            section["page"] = f"{number}/{len(worship_sections)}"
+        worship_sections.extend(
+            {
+                "lines": lines,
+                "replacements": second_tokens,
+                "page": f"{number}/{len(sections)}",
+            }
+            for number, lines in enumerate(sections, 1)
+        )
+
     scripture_sections = _fetch_scripture_sections(service.scripture)
     if require_complete and (len(scripture_sections) != len(service.scripture) or any(not section.get('verses') for section in scripture_sections)):
         raise HTTPException(status_code=503, detail="讀經經文內容擷取未完成，PPT 尚未準備好；請稍後重試")

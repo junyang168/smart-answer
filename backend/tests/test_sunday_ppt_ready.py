@@ -191,18 +191,28 @@ def test_auto_readers_rotate_and_avoid_same_day_roles_and_absences(agent):
     assert agent.repository.services['2026-11-15'].scripture_readers==['讀經甲']
 
 
-@pytest.mark.parametrize("video,manual", [(False, False), (True, False), (False, True)])
-def test_real_generator_runs_before_download_and_admin_notification(ready,monkeypatch,tmp_path,video,manual):
+@pytest.mark.parametrize("video,manual,second", [(False, False, False), (True, False, False), (False, True, False), (False, False, True)])
+def test_real_generator_runs_before_download_and_admin_notification(ready,monkeypatch,tmp_path,video,manual,second):
     from backend.api import service
     from pptx.util import Inches
     agent,ppt,day,now,calls=ready
     if video:
         agent.repository.services[day].response_hymn_youtube_url='https://youtu.be/5IIV-vdSq7c'
         agent.repository.services[day].response_hymn='不在目錄的影片歌'
+    if second:
+        agent.repository.services[day].second_hymn = '普世歡騰'
+        agent.repository.songs.append(SundaySong(
+            id='second', title='普世歡騰', source='hymnal', hymnalIndex=117, lyricsMarkdown='第二首第一段\n\n第二首第二段',
+        ))
     deck=Presentation()
     for token in ['sermonTitle','hymnLyrics','responseHymnLyrics','scriptureVerses']:
         slide=deck.slides.add_slide(deck.slide_layouts[6])
         slide.shapes.add_textbox(Inches(1),Inches(1),Inches(6),Inches(4)).text='{'+token+'}'
+        if token == 'hymnLyrics':
+            title = slide.shapes.add_textbox(Inches(1), Inches(0), Inches(6), Inches(1)).text_frame.paragraphs[0]
+            title.add_run().text = '{hymn}'
+            title.add_run().text = 'hymnIndex'
+            slide.shapes.add_textbox(Inches(8), Inches(0), Inches(1), Inches(1)).text = '{page}'
     deck.save(ppt.template)
     monkeypatch.setattr(service,'repository',agent.repository)
     monkeypatch.setattr(service,'get_sunday_service',lambda target:agent.repository.services[target])
@@ -225,6 +235,13 @@ def test_real_generator_runs_before_download_and_admin_notification(ready,monkey
     output=Presentation(ppt.downloadable(day,version))
     texts=[shape.text for slide in output.slides for shape in slide.shapes if shape.has_text_frame]
     assert '盼望' in texts and any('測試經文內容' in text for text in texts)
+    if second:
+        slide_text = [[shape.text for shape in slide.shapes if shape.has_text_frame] for slide in output.slides]
+        second_pages = [i for i, page in enumerate(slide_text) if any('普世歡騰教會聖詩 117 首' in text for text in page)]
+        assert len(second_pages) == 2
+        assert any('奇異恩典' in text for page in slide_text[:second_pages[0]] for text in page)
+        assert '1/2' in slide_text[second_pages[0]] and '2/2' in slide_text[second_pages[1]]
+        assert any('甲\n乙' in page for page in slide_text[second_pages[1] + 1:])
     if video:
         assert '播放 YouTube 影片' in texts
         assert not any('甲' in text or '丙' in text for text in texts)

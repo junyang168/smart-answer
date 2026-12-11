@@ -426,6 +426,7 @@ class SundayServiceEntry(BaseModel):
     sermon_title: Optional[str] = Field(None, alias="sermonTitle")
     hymn: Optional[str] = None
     hymn_index: Optional[int] = Field(None, alias="hymnIndex")
+    second_hymn: Optional[str] = Field(None, alias="secondHymn")
     hymn_youtube_url: Optional[str] = Field(None, alias="hymnYoutubeUrl")
     response_hymn_youtube_url: Optional[str] = Field(None, alias="responseHymnYoutubeUrl")
     hymn_notes: Optional[str] = Field(None, alias="hymnNotes")

@@ -647,6 +647,7 @@ class ArticleRepository:
     @sunday_write
     def update_sunday_service(self, date: str, entry: SundayServiceEntry) -> SundayServiceEntry:
         from backend.sunday_text import normalize_service
+        second_hymn_provided = "second_hymn" in entry.model_fields_set
         entry = self._with_shared_prayer(normalize_service(entry))
         entry = self._apply_hymn_indices(entry)
         self._ensure_worker_availability(entry)
@@ -661,6 +662,8 @@ class ArticleRepository:
         if entry.date != date and any(existing.date == entry.date for existing in entries):
             raise ValueError(f"Sunday service date {entry.date} already exists")
         existing_entry = entries[target]
+        if not second_hymn_provided:
+            entry = entry.model_copy(update={"second_hymn": existing_entry.second_hymn})
         if entry.final_ppt_filename is None and existing_entry.final_ppt_filename:
             entry = entry.model_copy(update={"final_ppt_filename": existing_entry.final_ppt_filename})
         entries[target] = entry
