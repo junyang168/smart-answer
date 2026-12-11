@@ -226,6 +226,22 @@ def judge(rows, root, client, *, candidate=None):
         reply = client.generate_json(prompt, user, SCHEMA, **({"image_paths": paths} if paths else {}))
         asked = {j['job_id'] for j in jobs}
         answered = {i['job_id']: i for i in reply['items'] if i['job_id'] in asked}
+        missing = sorted(asked - set(answered))
+        if missing:
+            missing_payload = {'jobs': [j for j in jobs if j['job_id'] in missing]}
+            if slides:
+                missing_payload['slide_sources'] = slides
+            client.call_artifacts = directory / 'transport-missing'
+            retry_reply = client.generate_json(
+                prompt + "\n只回答以下遺漏的 job_id；每個都必須給出裁決。",
+                json.dumps(missing_payload, ensure_ascii=False, sort_keys=True),
+                SCHEMA,
+                **({"image_paths": paths} if paths else {}),
+            )
+            for item in retry_reply.get('items', []):
+                if item['job_id'] in asked and item['job_id'] not in answered:
+                    answered[item['job_id']] = item
+            reply['items'] = [answered[j['job_id']] for j in jobs if j['job_id'] in answered]
         if set(answered) != asked:
             raise ValueError(f'Claude left {sorted(asked - set(answered))} unanswered')
         (directory / 'reply.json').write_text(json.dumps(reply, ensure_ascii=False, indent=1))
