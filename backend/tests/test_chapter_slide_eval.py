@@ -816,3 +816,37 @@ def test_jev_questions_never_blocked_by_other_verse_match_or_bare_book():
     assert "1ti-2-4:S0001" in asked
     assert ("S0001", "mrk-16-16") in placements
     assert ("S0001", "1ti-2-4") in placements
+
+
+def test_point_timing_avoids_sentence_occupied_by_another_point_on_same_slide():
+    """1 Cor (3) U04 S0187: point 5 at S0198 must prefer unoccupied S0199 over S0197 owned by point 4."""
+    from backend.pipeline import chapter_slide_point_timing as pt
+
+    lines = [
+        {"id": "S0197", "start": 100.0, "text": "成聖跟不法是平行的，所以成聖就是狀態。"},
+        {"id": "S0198", "start": 106.19, "text": "好，你看明講神造我們本不是要我們沾污污穢。"},
+        {"id": "S0199", "start": 115.0, "text": "所以我們成了聖潔狀態。"},
+    ]
+    slides = [{
+        "first": "S0197",
+        "last": "S0199",
+        "title": "聖潔是狀態",
+        "points": [
+            {"sentence": "S0197", "text": "成聖與不法平行，所以成聖也是狀態"},
+            {"sentence": "S0198", "text": "帖前也把污穢與聖潔對照；污穢是狀態，聖潔也是"},
+        ],
+    }]
+
+    def fake_ask(state, questions, *args, **kwargs):
+        return {
+            "0:whole:S0197": "full",
+            "1:whole:S0197": "full",
+            "1:whole:S0198": "none",
+            "1:whole:S0199": "full",
+        }
+
+    results = pt.evaluate_points({"slides": slides, "source": lines}, fake_ask, model="test", max_bytes=100_000)
+    assert results[0]["expected_sentence"] == "S0197"
+    assert results[1]["expected_sentence"] == "S0199"
+    adjs = pt.timing_adjustments(slides, lines, results)
+    assert adjs == [{"slide": "S0197", "point": 1, "from": "S0198", "to": "S0199"}]
