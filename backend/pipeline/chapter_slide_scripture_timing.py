@@ -272,12 +272,19 @@ def locate_readings(raw, lines, verified, ask, *, bible=None, unplaced=None):
         last = positions[starts[i+1]] if i+1 < len(starts) else len(lines)
         source = {line["id"]: line["text"] for line in lines[first:last]}
         wanted = set()
+        writer_anchored = set()
         for item in slide.get("scriptures", []):
             refs = slide_reference_slugs(item.get("ref", ""))
             if not refs:
                 problems.append(f"{slide['title']}：經文出處讀不出來（{item.get('ref')}）")
-            wanted.update(refs)
-        confirmed = {(sid, slug) for sid, slug in placements if sid in source}
+                continue
+            explicit_sid = item.get("sentence")
+            if isinstance(explicit_sid, str) and explicit_sid in source:
+                for slug in refs:
+                    writer_anchored.add((explicit_sid, slug))
+            else:
+                wanted.update(refs)
+        confirmed = {(sid, slug) for sid, slug in placements if sid in source} | writer_anchored
         readings, unresolved = _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced)
         placements.update(readings)
         problems.extend(unresolved)

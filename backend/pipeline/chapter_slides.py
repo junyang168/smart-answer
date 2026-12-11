@@ -271,7 +271,9 @@ def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
             spec["properties"]["evidence_sentence"] = spec["properties"].pop("sentence")
             spec["required"] = ["evidence_sentence" if name == "sentence" else name for name in spec["required"]]
         scripture = properties["scriptures"]["items"]
-        scripture["properties"].pop("sentence")
+        # Keep `sentence` as an optional property so the writer can anchor a verse
+        # explicitly (especially during revision rounds after reviewer feedback)
+        # without being overwritten or silently dropped by scripture_timing.
         scripture["required"].remove("sentence")
     # The cap goes only where parallel examples are shown item by item (U02); elsewhere the writer
     # must split a slide instead of writing eleven points (U10). A unit slide holds six.

@@ -880,3 +880,36 @@ def test_bare_chapter_verse_slugs_places_bookless_chapter_verse_in_single_book_s
     )
     assert not problems
     assert ("S0008", "1co-12-1") in placements
+
+
+def test_locate_readings_honors_explicit_writer_sentence_anchor():
+    """Architectural anti-deadlock fix: when writer supplies a valid `sentence` inside the slide,
+    locate_readings honors it directly without overwriting or silently dropping it."""
+    from backend.pipeline import chapter_slides
+    from backend.pipeline.chapter_slide_scripture_timing import locate_readings
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    schema = chapter_slides.response_schema({
+        "scope": "subunit", "schema_version": "chapter-slide-outline-context.v1", "claims": [],
+    })
+    sc_item = schema["properties"]["slides"]["items"]["properties"]["scriptures"]["items"]
+    assert sc_item["required"] == ["ref"]
+    assert "sentence" in sc_item["properties"]
+
+    lines = [
+        {"id": "S0107", "text": "說了這話就睡了。"},
+        {"id": "S0108", "text": "掃羅也喜歡他被害，掃羅那時候還沒有悔改。"},
+        {"id": "S0110", "text": "為什麼寫這裡『喜悅』是什麼意思？"},
+    ]
+    raw = [{
+        "first": "S0107",
+        "title": "司提反殉道",
+        "scriptures": [{"ref": "使徒行傳 8:1", "sentence": "S0108"}],
+    }]
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("JEV should not be called when writer explicitly anchored the verse")
+
+    placed, problems = locate_readings(raw, lines, [], fail_if_called, bible=Bible())
+    assert problems == []
+    assert {"sentence": "S0108", "slug": "act-8-1"} in placed

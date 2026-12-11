@@ -97,6 +97,8 @@ def revision_request(previous: Path, passage: str) -> str:
         raise ValueError("The previous run passed; there is nothing to revise")
     return ("\n\n上一份投影片（JSON）：\n" + latest_answer.read_text(encoding="utf-8")
             + "\n\n獨立評審與程式核對指出下面的意見。請整份交回，只改這些意見指出的地方，其他照舊；"
+              "若意見指出某處經文遺漏或顯示句號錯配，可在 scriptures 該項填入 sentence（須落在本張句號範圍內，例如 {\"ref\": \"使徒行傳 8:1\", \"sentence\": \"S0108\"}），"
+              "程式會直接尊重你指定的句號，不再覆寫或刪除；"
               "意見與原文不符時保留原樣：\n" + "\n".join(f"- {line}" for line in found))
 
 
