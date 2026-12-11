@@ -1,18 +1,737 @@
 [
   {
+    "code": "GEN",
+    "slug": "genesis",
+    "name": "創世記",
+    "aliases": [
+      "創",
+      "创",
+      "創世記",
+      "创世记",
+      "Genesis",
+      "Gen",
+      "GEN"
+    ],
+    "legacyId": "0",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "EXO",
+    "slug": "exodus",
+    "name": "出埃及記",
+    "aliases": [
+      "出",
+      "出埃及記",
+      "出埃及记",
+      "Exodus",
+      "Exod",
+      "Ex",
+      "EXO"
+    ],
+    "legacyId": "1",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "LEV",
+    "slug": "leviticus",
+    "name": "利未記",
+    "aliases": [
+      "利",
+      "利未記",
+      "利未记",
+      "Leviticus",
+      "Lev",
+      "LEV"
+    ],
+    "legacyId": "2",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "NUM",
+    "slug": "numbers",
+    "name": "民數記",
+    "aliases": [
+      "民",
+      "民數記",
+      "民数记",
+      "Numbers",
+      "Num",
+      "NUM"
+    ],
+    "legacyId": "3",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "DEU",
+    "slug": "deuteronomy",
+    "name": "申命記",
+    "aliases": [
+      "申",
+      "申命記",
+      "申命记",
+      "Deuteronomy",
+      "Deut",
+      "DEU"
+    ],
+    "legacyId": "4",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "JOS",
+    "slug": "joshua",
+    "name": "約書亞記",
+    "aliases": [
+      "書",
+      "书",
+      "約書亞記",
+      "约书亚记",
+      "Joshua",
+      "Josh",
+      "JOS"
+    ],
+    "legacyId": "5",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "JDG",
+    "slug": "judges",
+    "name": "士師記",
+    "aliases": [
+      "士",
+      "士師記",
+      "士师记",
+      "Judges",
+      "Judg",
+      "JDG"
+    ],
+    "legacyId": "6",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "RUT",
+    "slug": "ruth",
+    "name": "路得記",
+    "aliases": [
+      "得",
+      "路得記",
+      "路得记",
+      "Ruth",
+      "RUT"
+    ],
+    "legacyId": "7",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "1SA",
+    "slug": "1-samuel",
+    "name": "撒母耳記上",
+    "aliases": [
+      "撒上",
+      "撒母耳記上",
+      "撒母耳记上",
+      "1 Samuel",
+      "1Sam",
+      "1 Sam",
+      "1SA"
+    ],
+    "legacyId": "8",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "2SA",
+    "slug": "2-samuel",
+    "name": "撒母耳記下",
+    "aliases": [
+      "撒下",
+      "撒母耳記下",
+      "撒母耳记下",
+      "2 Samuel",
+      "2Sam",
+      "2 Sam",
+      "2SA"
+    ],
+    "legacyId": "9",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "1KI",
+    "slug": "1-kings",
+    "name": "列王紀上",
+    "aliases": [
+      "王上",
+      "列王紀上",
+      "列王纪上",
+      "1 Kings",
+      "1Kgs",
+      "1 Kgs",
+      "1KI"
+    ],
+    "legacyId": "10",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "2KI",
+    "slug": "2-kings",
+    "name": "列王紀下",
+    "aliases": [
+      "王下",
+      "列王紀下",
+      "列王纪下",
+      "2 Kings",
+      "2Kgs",
+      "2 Kgs",
+      "2KI"
+    ],
+    "legacyId": "11",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "1CH",
+    "slug": "1-chronicles",
+    "name": "歷代志上",
+    "aliases": [
+      "代上",
+      "歷代志上",
+      "历代志上",
+      "1 Chronicles",
+      "1Chr",
+      "1 Chr",
+      "1CH"
+    ],
+    "legacyId": "12",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "2CH",
+    "slug": "2-chronicles",
+    "name": "歷代志下",
+    "aliases": [
+      "代下",
+      "歷代志下",
+      "历代志下",
+      "2 Chronicles",
+      "2Chr",
+      "2 Chr",
+      "2CH"
+    ],
+    "legacyId": "13",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "EZR",
+    "slug": "ezra",
+    "name": "以斯拉記",
+    "aliases": [
+      "拉",
+      "以斯拉記",
+      "以斯拉记",
+      "Ezra",
+      "EZR"
+    ],
+    "legacyId": "14",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "NEH",
+    "slug": "nehemiah",
+    "name": "尼希米記",
+    "aliases": [
+      "尼",
+      "尼希米記",
+      "尼希米记",
+      "Nehemiah",
+      "Neh",
+      "NEH"
+    ],
+    "legacyId": "15",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "EST",
+    "slug": "esther",
+    "name": "以斯帖記",
+    "aliases": [
+      "斯",
+      "以斯帖記",
+      "以斯帖记",
+      "Esther",
+      "Esth",
+      "EST"
+    ],
+    "legacyId": "16",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "JOB",
+    "slug": "job",
+    "name": "約伯記",
+    "aliases": [
+      "伯",
+      "約伯記",
+      "约伯记",
+      "Job",
+      "JOB"
+    ],
+    "legacyId": "17",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "PSA",
+    "slug": "psalms",
+    "name": "詩篇",
+    "aliases": [
+      "詩",
+      "诗",
+      "詩篇",
+      "诗篇",
+      "Psalm",
+      "Psalms",
+      "Ps",
+      "PSA"
+    ],
+    "legacyId": "18",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "篇"
+  },
+  {
+    "code": "PRO",
+    "slug": "proverbs",
+    "name": "箴言",
+    "aliases": [
+      "箴",
+      "箴言",
+      "Proverbs",
+      "Prov",
+      "PRO"
+    ],
+    "legacyId": "19",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "ECC",
+    "slug": "ecclesiastes",
+    "name": "傳道書",
+    "aliases": [
+      "傳",
+      "传",
+      "傳道書",
+      "传道书",
+      "Ecclesiastes",
+      "Eccl",
+      "ECC"
+    ],
+    "legacyId": "20",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "SNG",
+    "slug": "song-of-songs",
+    "name": "雅歌",
+    "aliases": [
+      "歌",
+      "雅歌",
+      "Song of Songs",
+      "Song",
+      "SNG"
+    ],
+    "legacyId": "21",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "ISA",
+    "slug": "isaiah",
+    "name": "以賽亞書",
+    "aliases": [
+      "賽",
+      "赛",
+      "以賽亞書",
+      "以赛亚书",
+      "Isaiah",
+      "Isa",
+      "ISA"
+    ],
+    "legacyId": "22",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "JER",
+    "slug": "jeremiah",
+    "name": "耶利米書",
+    "aliases": [
+      "耶",
+      "耶利米書",
+      "耶利米书",
+      "Jeremiah",
+      "Jer",
+      "JER"
+    ],
+    "legacyId": "23",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "LAM",
+    "slug": "lamentations",
+    "name": "耶利米哀歌",
+    "aliases": [
+      "哀",
+      "耶利米哀歌",
+      "Lamentations",
+      "Lam",
+      "LAM"
+    ],
+    "legacyId": "24",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "EZK",
+    "slug": "ezekiel",
+    "name": "以西結書",
+    "aliases": [
+      "結",
+      "结",
+      "以西結書",
+      "以西结书",
+      "Ezekiel",
+      "Ezek",
+      "EZK"
+    ],
+    "legacyId": "25",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "DAN",
+    "slug": "daniel",
+    "name": "但以理書",
+    "aliases": [
+      "但",
+      "但以理書",
+      "但以理书",
+      "Daniel",
+      "Dan",
+      "DAN"
+    ],
+    "legacyId": "26",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "HOS",
+    "slug": "hosea",
+    "name": "何西阿書",
+    "aliases": [
+      "何",
+      "何西阿書",
+      "何西阿书",
+      "Hosea",
+      "Hos",
+      "HOS"
+    ],
+    "legacyId": "27",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "JOL",
+    "slug": "joel",
+    "name": "約珥書",
+    "aliases": [
+      "珥",
+      "約珥書",
+      "约珥书",
+      "Joel",
+      "JOL"
+    ],
+    "legacyId": "28",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "AMO",
+    "slug": "amos",
+    "name": "阿摩司書",
+    "aliases": [
+      "摩",
+      "阿摩司書",
+      "阿摩司书",
+      "Amos",
+      "AMO"
+    ],
+    "legacyId": "29",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "OBA",
+    "slug": "obadiah",
+    "name": "俄巴底亞書",
+    "aliases": [
+      "俄",
+      "俄巴底亞書",
+      "俄巴底亚书",
+      "Obadiah",
+      "Obad",
+      "OBA"
+    ],
+    "legacyId": "30",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "JON",
+    "slug": "jonah",
+    "name": "約拿書",
+    "aliases": [
+      "拿",
+      "約拿書",
+      "约拿书",
+      "Jonah",
+      "JON"
+    ],
+    "legacyId": "31",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "MIC",
+    "slug": "micah",
+    "name": "彌迦書",
+    "aliases": [
+      "彌",
+      "弥",
+      "彌迦書",
+      "弥迦书",
+      "Micah",
+      "Mic",
+      "MIC"
+    ],
+    "legacyId": "32",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "NAM",
+    "slug": "nahum",
+    "name": "那鴻書",
+    "aliases": [
+      "鴻",
+      "鸿",
+      "那鴻書",
+      "那鸿书",
+      "Nahum",
+      "Nah",
+      "NAM"
+    ],
+    "legacyId": "33",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "HAB",
+    "slug": "habakkuk",
+    "name": "哈巴谷書",
+    "aliases": [
+      "哈",
+      "哈巴谷書",
+      "Habakkuk",
+      "Hab",
+      "HAB"
+    ],
+    "legacyId": "34",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "ZEP",
+    "slug": "zephaniah",
+    "name": "西番雅書",
+    "aliases": [
+      "番",
+      "西番雅書",
+      "西番雅书",
+      "Zephaniah",
+      "Zeph",
+      "ZEP"
+    ],
+    "legacyId": "35",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "HAG",
+    "slug": "haggai",
+    "name": "哈該書",
+    "aliases": [
+      "該",
+      "该",
+      "哈該書",
+      "哈该书",
+      "Haggai",
+      "Hag",
+      "HAG"
+    ],
+    "legacyId": "36",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "ZEC",
+    "slug": "zechariah",
+    "name": "撒迦利亞書",
+    "aliases": [
+      "亞",
+      "亚",
+      "撒迦利亞書",
+      "撒迦利亚书",
+      "Zechariah",
+      "Zech",
+      "ZEC"
+    ],
+    "legacyId": "37",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "MAL",
+    "slug": "malachi",
+    "name": "瑪拉基書",
+    "aliases": [
+      "瑪",
+      "玛",
+      "瑪拉基書",
+      "玛拉基书",
+      "Malachi",
+      "Mal",
+      "MAL"
+    ],
+    "legacyId": "38",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
     "code": "MAT",
     "slug": "matthew",
     "name": "馬太福音",
-    "aliases": ["太", "马太福音", "Matthew", "Matt", "MAT"],
+    "aliases": [
+      "太",
+      "馬太",
+      "马太",
+      "馬太福音",
+      "马太福音",
+      "Matthew",
+      "Matt",
+      "Mt",
+      "MAT"
+    ],
     "legacyId": "39",
     "audioSource": "紐約靈命進深會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "MRK",
+    "slug": "mark",
+    "name": "馬可福音",
+    "aliases": [
+      "可",
+      "馬可",
+      "马可",
+      "馬可福音",
+      "马可福音",
+      "Mark",
+      "Mk",
+      "MRK"
+    ],
+    "legacyId": "40",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "LUK",
+    "slug": "luke",
+    "name": "路加福音",
+    "aliases": [
+      "路",
+      "路加",
+      "路加福音",
+      "Luke",
+      "Lk",
+      "LUK"
+    ],
+    "legacyId": "41",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "JHN",
+    "slug": "john",
+    "name": "約翰福音",
+    "aliases": [
+      "約",
+      "约",
+      "約翰",
+      "约翰",
+      "約翰福音",
+      "约翰福音",
+      "John",
+      "Jn",
+      "JHN"
+    ],
+    "legacyId": "42",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "ACT",
+    "slug": "acts",
+    "name": "使徒行傳",
+    "aliases": [
+      "徒",
+      "使徒行傳",
+      "使徒行传",
+      "Acts",
+      "ACT"
+    ],
+    "legacyId": "43",
+    "audioSource": "達拉斯聖道教會",
     "chapterLabel": "章"
   },
   {
     "code": "ROM",
     "slug": "romans",
     "name": "羅馬書",
-    "aliases": ["羅", "罗", "罗马书", "Romans", "Rom", "ROM"],
+    "aliases": [
+      "羅",
+      "罗",
+      "羅馬書",
+      "罗马书",
+      "Romans",
+      "Rom",
+      "ROM"
+    ],
     "legacyId": "44",
     "audioSource": "Ruxin",
     "chapterLabel": "章"
@@ -21,8 +740,352 @@
     "code": "1CO",
     "slug": "1-corinthians",
     "name": "哥林多前書",
-    "aliases": ["林前", "哥林多前书", "1 Corinthians", "1Cor", "1CO"],
+    "aliases": [
+      "林前",
+      "哥林多前書",
+      "哥林多前书",
+      "1 Corinthians",
+      "1Cor",
+      "1 Cor",
+      "1CO"
+    ],
     "legacyId": "45",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "2CO",
+    "slug": "2-corinthians",
+    "name": "哥林多後書",
+    "aliases": [
+      "林後",
+      "林后",
+      "哥林多後書",
+      "哥林多后书",
+      "2 Corinthians",
+      "2Cor",
+      "2 Cor",
+      "2CO"
+    ],
+    "legacyId": "46",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "GAL",
+    "slug": "galatians",
+    "name": "加拉太書",
+    "aliases": [
+      "加",
+      "加拉太書",
+      "加拉太书",
+      "Galatians",
+      "Gal",
+      "GAL"
+    ],
+    "legacyId": "47",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "EPH",
+    "slug": "ephesians",
+    "name": "以弗所書",
+    "aliases": [
+      "弗",
+      "以弗所書",
+      "以弗所书",
+      "Ephesians",
+      "Eph",
+      "EPH"
+    ],
+    "legacyId": "48",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "PHP",
+    "slug": "philippians",
+    "name": "腓立比書",
+    "aliases": [
+      "腓",
+      "腓立比書",
+      "腓立比书",
+      "Philippians",
+      "Phil",
+      "PHP"
+    ],
+    "legacyId": "49",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "COL",
+    "slug": "colossians",
+    "name": "歌羅西書",
+    "aliases": [
+      "西",
+      "歌羅西書",
+      "歌罗西书",
+      "Colossians",
+      "Col",
+      "COL"
+    ],
+    "legacyId": "50",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "1TH",
+    "slug": "1-thessalonians",
+    "name": "帖撒羅尼迦前書",
+    "aliases": [
+      "帖前",
+      "帖撒羅尼迦前書",
+      "帖撒罗尼迦前书",
+      "1 Thessalonians",
+      "1Thess",
+      "1 Thess",
+      "1TH"
+    ],
+    "legacyId": "51",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "2TH",
+    "slug": "2-thessalonians",
+    "name": "帖撒羅尼迦後書",
+    "aliases": [
+      "帖後",
+      "帖后",
+      "帖撒羅尼迦後書",
+      "帖撒罗尼迦后书",
+      "2 Thessalonians",
+      "2Thess",
+      "2 Thess",
+      "2TH"
+    ],
+    "legacyId": "52",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "1TI",
+    "slug": "1-timothy",
+    "name": "提摩太前書",
+    "aliases": [
+      "提前",
+      "提摩太前書",
+      "提摩太前书",
+      "1 Timothy",
+      "1Tim",
+      "1 Tim",
+      "1TI"
+    ],
+    "legacyId": "53",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "2TI",
+    "slug": "2-timothy",
+    "name": "提摩太後書",
+    "aliases": [
+      "提後",
+      "提后",
+      "提摩太後書",
+      "提摩太后书",
+      "2 Timothy",
+      "2Tim",
+      "2 Tim",
+      "2TI"
+    ],
+    "legacyId": "54",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "TIT",
+    "slug": "titus",
+    "name": "提多書",
+    "aliases": [
+      "多",
+      "提多書",
+      "提多书",
+      "Titus",
+      "TIT"
+    ],
+    "legacyId": "55",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "PHM",
+    "slug": "philemon",
+    "name": "腓利門書",
+    "aliases": [
+      "門",
+      "门",
+      "腓利門書",
+      "腓利门书",
+      "Philemon",
+      "Phlm",
+      "PHM"
+    ],
+    "legacyId": "56",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "HEB",
+    "slug": "hebrews",
+    "name": "希伯來書",
+    "aliases": [
+      "來",
+      "来",
+      "希伯來書",
+      "希伯来书",
+      "Hebrews",
+      "Heb",
+      "HEB"
+    ],
+    "legacyId": "57",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "JAS",
+    "slug": "james",
+    "name": "雅各書",
+    "aliases": [
+      "雅",
+      "雅各書",
+      "雅各书",
+      "James",
+      "Jas",
+      "JAS"
+    ],
+    "legacyId": "58",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "1PE",
+    "slug": "1-peter",
+    "name": "彼得前書",
+    "aliases": [
+      "彼前",
+      "彼得前書",
+      "彼得前书",
+      "1 Peter",
+      "1Pet",
+      "1 Pet",
+      "1PE"
+    ],
+    "legacyId": "59",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "2PE",
+    "slug": "2-peter",
+    "name": "彼得後書",
+    "aliases": [
+      "彼後",
+      "彼后",
+      "彼得後書",
+      "彼得后书",
+      "2 Peter",
+      "2Pet",
+      "2 Pet",
+      "2PE"
+    ],
+    "legacyId": "60",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "1JN",
+    "slug": "1-john",
+    "name": "約翰一書",
+    "aliases": [
+      "約一",
+      "约一",
+      "約翰一書",
+      "约翰一书",
+      "1 John",
+      "1John",
+      "1JN"
+    ],
+    "legacyId": "61",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "2JN",
+    "slug": "2-john",
+    "name": "約翰二書",
+    "aliases": [
+      "約二",
+      "约二",
+      "約翰二書",
+      "约翰二书",
+      "2 John",
+      "2John",
+      "2JN"
+    ],
+    "legacyId": "62",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "3JN",
+    "slug": "3-john",
+    "name": "約翰三書",
+    "aliases": [
+      "約三",
+      "约三",
+      "約翰三書",
+      "约翰三书",
+      "3 John",
+      "3John",
+      "3JN"
+    ],
+    "legacyId": "63",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "JUD",
+    "slug": "jude",
+    "name": "猶大書",
+    "aliases": [
+      "猶",
+      "犹",
+      "猶大書",
+      "犹大书",
+      "Jude",
+      "JUD"
+    ],
+    "legacyId": "64",
+    "audioSource": "達拉斯聖道教會",
+    "chapterLabel": "章"
+  },
+  {
+    "code": "REV",
+    "slug": "revelation",
+    "name": "啟示錄",
+    "aliases": [
+      "啟",
+      "启",
+      "啟示錄",
+      "启示录",
+      "Revelation",
+      "Rev",
+      "REV"
+    ],
+    "legacyId": "65",
     "audioSource": "達拉斯聖道教會",
     "chapterLabel": "章"
   }
