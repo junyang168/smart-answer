@@ -893,7 +893,7 @@ def test_locate_readings_honors_explicit_writer_sentence_anchor():
         "scope": "subunit", "schema_version": "chapter-slide-outline-context.v1", "claims": [],
     })
     sc_item = schema["properties"]["slides"]["items"]["properties"]["scriptures"]["items"]
-    assert sc_item["required"] == ["ref"]
+    assert set(sc_item["required"]) == {"sentence", "ref"}
     assert "sentence" in sc_item["properties"]
 
     lines = [
