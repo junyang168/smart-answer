@@ -473,7 +473,7 @@ def _render_section(
     next_reader: str | None = None,
 ) -> None:
     token = f"{{{placeholder_key}}}"
-    page_text = f"{section_number}/{section_total}"
+    page_text = str(section.get("page") or f"{section_number}/{section_total}")
     lines = section.get("lines", [])
     if not isinstance(lines, list):
         if isinstance(lines, tuple):
@@ -505,6 +505,9 @@ def _render_section(
         if "{page}" in content:
             _replace_in_text_frame(text_frame, {"page": page_text})
             content = _text_frame_content(text_frame)
+
+        if style == "lyrics" and (overrides := section.get("replacements")):
+            _replace_in_text_frame(text_frame, overrides)
 
         if style == "scripture":
             if "{reader}" in content:
