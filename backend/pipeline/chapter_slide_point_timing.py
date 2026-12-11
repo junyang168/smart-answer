@@ -115,8 +115,14 @@ def evaluate_points(packet, ask, *, model, max_bytes, locks=None):
             supported = [sid for sid in source if answers.get(f"{index}:whole:{sid}") == "full"]
             if not supported:
                 supported = [sid for sid in source if answers.get(f"{index}:whole:{sid}") == "partial"]
-            expected = (min(supported, key=lambda sid: abs(lines[sid]["start"] - lines[current]["start"]))
-                        if supported and current in source else None)
+            # Avoid deadlocking a point onto a sentence already owned by another point on
+            # the same slide (timing_adjustments requires distinct destinations, so picking
+            # an occupied neighbor makes the timing error unfixable across all attempts,
+            # e.g. 1 Cor (3) U04 S0187 point 5 at S0198 vs point 4 at S0197).
+            other_sentences = {p["sentence"] for j, p in enumerate(slide["points"]) if j != index}
+            pool = [sid for sid in supported if sid not in other_sentences] or supported
+            expected = (min(pool, key=lambda sid: abs(lines[sid]["start"] - lines[current]["start"]))
+                        if pool and current in source else None)
             if current not in source or expected is None:
                 reason = "要點綁定的句子不在本張" if current not in source else "Jev 未確認本張原文從哪句開始講這個要點"
                 evidence = f"{current}「{text}」：{reason}，須核對。"
