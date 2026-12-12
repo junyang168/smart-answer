@@ -812,7 +812,11 @@ def series_review_triage(
     }
     if write_report:
         report_path = series_dir / "review_triage.json"
-        _atomic_artifact_write(report_path, json.dumps(report, ensure_ascii=False, indent=2).encode("utf-8"))
+        payload_bytes = json.dumps(report, ensure_ascii=False, indent=2).encode("utf-8")
+        _atomic_artifact_write(report_path, payload_bytes)
+        initial_path = series_dir / "review_triage.initial.json"
+        if not initial_path.exists():
+            _atomic_artifact_write(initial_path, payload_bytes)
         report["report_path"] = str(report_path)
     return report
 

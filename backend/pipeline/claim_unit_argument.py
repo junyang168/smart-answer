@@ -218,9 +218,10 @@ SPEAKER_RULE = (
     "分清說話人與立場。陳述只寫講員自己的判斷；不是他的話，不寫成他的判斷："
     "念出的經文寫成經文說的，接著的解釋才是他的判斷；明確以「某作者說」轉述聖經作者論述時須保留引述主語，不刪主語寫成講員個人斷言；"
     "聽眾提問／質疑、轉述他人看法、或先代述反方／錯誤內心推論隨即反駁的聲音，須明寫來源或「被反駁的錯誤推論」，絕不寫成講員的主張（Claim），除非他明說同意；"
-    "講員談個人自身經歷，或轉述／以第一人稱口吻代述經文中人物或聖經作者對當時特定對象說話時，須寫明原說話人與原對象，不可改寫成講員對現場聽眾說話或泛化為對所有人的普遍教導，除非他明說推及聽眾；"
+    "講員談個人自身經歷與做法（「我現在……」「我寧願……」）、禱告中的祈求，或轉述／以第一人稱口吻代述經文中人物或聖經作者對當時特定對象說話時，須保留原說話人、對象與禱告／個人口徑，不可刪去主語改寫成對所有人的普遍通則或「應／要」規範要求，除非他明說推及聽眾；"
     "凡反問嘲諷、誇張反例或明說錯誤／不可能的說法，禁止建為 kind=\"question\" 或中性疑問句，須建為 kind=\"position\" 並明寫為講員駁斥的錯誤說法或誇張誤解，再以 refutes 連向它；"
     "凡講員明確反對或主張改換的用語，禁止在他的主張裡反過來沿用被反對的舊詞；"
+    "若講員對經文教導或判斷加了文化處境、歷史對象、條件或讓步前提（如「在當時當地文化下」「若／既然要求」「對特定對象而言」），該主張陳述本身必須保留此限定範圍，不可抽成無條件普遍規律；"
     "保留原語氣強度與觀察口徑：描述性、容許性或個人經驗觀察陳述不拔高為普遍規範，也不將個人觀察改寫成前文定義推出的結論。"
 )
 
@@ -255,6 +256,7 @@ GRAPH_PROMPT = (
     "1. 保留推理骨架，不压扁、不脑补：假设读者只见节点与边理由，完整保留支撑判断的具体依据、讲员点名援引的佐证经文出处（含投影片所列章节）与核心喻体、限定范围、原文词义／文法／译本辨析、讲员亲口界定的历史／语言专名、明言据以取信的资历／亲身经历凭据，以及连续因果推论链（拆出前提与结论并以supports相连，勿压扁为孤立长句）；"
     "不得替讲员补充未说过的教科书定义、百科专名或排他／对比／目的延伸半句；反问强烈否定改写为明确否定句，全称否定勿擅自缩小范围；段末据前文论证提出的严肃规范性警告或归结须抽为独立claim并连上前提。"
     "2. 边必须对应原文真实推论（严禁错接）：每条supports的依据必须确实在原文中用来推出该紧邻目标结论，切勿跳过紧邻结论去错连他段主张，也切勿把口语换气／过渡词或投影片换段当成逻辑支持；"
+    "前一段的收尾劝勉或刚结束的举例岔题，切勿跨越段落边界错接为下一段回归主旨或紧邻经文解释的supports前提；"
     "宏观总括句应指向它所总括的核心论点或多条前提；归谬论证中条件推论与现实反例共同以refutes指向被反驳的前提，勿把现实反例连成反驳条件推论本身；同一对节点间不得互指双向supports/illustrates；"
     "例证说清所说明的要点及适用范围，故事中人物行为与讲员教导分开。"
     "3. 显性框架与过渡必须串通：讲员提出的解经方法／阅读原则、多点框架、显性类比、跨章节或跨卷书呼应、以及消除前文困难的解释，须用supports、contextualizes、qualifies或answers连回主线并写清可核对的中文reason；"
@@ -750,14 +752,17 @@ def connect(root, context, claims, ports, slides=None, *, enable_graph_audit=Tru
     if _request_bytes(ports, full_content) <= creation.f.GPT_BYTES:
         answer = slides.call(root / "connections", ports, "creation_unit_connections",
                                full_content, GRAPH, CONNECTION_PROMPT, context.reading.verify)
-        try:
-            nodes = bind_graph(context.reading, claims, questions, answer)
-        except ValueError as exc:
-            retry_content = {**full_content, "previous_validation_error": str(exc)}
-            if _request_bytes(ports, retry_content) > creation.f.GPT_BYTES:
-                raise
-            answer = slides.call(root / "connections-retry-01", ports, "creation_unit_connections",
-                                   retry_content, GRAPH, CONNECTION_PROMPT, context.reading.verify)
+        for retry_idx in (1, 2):
+            try:
+                nodes = bind_graph(context.reading, claims, questions, answer)
+                break
+            except ValueError as exc:
+                retry_content = {**full_content, "previous_validation_error": str(exc)}
+                if _request_bytes(ports, retry_content) > creation.f.GPT_BYTES:
+                    raise
+                answer = slides.call(root / f"connections-retry-{retry_idx:02d}", ports, "creation_unit_connections",
+                                       retry_content, GRAPH, CONNECTION_PROMPT, context.reading.verify)
+        else:
             nodes = bind_graph(context.reading, claims, questions, answer)
     else:
         merged_nodes = {}
