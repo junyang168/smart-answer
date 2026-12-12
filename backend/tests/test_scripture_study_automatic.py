@@ -830,3 +830,18 @@ def test_series_study_status_summarizes_catalog_and_status(tmp_path):
     assert summary5["status"] == "published"
     assert summary5["published_count"] == 2
     assert summary5["staged_count"] == 0
+
+
+def test_compile_passage_error_triggers_single_self_repair(release_case, monkeypatch):
+    data, versions, _ = release_case
+    bad_entry = {"id": "topic", "title": "一題", "intro": "", "verses": [13, 99],
+                 "nodes": ["C1"], "positions": [1, 1], "section": "mat-19-1-30-series-U18", "extension_of": ""}
+    good_entry = {**bad_entry, "verses": [13, 13]}
+    gen = SequenceModel("gpt", [{"entries": [bad_entry]}, {"entries": [good_entry]}])
+    rev = SequenceModel("neon", [{"approved": True, "findings": [], "issues": []}])
+    monkeypatch.setattr(study, "wake", lambda path: study.run(path, clients=(gen, rev), verify=lambda *_: None))
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    release = study.StudyRelease("series", "U18", versions["U18"])
+    assert study.state(data, release)["status"] == "published"
+    assert [len(gen.calls), len(rev.calls)] == [2, 1]
+    assert "verse outside passage" in gen.calls[1]["revision_feedback"]["major_issues"][0]

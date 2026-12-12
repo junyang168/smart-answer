@@ -607,10 +607,31 @@ def _select_stage(data, prepared, generator, *, round_idx=0, feedback=None):
             feedback=feedback,
             previous_unit=prepared.prev_unit,
         )
-        compiled = {**compile_passage(selection, prepared.graph, prepared.audio, prepared.verses), "text": prepared.verses}
     except ValueError as exc:
         set_state(data, prepared.release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
         return None
+    try:
+        compiled = {**compile_passage(selection, prepared.graph, prepared.audio, prepared.verses), "text": prepared.verses}
+    except ValueError as compile_exc:
+        if round_idx != 0:
+            set_state(data, prepared.release, "review_required", str(compile_exc))
+            return None
+        try:
+            repair_feedback = {
+                "previous_entries": selection["entries"],
+                "major_issues": [f"程式編譯檢核失敗（{compile_exc}）：請修正對應入口的節點、經節或起訖句號，使所有入口嚴格符合結構限制。"],
+                "minor_issues": [],
+            }
+            selection = extract_entries(
+                prepared.scope, prepared.graph, prepared.audio, prepared.verses,
+                RecordedClient(generator, prepared.directory / "selection-compile-fix", once=True),
+                feedback=repair_feedback,
+                previous_unit=prepared.prev_unit,
+            )
+            compiled = {**compile_passage(selection, prepared.graph, prepared.audio, prepared.verses), "text": prepared.verses}
+        except ValueError as exc:
+            set_state(data, prepared.release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
+            return None
     if current(data, prepared.release) is None:
         return None
     return selection, compiled

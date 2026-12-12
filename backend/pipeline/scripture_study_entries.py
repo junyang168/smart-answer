@@ -320,14 +320,18 @@ def compile_passage(selection, graph, audio, verses, *, candidate=False):
             raise ValueError('invalid source sentence range')
         if not row['nodes'] or set(row['nodes']) - graph['nodes'].keys():
             raise ValueError('missing argument node')
-        if any(not any(first <= p <= last for p in graph['nodes'][node].get('at', [])) for node in row['nodes']):
-            raise ValueError('cited node outside selected sentences')
+        bad_nodes = [
+            node for node in row['nodes']
+            if not any(first <= p <= last for p in graph['nodes'][node].get('at', []))
+        ]
+        if bad_nodes:
+            raise ValueError(f"cited node outside selected sentences ({row['id']} p=[{first},{last}]: {bad_nodes})")
         source = sentences[first-1]['source_id']
         if any(s['source_id'] != source for s in sentences[first-1:last]):
-            raise ValueError('entry spans multiple recordings')
+            raise ValueError(f"entry spans multiple recordings ({row['id']} p=[{first},{last}])")
         start_verse, end_verse = row['verses']
         if not selection['first_verse'] <= start_verse <= end_verse <= selection['last_verse']:
-            raise ValueError('verse outside passage')
+            raise ValueError(f"verse outside passage ({row['id']} v=[{start_verse},{end_verse}])")
         if row['id'] in prior_ids or (row.get('extension_of') and row['extension_of'] not in prior_ids):
             raise ValueError('duplicate entry or missing parent')
         section = sections.get(row['section'])
