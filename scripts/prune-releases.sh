@@ -89,9 +89,16 @@ else
   log "Keeping rollback: none recorded"
 fi
 
-# Snapshot running commands once before the loop so `grep -Fq "$path"` never
-# matches its own argument list inside `ps -ax -o args=`.
-PROCESS_ARGS="$(ps -ax -o args= 2>/dev/null || true)"
+# Snapshot running commands AND working directories once before the loop so
+# `grep -Fq "$path"` never matches its own argument list inside `ps`, and still
+# catches macOS venv Python workers whose `ps args` resolve to Homebrew Cellar
+# Python while their `cwd` sits inside the release directory.
+PROCESS_PATHS="$(
+  {
+    ps -ax -o args= 2>/dev/null || true
+    lsof -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' || true
+  }
+)"
 
 removed=0
 freed_kb=0
@@ -111,7 +118,7 @@ for path in "$RELEASES_DIR"/*; do
 
   # Never delete a release directory while a long-running worker (e.g. slides
   # queue) started from that release is still alive.
-  if grep -Fq "$path" <<<"$PROCESS_ARGS"; then
+  if grep -Fq "$path" <<<"$PROCESS_PATHS"; then
     log "Keeping in-use: $name"
     continue
   fi
