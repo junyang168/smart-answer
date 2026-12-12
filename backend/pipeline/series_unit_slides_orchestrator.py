@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import json
+import shutil
 import os
 from pathlib import Path
 import re
@@ -917,6 +918,16 @@ def orchestrate(
                             continue
                         if "TimeoutExpired" in str(exc) and timeout_retries < 1:
                             timeout_retries += 1
+                            # Remove incomplete RecordedClient call dirs (missing answer.json) so the retry
+                            # is not blocked by `One-shot request has no recorded answer; no automatic retry`.
+                            for base_name in ("calls", "argument-plan", "diagram-plan", "round1.semantic-eval.reviewer"):
+                                base_dir = out_dir / base_name
+                                if not base_dir.is_dir():
+                                    continue
+                                for req_file in list(base_dir.rglob("request.json")):
+                                    cdir = req_file.parent
+                                    if not (cdir / "answer.json").is_file():
+                                        shutil.rmtree(cdir, ignore_errors=True)
                             sleep_fn(5)
                             continue
                         raise

@@ -521,3 +521,23 @@ def test_bind_points_subunit_drops_extra_existing_adjacent_point_but_rejects_hal
             [{"id": "argument-6", "point_sentences": ["S0177", "S9999", "S0268"]}],
             spread_ok=True,
         )
+
+
+def test_point_timing_verbatim_fallback_when_jev_returns_none():
+    """1 Cor (5) U08 S0001 regression: near-verbatim match to current sentence must not deadlock unresolved."""
+    packet = {
+        "slides": [{
+            "first": "S0001",
+            "last": "S0001",
+            "points": [{"sentence": "S0001", "text": "千萬不要輕看神給你的恩賜。"}],
+        }],
+        "source": [{"id": "S0001", "start": 0.0, "end": 5.0, "text": "所以千萬不要輕視看輕神給你的恩賜。"}],
+    }
+    results = chapter_slide_point_timing.evaluate_points(
+        packet,
+        lambda state, batch: {k: "none" for k in batch},
+        model="jev",
+        max_bytes=50_000,
+    )
+    assert results[0]["status"] == "correct"
+    assert results[0]["expected_sentence"] == "S0001"
