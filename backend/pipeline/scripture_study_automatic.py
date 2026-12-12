@@ -86,7 +86,7 @@ def wake(data, *, active_release_file=None):
     try:
         with (root / "study-worker.log").open("ab") as log:
             subprocess.Popen(
-                [python_exe, "-m", __name__, "--data", str(data)],
+                [python_exe, "-m", __name__, "--data", str(data), "--wait-on-quota"],
                 cwd=cwd, stdin=subprocess.DEVNULL,
                 stdout=log, stderr=log, start_new_session=True,
             )
@@ -662,8 +662,7 @@ def _review_stage(
         return "done", None
     if not verdict.approved or verdict.findings or verdict.issues:
         minor_only = bool(verdict.findings) and all(f.severity == "minor" for f in verdict.findings)
-        had_initial_major = bool(initial_verdict and any(f.severity == "major" for f in initial_verdict.findings))
-        if round_idx == 0 or (round_idx == 1 and minor_only and had_initial_major):
+        if round_idx == 0 or (round_idx == 1 and minor_only):
             # Allow round-0 revision for major/minor findings, and one final minor-only
             # polish round (rev2) if round-1 resolved all major issues.
             if current(data, prepared.release) is None:
