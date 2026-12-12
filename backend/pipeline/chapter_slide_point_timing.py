@@ -123,6 +123,17 @@ def evaluate_points(packet, ask, *, model, max_bytes, locks=None):
             pool = [sid for sid in supported if sid not in other_sentences] or supported
             expected = (min(pool, key=lambda sid: abs(lines[sid]["start"] - lines[current]["start"]))
                         if pool and current in source else None)
+            if current in source and expected is None:
+                # Fallback when Jev returns "none" on a near-verbatim match to the anchored
+                # sentence itself (e.g. 1 Cor (5) U08 S0001: "千萬不要輕看神給你的恩賜" vs
+                # "所以千萬不要輕視看輕神給你的恩賜").
+                pt_chars = re.sub(r"[^\u4e00-\u9fffA-Za-z0-9]", "", text)
+                src_chars = re.sub(r"[^\u4e00-\u9fffA-Za-z0-9]", "", source[current])
+                if len(pt_chars) >= 5:
+                    pt_bg = {pt_chars[i:i + 2] for i in range(len(pt_chars) - 1)}
+                    src_bg = {src_chars[i:i + 2] for i in range(len(src_chars) - 1)}
+                    if len(pt_bg) >= 4 and len(pt_bg & src_bg) / len(pt_bg) >= 0.55:
+                        expected = current
             if current not in source or expected is None:
                 reason = "要點綁定的句子不在本張" if current not in source else "Jev 未確認本張原文從哪句開始講這個要點"
                 evidence = f"{current}「{text}」：{reason}，須核對。"
