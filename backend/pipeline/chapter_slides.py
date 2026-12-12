@@ -781,7 +781,7 @@ def check(
         # the usual limit (U05: two reasons for hating tax collectors let ten points through).
         counted = [point for point in points
                    if not any(a <= point["sentence"] <= b for a, b in list_spans)] if listed else points
-        min_points = 1 if (claim_context or {}).get("scope") == "subunit" and len(own_ids) <= 2 else FEWEST_POINTS
+        min_points = 1 if allow_no_chapter_verses and len(own_ids) <= 2 else FEWEST_POINTS
         if len(points) < min_points or len(counted) > limit:
             problems.append(f"{title}: 要點 {len(points)} 條")
         scriptures = []

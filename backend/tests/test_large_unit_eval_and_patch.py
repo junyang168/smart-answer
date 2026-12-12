@@ -598,7 +598,7 @@ def test_subunit_one_sentence_slide_allows_single_point_without_duplication():
     raw = [{
         "first": "S0001",
         "title": "守聖餐的教導",
-        "points": [{"evidence_sentence": "S0001", "text": "保羅教導哥林多人如何守聖餐。", "source": "N1"}],
+        "points": [{"sentence": "S0001", "text": "保羅教導哥林多人如何守聖餐。", "source": "N1"}],
         "verses": "",
         "scriptures": [],
         "inline_notes": [],
