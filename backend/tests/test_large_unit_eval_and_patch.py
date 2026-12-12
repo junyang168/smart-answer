@@ -541,3 +541,32 @@ def test_point_timing_verbatim_fallback_when_jev_returns_none():
     )
     assert results[0]["status"] == "correct"
     assert results[0]["expected_sentence"] == "S0001"
+
+
+def test_point_spans_allows_adjacent_piece_boundary_when_slide_overlaps_source():
+    """1 Cor (5) U01 regression: S0827 at end of piece P202 vs C037 S0828-S0835 in P203 on same slide."""
+    from backend.pipeline import chapter_slide_claims
+
+    context = {
+        "claims": [{
+            "claim_id": "C037",
+            "statement": "原文說女人頭上有權柄",
+            "own_passages": [{"sentences": ["S0830"]}],
+            "evidence_steps": [],
+        }],
+    }
+    source_lines = [
+        {"id": "S0826", "piece": "P202"},
+        {"id": "S0827", "piece": "P202"},
+        {"id": "S0828", "piece": "P203"},
+        {"id": "S0829", "piece": "P203"},
+        {"id": "S0830", "piece": "P203"},
+        {"id": "S0831", "piece": "P203"},
+    ]
+    slides = [{
+        "first": "S0826",
+        "last": "S0831",
+        "title": "為天使表達創造次序",
+        "points": [{"sentence": "S0827", "text": "原文說女人頭上有權柄", "source": "C037"}],
+    }]
+    assert chapter_slide_claims.point_spans(context, slides, source_lines=source_lines) == []

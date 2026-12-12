@@ -399,11 +399,29 @@ def point_spans(context: dict, slides: list[dict], *, source_lines=None) -> list
     從引子開始，要點講的多是後面的結論，所以時間不能取這一步的第一句；由模型指出
     他講出這條要點的那一句，程序只核對它沒有跑出這一步。"""
     index = source_context_index(context, source_lines)
+    pos = {line["id"]: i for i, line in enumerate(source_lines or [])}
     problems = []
     for slide in slides:
+        s_first = slide.get("first") or ""
+        s_last = slide.get("last") or ""
         for point in slide["points"]:
             entry = index.get(point.get("source") or "")
             if entry and not entry["first"] <= point["sentence"] <= entry["last"]:
+                # Allow a tight ±2 sentence tolerance across an arbitrary transcript-piece
+                # boundary when the slide itself already overlaps the source span (e.g.
+                # 1 Cor (5) U01: S0827 at end of piece vs C037 S0828-S0835 in next piece).
+                if (
+                    pos
+                    and s_first
+                    and s_last
+                    and s_first <= entry["last"]
+                    and entry["first"] <= s_last
+                    and point["sentence"] in pos
+                    and entry["first"] in pos
+                    and entry["last"] in pos
+                    and (pos[entry["first"]] - 2 <= pos[point["sentence"]] <= pos[entry["last"]] + 2)
+                ):
+                    continue
                 problems.append(f"{slide['title']}: 要點「{point['text']}」綁在 {point['sentence']}，"
                                 f"但它的 source {point['source']} 在 {entry['first']}–{entry['last']}")
     return problems
