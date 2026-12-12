@@ -277,6 +277,10 @@ def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
     # must split a slide instead of writing eleven points (U10). A unit slide holds six.
     if claim_context.get("scope") == "subunit":
         schema["properties"]["slides"]["items"]["properties"]["points"]["maxItems"] = SUBUNIT_MOST_POINTS
+        # Allow 1 point in JSON schema for ultra-short (1-2 sentence) subunit slides so the
+        # writer is not forced to duplicate a single sentence (checked() still enforces
+        # FEWEST_POINTS=2 on slides spanning >=3 sentences; e.g. 2 Cor (2) U06 S0001).
+        schema["properties"]["slides"]["items"]["properties"]["points"]["minItems"] = 1
     if any(case.get("listed") for case in claim_context.get("argument_cases") or []):
         # A listed slide may hold one point per thing he says (#921); the program sets its limit.
         schema["properties"]["slides"]["items"]["properties"]["points"].pop("maxItems", None)
@@ -777,7 +781,8 @@ def check(
         # the usual limit (U05: two reasons for hating tax collectors let ten points through).
         counted = [point for point in points
                    if not any(a <= point["sentence"] <= b for a, b in list_spans)] if listed else points
-        if len(points) < FEWEST_POINTS or len(counted) > limit:
+        min_points = 1 if (claim_context or {}).get("scope") == "subunit" and len(own_ids) <= 2 else FEWEST_POINTS
+        if len(points) < min_points or len(counted) > limit:
             problems.append(f"{title}: 要點 {len(points)} 條")
         scriptures = []
         for item in slide.get("scriptures") or []:
