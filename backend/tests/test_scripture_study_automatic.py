@@ -812,3 +812,21 @@ def test_series_study_status_summarizes_catalog_and_status(tmp_path):
     summary4 = study.series_study_status(data, [series], unit_count=2)
     assert summary4["status"] == "queued"
     assert summary4["queued_count"] == 1
+
+    # Once a staged study has been promoted into published catalog.json (`study` key present),
+    # series_study_status must report "published" even if status.json still says "staged".
+    study.write_json(
+        dest / "catalog.json",
+        {
+            series: {
+                "U01": {"version": v1, "study": "s1"},
+                "U02": {"version": v2, "study": "s2"},
+            }
+        },
+    )
+    study.write_json(study.StudyRelease(series, "U01", v1).directory(data) / "status.json", {"status": "staged"})
+    study.write_json(study.StudyRelease(series, "U02", v2).directory(data) / "status.json", {"status": "staged_published"})
+    summary5 = study.series_study_status(data, [series], unit_count=2)
+    assert summary5["status"] == "published"
+    assert summary5["published_count"] == 2
+    assert summary5["staged_count"] == 0
