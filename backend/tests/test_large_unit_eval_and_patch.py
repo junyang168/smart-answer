@@ -535,7 +535,7 @@ def test_point_timing_verbatim_fallback_when_jev_returns_none():
     }
     results = chapter_slide_point_timing.evaluate_points(
         packet,
-        lambda system, prompt, schema: {"answers": [{"id": q["id"], "answer": "none"} for q in json.loads(prompt)["questions"]]},
+        lambda state, batch: {k: "none" for k in batch},
         model="jev",
         max_bytes=50_000,
     )
