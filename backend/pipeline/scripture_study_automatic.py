@@ -599,7 +599,7 @@ def _prepare_unit(data, release):
 def _select_stage(data, prepared, generator, *, round_idx=0, feedback=None):
     if round_idx == 0:
         set_state(data, prepared.release, "preparing")
-    subdir = "selection" if round_idx == 0 else "selection-rev1"
+    subdir = "selection" if round_idx == 0 else f"selection-rev{round_idx}"
     try:
         selection = extract_entries(
             prepared.scope, prepared.graph, prepared.audio, prepared.verses,
@@ -654,16 +654,18 @@ def _review_stage(
         "published_transcripts": prepared.published_transcripts,
         "candidate": compiled["entries"],
     }
-    prefix = "review" if round_idx == 0 else "review-rev1"
+    prefix = "review" if round_idx == 0 else f"review-rev{round_idx}"
     try:
         verdict = _run_review(reviewer, prepared.directory, review_input, prefix=prefix)
     except ValueError as exc:
         set_state(data, prepared.release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
         return "done", None
     if not verdict.approved or verdict.findings or verdict.issues:
-        if round_idx == 0:
-            # Allow one bounded revision for both major and minor findings; the revised
-            # candidate must still pass a full independent re-review with zero findings.
+        minor_only = bool(verdict.findings) and all(f.severity == "minor" for f in verdict.findings)
+        had_initial_major = bool(initial_verdict and any(f.severity == "major" for f in initial_verdict.findings))
+        if round_idx == 0 or (round_idx == 1 and minor_only and had_initial_major):
+            # Allow round-0 revision for major/minor findings, and one final minor-only
+            # polish round (rev2) if round-1 resolved all major issues.
             if current(data, prepared.release) is None:
                 return "done", None
             major_issues = [f.detail for f in verdict.findings if f.severity == "major"]
@@ -671,7 +673,7 @@ def _review_stage(
             if not major_issues and not minor_issues:
                 major_issues = list(verdict.issues)
             return "revise", {
-                "initial_verdict": verdict,
+                "initial_verdict": initial_verdict or verdict,
                 "feedback": {
                     "previous_entries": selection["entries"],
                     "major_issues": major_issues,
@@ -703,7 +705,7 @@ def _review_stage(
     }
     if initial_verdict is not None:
         receipt["initial_review"] = initial_verdict.model_dump()
-        receipt["revision_count"] = 1
+        receipt["revision_count"] = round_idx
     if is_published:
         if published_row := publish_study(data, prepared.release, compiled, receipt):
             read_result(data, prepared.release, published_row, verify)
@@ -733,14 +735,16 @@ def process(data, release, generator, reviewer, verify):
         round_idx=0, initial_verdict=None,
         generator_model=getattr(generator, "model", None),
     )
-    if outcome == "revise":
-        revised = _select_stage(data, prepared, generator, round_idx=1, feedback=payload["feedback"])
+    round_idx = 0
+    while outcome == "revise" and round_idx < 2:
+        round_idx += 1
+        revised = _select_stage(data, prepared, generator, round_idx=round_idx, feedback=payload["feedback"])
         if revised is None:
             return
         selection, compiled = revised
-        _review_stage(
+        outcome, payload = _review_stage(
             data, prepared, selection, compiled, reviewer, verify,
-            round_idx=1, initial_verdict=payload["initial_verdict"],
+            round_idx=round_idx, initial_verdict=payload["initial_verdict"],
             generator_model=getattr(generator, "model", None),
         )
 
@@ -1058,7 +1062,7 @@ def run(
                                     select_q.put(_SelectTask(
                                         release=task.prepared.release,
                                         prepared=task.prepared,
-                                        round_idx=1,
+                                        round_idx=task.round_idx + 1,
                                         feedback=payload["feedback"],
                                         initial_verdict=payload["initial_verdict"],
                                     ))
