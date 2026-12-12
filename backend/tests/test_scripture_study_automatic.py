@@ -845,3 +845,22 @@ def test_compile_passage_error_triggers_single_self_repair(release_case, monkeyp
     assert study.state(data, release)["status"] == "published"
     assert [len(gen.calls), len(rev.calls)] == [2, 1]
     assert "verse outside passage" in gen.calls[1]["revision_feedback"]["major_issues"][0]
+
+
+def test_minor_only_after_rev1_gets_final_rev2_polish(release_case, monkeypatch):
+    data, versions, _ = release_case
+    entry = {"id": "topic", "title": "一題", "intro": "", "verses": [13, 13],
+             "nodes": ["C1"], "positions": [1, 1], "section": "mat-19-1-30-series-U18", "extension_of": ""}
+    rev1 = {**entry, "title": "修訂一"}
+    rev2 = {**entry, "title": "修訂二"}
+    gen = SequenceModel("gpt", [{"entries": [entry]}, {"entries": [rev1]}, {"entries": [rev2]}])
+    rev = SequenceModel("neon", [
+        {"approved": False, "findings": [{"severity": "major", "detail": "主問題"}], "issues": []},
+        {"approved": False, "findings": [{"severity": "minor", "detail": "小微調"}], "issues": []},
+        {"approved": True, "findings": [], "issues": []},
+    ])
+    monkeypatch.setattr(study, "wake", lambda path: study.run(path, clients=(gen, rev), verify=lambda *_: None))
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    release = study.StudyRelease("series", "U18", versions["U18"])
+    assert study.state(data, release)["status"] == "published"
+    assert [len(gen.calls), len(rev.calls)] == [3, 3]
