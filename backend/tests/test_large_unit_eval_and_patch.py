@@ -491,3 +491,33 @@ def test_revision_plan_selects_patch_mode_for_large_units_and_composes_across_ro
     full_suffix4, patch_rev4 = chapter_subunit_slides.revision_plan(broad, "mat-5-1-48")
     assert patch_rev4 is None
     assert full_suffix4 is not None
+
+
+def test_bind_points_subunit_drops_extra_existing_adjacent_point_but_rejects_hallucinated():
+    slides = [
+        {"first": "S0165", "points": [{"sentence": "S0177", "text": "conclusion"}]},
+        {"first": "S0251", "points": [{"sentence": "S0266", "text": "adjacent extra"}]},
+        {"first": "S0267", "points": [{"sentence": "S0268", "text": "premise"}]},
+    ]
+    requirements = [{
+        "id": "argument-6",
+        "conclusion_slide": "S0165",
+        "source_slides": {"S0177": "S0165", "S0268": "S0267"},
+    }]
+    # Extra real point S0266 on adjacent slide S0251 is cleanly filtered out when spread_ok=True
+    bound = chapter_slide_arguments.bind_points(
+        requirements,
+        slides,
+        [{"id": "argument-6", "point_sentences": ["S0177", "S0266", "S0268"]}],
+        spread_ok=True,
+    )
+    assert bound[0]["writer_points"] == ["S0177", "S0268"]
+
+    # Non-existent (hallucinated) sentence ID is still strictly rejected!
+    with pytest.raises(ValueError, match="argument-6 must cite existing points"):
+        chapter_slide_arguments.bind_points(
+            requirements,
+            slides,
+            [{"id": "argument-6", "point_sentences": ["S0177", "S9999", "S0268"]}],
+            spread_ok=True,
+        )
