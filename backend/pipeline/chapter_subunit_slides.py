@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -77,6 +78,121 @@ def _client(model: str, calls: Path, *, allowed: int = 1):
     return RecordedClient(chapter_exposition.chapter_client(model), calls, once=True, allowed=allowed)
 
 
+def _previous_full_answer(previous: Path, slides_path: Path) -> dict:
+    """Reconstruct the full writer-level answer from `slides_record` (`raw_slides` + `raw_argument_bindings`)."""
+    record = json.loads(slides_path.read_text(encoding="utf-8"))
+    if isinstance(record.get("raw_slides"), list) and record["raw_slides"]:
+        answer: dict = {"slides": record["raw_slides"]}
+        bkey = chapter_slide_arguments.BINDINGS_KEY
+        if bkey in record:
+            answer[bkey] = record.get(chapter_slide_arguments.RAW_BINDINGS_KEY, record[bkey])
+        return answer
+    answers = sorted((previous / "calls").glob("*/answer.json"), key=lambda p: (p.stat().st_mtime, str(p)))
+    return json.loads(answers[-1].read_text(encoding="utf-8"))
+
+
+def revision_plan(previous: Path, passage: str) -> tuple[str | None, dict | None]:
+    """Build either a compact local-patch revision plan (for large units) or a full-unit revision suffix."""
+    answers = sorted((previous / "calls").glob("*/answer.json"), key=lambda p: (p.stat().st_mtime, str(p)))
+    repairs = chapter_slides.REPAIRS if (previous / "claims-context.json").exists() and json.loads((previous / "claims-context.json").read_text()).get("unit_mode") else chapter_slides.SUBUNIT_REPAIRS
+    if not 1 <= len(answers) <= 1 + repairs:
+        raise ValueError("The previous run must hold a recorded writer answer")
+    slides_path = next(p for p in sorted((previous / "data" / "chapter_slides" / passage).glob("*.json"))
+                       if p.name.count(".") == 1)
+    selection_path = previous / "data" / "chapter_exposition" / passage / slides_path.name
+    receipt_path = previous / "round1.semantic-eval.json"
+    found = chapter_slide_eval.semantic_eval_problems(
+        slides_path, selection_path, receipt_path, allow_published_policy=True)
+    if not found:
+        raise ValueError("The previous run passed; there is nothing to revise")
+
+    previous_answer = _previous_full_answer(previous, slides_path)
+    prev_slides = previous_answer.get("slides") or []
+    slide_firsts = [s.get("first") for s in prev_slides if isinstance(s, dict) and s.get("first")]
+    slide_set = set(slide_firsts)
+
+    # Identify exact target slides from the previous receipt's failed checks.
+    target_set: set[str] = set()
+    all_mapped = True
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        for chk in receipt.get("checks") or []:
+            if not chk.get("passed"):
+                sid = chk.get("slide")
+                if sid in slide_set:
+                    target_set.add(sid)
+                else:
+                    all_mapped = False
+    except (OSError, ValueError, TypeError):
+        all_mapped = False
+
+    # Also verify every problem line maps to a known slide (leading slide ID; ignore prose sentence mentions).
+    for line in found:
+        m = re.match(r"^(S\d{4,})\b", line.strip())
+        if not m or m.group(1) not in slide_set:
+            all_mapped = False
+        else:
+            target_set.add(m.group(1))
+
+    if (
+        all_mapped
+        and len(prev_slides) >= chapter_slides.PATCH_MIN_SLIDES
+        and 1 <= len(target_set) <= len(prev_slides) // 2
+    ):
+        idx_by_first = {s["first"]: i for i, s in enumerate(prev_slides)}
+        sorted_targets = sorted(target_set, key=lambda fid: idx_by_first[fid])
+        ctx_indices: set[int] = set()
+        for fid in sorted_targets:
+            i = idx_by_first[fid]
+            if i > 0:
+                ctx_indices.add(i - 1)
+            if i + 1 < len(prev_slides):
+                ctx_indices.add(i + 1)
+        target_slides_json = [prev_slides[idx_by_first[fid]] for fid in sorted_targets]
+        context_slides_json = [
+            prev_slides[i] for i in sorted(ctx_indices) if prev_slides[i]["first"] not in target_set
+        ]
+        bkey = chapter_slide_arguments.BINDINGS_KEY
+        bindings_note = ""
+        if bkey in previous_answer:
+            bindings_note = (
+                f"\n\n目前的 {bkey}（若改動不影響某條論證綁定可不必重複交回，空陣列 [] 表示全部沿用）：\n"
+                + json.dumps(previous_answer[bkey], ensure_ascii=False)
+            )
+        suffix = (
+            "\n\n【局部定點修補模式】本單元共有 "
+            + str(len(prev_slides))
+            + " 張投影片，只需修補以下指定張數，其餘投影片程式會自動原封不動保留。"
+            + "\n待修補投影片（JSON）：\n"
+            + json.dumps(target_slides_json, ensure_ascii=False)
+            + ("\n\n相鄰前後張（唯讀上下文，切勿放進 patched_slides）：\n"
+               + json.dumps(context_slides_json, ensure_ascii=False) if context_slides_json else "")
+            + bindings_note
+            + "\n\n獨立評審與程式核對指出下面的意見。請**只將修改後的這幾張投影片**交回至 patched_slides（保留原 first 句號，或僅在本張原本的句號範圍內拆分），切勿交回未列出的其他投影片；"
+              "若意見指出某處經文遺漏或顯示句號錯配，可在 scriptures 該項填入 sentence（須落在本張句號範圍內，例如 {\"ref\": \"使徒行傳 8:1\", \"sentence\": \"S0108\"}），"
+              "程式會直接尊重你指定的句號，不再覆寫或刪除；"
+              "意見與原文不符時原樣交回該張：\n"
+            + "\n".join(f"- {line}" for line in found)
+        )
+        return None, {
+            "previous_answer": previous_answer,
+            "target_slides": sorted_targets,
+            "prompt_suffix": suffix,
+        }
+
+    # Fallback to full-unit revision for small units or broad/global problems.
+    full_suffix = (
+        "\n\n上一份投影片（JSON）：\n"
+        + json.dumps(previous_answer, ensure_ascii=False)
+        + "\n\n獨立評審與程式核對指出下面的意見。請整份交回，只改這些意見指出的地方，其他照舊；"
+          "若意見指出某處經文遺漏或顯示句號錯配，可在 scriptures 該項填入 sentence（須落在本張句號範圍內，例如 {\"ref\": \"使徒行傳 8:1\", \"sentence\": \"S0108\"}），"
+          "程式會直接尊重你指定的句號，不再覆寫或刪除；"
+          "意見與原文不符時保留原樣：\n"
+        + "\n".join(f"- {line}" for line in found)
+    )
+    return full_suffix, None
+
+
 def revision_request(previous: Path, passage: str) -> str:
     """The one revision round of a unit that the independent review stopped.
 
@@ -87,7 +203,6 @@ def revision_request(previous: Path, passage: str) -> str:
     repairs = chapter_slides.REPAIRS if (previous / "claims-context.json").exists() and json.loads((previous / "claims-context.json").read_text()).get("unit_mode") else chapter_slides.SUBUNIT_REPAIRS
     if not 1 <= len(answers) <= 1 + repairs:
         raise ValueError("The previous run must hold a recorded writer answer")
-    latest_answer = answers[-1]
     slides_path = next(p for p in sorted((previous / "data" / "chapter_slides" / passage).glob("*.json"))
                        if p.name.count(".") == 1)
     selection_path = previous / "data" / "chapter_exposition" / passage / slides_path.name
@@ -95,7 +210,8 @@ def revision_request(previous: Path, passage: str) -> str:
         slides_path, selection_path, previous / "round1.semantic-eval.json", allow_published_policy=True)
     if not found:
         raise ValueError("The previous run passed; there is nothing to revise")
-    return ("\n\n上一份投影片（JSON）：\n" + latest_answer.read_text(encoding="utf-8")
+    previous_answer = _previous_full_answer(previous, slides_path)
+    return ("\n\n上一份投影片（JSON）：\n" + json.dumps(previous_answer, ensure_ascii=False)
             + "\n\n獨立評審與程式核對指出下面的意見。請整份交回，只改這些意見指出的地方，其他照舊；"
               "若意見指出某處經文遺漏或顯示句號錯配，可在 scriptures 該項填入 sentence（須落在本張句號範圍內，例如 {\"ref\": \"使徒行傳 8:1\", \"sentence\": \"S0108\"}），"
               "程式會直接尊重你指定的句號，不再覆寫或刪除；"
@@ -132,9 +248,10 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
                          chapter_exposition.file_sha256(selection_path))
     context_path = out / "claims-context.json"
     revision = None
+    patch_revision = None
     if revise_from is not None:
         # Same outline, plan and diagram spans as the run being revised; only the slides are rewritten.
-        revision = revision_request(revise_from, passage)
+        revision, patch_revision = revision_plan(revise_from, passage)
         if not context_path.exists():
             shutil.copy2(revise_from / "claims-context.json", context_path)
     slides_path = chapter_slides.record_path(data, passage, lecture)
@@ -171,7 +288,7 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
         repairs = chapter_slides.REPAIRS if context.get("unit_mode") else chapter_slides.SUBUNIT_REPAIRS
         client = _client(SLIDE_MODEL, out / "calls", allowed=1 + repairs)
         made = chapter_slides.decide(chapter, lecture, data_base_dir=data, client=client, force=True,
-                                     claim_context=context, revision=revision)
+                                     claim_context=context, revision=revision, patch_revision=patch_revision)
         if made["status"] != "saved":
             return {"sub_unit": sub_id, "status": "generation_rejected", "problems": made.get("problems")}
     transport = ".opus-api" if opus_api_spend_root is not None else ""

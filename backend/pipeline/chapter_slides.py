@@ -1178,6 +1178,94 @@ def _reread(scriptures: list[dict[str, Any]], own: list[dict[str, Any]], lines: 
     return sorted(timed, key=lambda item: item["at"])
 
 
+#: Local patch revision activates only when the unit has at least this many slides.
+PATCH_MIN_SLIDES = 10
+
+
+def patch_response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
+    """Strict JSON schema for local-patch revisions: returns only `patched_slides` (+ optional bindings)."""
+    import copy
+
+    schema = copy.deepcopy(response_schema(claim_context))
+    schema["properties"]["patched_slides"] = schema["properties"].pop("slides")
+    schema["required"] = ["patched_slides" if name == "slides" else name for name in schema["required"]]
+    return schema
+
+
+def merge_slide_patch(
+    previous_answer: dict[str, Any],
+    patch_response: dict[str, Any],
+    allowed_firsts: list[str] | set[str],
+    *,
+    sentence_order: dict[str, int],
+) -> tuple[list[str], dict[str, Any] | None]:
+    """Merge `patched_slides` (and optional `argument_bindings`) into `previous_answer` without touching other slides."""
+    import copy
+
+    prev_slides = previous_answer.get("slides") or []
+    patched = patch_response.get("patched_slides")
+    if not isinstance(patched, list) or not patched:
+        return (["patched_slides 不可為空"], None)
+    allowed_set = set(allowed_firsts)
+    # Build allowed sentence-index spans [lo, hi) for each target slide in previous_answer.
+    slot_spans: list[tuple[int, int, int]] = []
+    for idx, slide in enumerate(prev_slides):
+        fid = slide.get("first")
+        if fid not in allowed_set or fid not in sentence_order:
+            continue
+        lo = sentence_order[fid]
+        hi = sentence_order[prev_slides[idx + 1]["first"]] if idx + 1 < len(prev_slides) and prev_slides[idx + 1].get("first") in sentence_order else len(sentence_order)
+        slot_spans.append((idx, lo, hi))
+    if not slot_spans:
+        return ([f"找不到可修補的目標投影片：{sorted(allowed_set)}"], None)
+
+    seen_firsts: set[str] = set()
+    by_slot: dict[int, list[dict[str, Any]]] = {}
+    problems: list[str] = []
+    for item in patched:
+        fid = item.get("first")
+        if not isinstance(fid, str) or fid not in sentence_order:
+            problems.append(f"patched_slides 包含無效的起始句號 {fid!r}")
+            continue
+        if fid in seen_firsts:
+            problems.append(f"patched_slides 出現重複的起始句號 {fid}")
+            continue
+        seen_firsts.add(fid)
+        pos = sentence_order[fid]
+        matched_slot = next((idx for idx, lo, hi in slot_spans if lo <= pos < hi), None)
+        if matched_slot is None:
+            problems.append(f"patched_slides 包含不在指定修補範圍內的投影片 {fid}（僅允許修補 {', '.join(sorted(allowed_set))}）")
+            continue
+        by_slot.setdefault(matched_slot, []).append(copy.deepcopy(item))
+    if problems:
+        return (problems, None)
+
+    merged_slides: list[dict[str, Any]] = []
+    for idx, slide in enumerate(prev_slides):
+        if idx in by_slot:
+            slot_items = sorted(by_slot[idx], key=lambda s: sentence_order[s["first"]])
+            merged_slides.extend(slot_items)
+        else:
+            merged_slides.append(copy.deepcopy(slide))
+
+    merged: dict[str, Any] = copy.deepcopy(previous_answer)
+    merged["slides"] = merged_slides
+    bkey = chapter_slide_arguments.BINDINGS_KEY
+    if bkey in patch_response or bkey in previous_answer:
+        base_bindings = [copy.deepcopy(b) for b in (previous_answer.get(bkey) or [])]
+        by_id = {b["id"]: i for i, b in enumerate(base_bindings) if isinstance(b, dict) and "id" in b}
+        for b in (patch_response.get(bkey) or []):
+            if not isinstance(b, dict) or "id" not in b:
+                continue
+            if b["id"] in by_id:
+                base_bindings[by_id[b["id"]]] = copy.deepcopy(b)
+            else:
+                by_id[b["id"]] = len(base_bindings)
+                base_bindings.append(copy.deepcopy(b))
+        merged[bkey] = base_bindings
+    return ([], merged)
+
+
 def decide(
     chapter: Chapter,
     lecture: str,
@@ -1187,6 +1275,7 @@ def decide(
     force: bool = False,
     claim_context: dict[str, Any] | None = None,
     revision: str | None = None,
+    patch_revision: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     decisions_path = chapter_exposition.record_path(data_base_dir, chapter.passage, lecture)
     if not decisions_path.exists():
@@ -1202,11 +1291,25 @@ def decide(
         from backend.pipeline.chapter_slide_claims import validate_context
         validate_context(claim_context, chapter.passage, lecture, decisions_record,
                          decisions_sha(data_base_dir, chapter.passage, lecture))
-    prompt = user_prompt(lecture, decisions_record, claim_context) + (revision or "")
-    schema = response_schema(claim_context)
     system = system_prompt(chapter, lecture, subunit=(claim_context or {}).get("scope") == "subunit")
-    response = client.generate_json(system, prompt, schema)
-    result = save(chapter, lecture, data_base_dir, response, prompt, kept, getattr(client, "model", ""), claim_context)
+    if patch_revision is not None:
+        prompt = user_prompt(lecture, decisions_record, claim_context) + patch_revision["prompt_suffix"]
+        schema = patch_response_schema(claim_context)
+        sent_order = {line["id"]: idx for idx, line in enumerate(sentences(kept))}
+        response = client.generate_json(system, prompt, schema)
+        merge_problems, merged = merge_slide_patch(
+            patch_revision["previous_answer"], response, patch_revision["target_slides"], sentence_order=sent_order
+        )
+        if merge_problems:
+            result: dict[str, Any] = {"lecture": lecture, "status": "rejected", "problems": merge_problems}
+        else:
+            result = save(chapter, lecture, data_base_dir, merged, prompt, kept, getattr(client, "model", ""), claim_context)
+    else:
+        prompt = user_prompt(lecture, decisions_record, claim_context) + (revision or "")
+        schema = response_schema(claim_context)
+        sent_order = {}
+        response = client.generate_json(system, prompt, schema)
+        result = save(chapter, lecture, data_base_dir, response, prompt, kept, getattr(client, "model", ""), claim_context)
     # 程序核對不通過：把問題和上一份交回模型改，最多 REPAIRS 次。改的是同一份，不換提示詞。
     # A unit gets one repair of a program-check failure (U15: an inline note anchored to the wrong
     # sentence stopped a revision); the reviewer is not called again for it.
@@ -1225,11 +1328,24 @@ def decide(
                 covering = sorted(k for k, v in ctx_index.items() if v["first"] <= sid <= v["last"])
                 if covering:
                     hint_lines.append(f"- 提示：涵蓋 {sid} 的有效 source 為 {', '.join(covering[:8])}")
-        repair = (prompt + "\n\n上一份投影片（JSON）：\n" + json.dumps(response, ensure_ascii=False)
-                  + "\n\n程序核對不通過，請整份交回並改正這些問題（其他照舊）：\n"
-                  + "\n".join([*(f"- {p}" for p in result["problems"]), *hint_lines]))
-        response = client.generate_json(system, repair, schema)
-        result = save(chapter, lecture, data_base_dir, response, prompt, kept, getattr(client, "model", ""), claim_context)
+        if patch_revision is not None:
+            repair = (prompt + "\n\n上一份局部修補（JSON）：\n" + json.dumps(response, ensure_ascii=False)
+                      + "\n\n程序核對不通過，請交回修正後的局部修補 JSON（patched_slides）並改正這些問題：\n"
+                      + "\n".join([*(f"- {p}" for p in result["problems"]), *hint_lines]))
+            response = client.generate_json(system, repair, schema)
+            merge_problems, merged = merge_slide_patch(
+                patch_revision["previous_answer"], response, patch_revision["target_slides"], sentence_order=sent_order
+            )
+            if merge_problems:
+                result = {"lecture": lecture, "status": "rejected", "problems": merge_problems}
+            else:
+                result = save(chapter, lecture, data_base_dir, merged, prompt, kept, getattr(client, "model", ""), claim_context)
+        else:
+            repair = (prompt + "\n\n上一份投影片（JSON）：\n" + json.dumps(response, ensure_ascii=False)
+                      + "\n\n程序核對不通過，請整份交回並改正這些問題（其他照舊）：\n"
+                      + "\n".join([*(f"- {p}" for p in result["problems"]), *hint_lines]))
+            response = client.generate_json(system, repair, schema)
+            result = save(chapter, lecture, data_base_dir, response, prompt, kept, getattr(client, "model", ""), claim_context)
     return result
 
 
