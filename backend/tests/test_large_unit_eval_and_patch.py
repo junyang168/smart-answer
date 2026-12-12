@@ -570,3 +570,12 @@ def test_point_spans_allows_adjacent_piece_boundary_when_slide_overlaps_source()
         "points": [{"sentence": "S0827", "text": "原文說女人頭上有權柄", "source": "C037"}],
     }]
     assert chapter_slide_claims.point_spans(context, slides, source_lines=source_lines) == []
+
+
+def test_chapter_client_accepts_medium_reasoning_effort_fallback():
+    from backend.pipeline import chapter_exposition
+
+    c_high = chapter_exposition.chapter_client("gpt-6.1-sol")
+    c_med = chapter_exposition.chapter_client("gpt-6.1-sol", reasoning_effort="medium")
+    assert c_high.reasoning_effort == "high"
+    assert c_med.reasoning_effort == "medium"

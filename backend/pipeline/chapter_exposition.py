@@ -49,10 +49,10 @@ DEFAULT_MODEL = "claude-opus-5-5"
 CHAPTER_GPT_TIMEOUT_SECONDS = 600
 
 
-def chapter_client(model: str):
+def chapter_client(model: str, *, reasoning_effort: str = "high"):
     if model.startswith("gpt-"):
         from backend.pipeline.codex_subscription_client import CodexSubscriptionClient
-        return CodexSubscriptionClient(model=model, reasoning_effort="high",
+        return CodexSubscriptionClient(model=model, reasoning_effort=reasoning_effort,
                                        timeout_seconds=CHAPTER_GPT_TIMEOUT_SECONDS)
     if model.startswith("gemini-"):
         from backend.pipeline.agy_subscription_client import AgySubscriptionClient

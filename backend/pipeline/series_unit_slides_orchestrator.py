@@ -928,6 +928,10 @@ def orchestrate(
                                     cdir = req_file.parent
                                     if not (cdir / "answer.json").is_file():
                                         shutil.rmtree(cdir, ignore_errors=True)
+                            # Drop Codex reasoning_effort from high -> medium on timeout retry to break
+                            # deterministic >600s high-reasoning loops (e.g. 2 Cor (1) U06).
+                            if runner is subunit_slides.run:
+                                kwargs["slide_reasoning_effort"] = "medium"
                             sleep_fn(5)
                             continue
                         raise
