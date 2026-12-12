@@ -358,17 +358,18 @@ def test_minor_only_finding_gets_single_bounded_revision(release_case, monkeypat
     entry = {"id": "topic", "title": "一題", "intro": "", "verses": [13, 13],
              "nodes": ["C1"], "positions": [1, 1], "section": "mat-19-1-30-series-U18", "extension_of": ""}
     revised = {**entry, "title": "修正後標題"}
-    gen = SequenceModel("gpt", [{"entries": [entry]}, {"entries": [revised]}])
+    revised2 = {**entry, "title": "再修正標題"}
+    gen = SequenceModel("gpt", [{"entries": [entry]}, {"entries": [revised]}] + ([] if second_approved else [{"entries": [revised2]}]))
     rev = SequenceModel("neon", [
         {"approved": False, "findings": [{"severity": "minor", "detail": "標題局部微調"}], "issues": []},
         {"approved": second_approved,
          "findings": [] if second_approved else [{"severity": "minor", "detail": "仍需微調"}],
          "issues": []},
-    ])
+    ] + ([] if second_approved else [{"approved": False, "findings": [{"severity": "minor", "detail": "仍未通過"}], "issues": []}]))
     monkeypatch.setattr(study, "wake", lambda path: study.run(path, clients=(gen, rev), verify=lambda *_: None))
     listening.publish_request(data, request(versions, "U18"), apply=True)
     release = study.StudyRelease("series", "U18", versions["U18"])
-    assert [len(gen.calls), len(rev.calls)] == [2, 2]
+    assert [len(gen.calls), len(rev.calls)] == ([2, 2] if second_approved else [3, 3])
     assert gen.calls[1]["revision_feedback"]["minor_issues"] == ["標題局部微調"]
     if second_approved:
         assert study.state(data, release)["status"] == "published"
