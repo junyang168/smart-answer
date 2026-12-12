@@ -73,9 +73,14 @@ def subunit_selection(plan: dict, passage: str, sub_id: str) -> tuple[str, dict]
     return entry["lecture"], selection
 
 
-def _client(model: str, calls: Path, *, allowed: int = 1):
+def _client(model: str, calls: Path, *, allowed: int = 1, reasoning_effort: str = "high"):
     from backend.pipeline.chapter_slide_claims import RecordedClient
-    return RecordedClient(chapter_exposition.chapter_client(model), calls, once=True, allowed=allowed)
+    client = (
+        chapter_exposition.chapter_client(model, reasoning_effort=reasoning_effort)
+        if reasoning_effort != "high"
+        else chapter_exposition.chapter_client(model)
+    )
+    return RecordedClient(client, calls, once=True, allowed=allowed)
 
 
 def _previous_full_answer(previous: Path, slides_path: Path) -> dict:
@@ -220,7 +225,8 @@ def revision_request(previous: Path, passage: str) -> str:
 
 def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
         opus_api_spend_root: Path | None = None, prepared: tuple[dict, dict] | None = None,
-        revise_from: Path | None = None, review_model: str = REVIEW_MODEL) -> dict:
+        revise_from: Path | None = None, review_model: str = REVIEW_MODEL,
+        slide_reasoning_effort: str = "high") -> dict:
     """Generate and review one sub-unit's slides in `out`."""
     from backend.pipeline.chapter_slide_claims import compile_instance_context, validate_context
 
@@ -286,7 +292,7 @@ def run(data_root: Path, passage: str, sub_id: str, out: Path, *, conn=None,
         temp.replace(context_path)
     if not slides_path.exists():
         repairs = chapter_slides.REPAIRS if context.get("unit_mode") else chapter_slides.SUBUNIT_REPAIRS
-        client = _client(SLIDE_MODEL, out / "calls", allowed=1 + repairs)
+        client = _client(SLIDE_MODEL, out / "calls", allowed=1 + repairs, reasoning_effort=slide_reasoning_effort)
         made = chapter_slides.decide(chapter, lecture, data_base_dir=data, client=client, force=True,
                                      claim_context=context, revision=revision, patch_revision=patch_revision)
         if made["status"] != "saved":
