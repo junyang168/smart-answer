@@ -579,3 +579,30 @@ def test_chapter_client_accepts_medium_reasoning_effort_fallback():
     c_med = chapter_exposition.chapter_client("gpt-6.1-sol", reasoning_effort="medium")
     assert c_high.reasoning_effort == "high"
     assert c_med.reasoning_effort == "medium"
+
+
+def test_subunit_one_sentence_slide_allows_single_point_without_duplication():
+    """2 Cor (2) U06 regression: a 1-sentence subunit slide must allow 1 point instead of forcing duplicate bullets."""
+    from backend.tests.test_chapter_slides import CHAPTER
+
+    ctx = {
+        "scope": "subunit",
+        "schema_version": "chapter-slide-outline-context.v1",
+        "claims": [{"claim_id": "N1", "statement": "保羅教導哥林多人如何守聖餐", "own_passages": [{"sentences": ["S0001"]}], "evidence_steps": []}],
+    }
+    schema = chapter_slides.response_schema(ctx)
+    assert schema["properties"]["slides"]["items"]["properties"]["points"]["minItems"] == 1
+    _assert_strict_schema(schema)
+
+    kept = [{"id": "P1", "start": 0.0, "end": 5.0, "text": "這是保羅來告訴哥林多人，你們要怎麼來守聖餐。"}]
+    raw = [{
+        "first": "S0001",
+        "title": "守聖餐的教導",
+        "points": [{"sentence": "S0001", "text": "保羅教導哥林多人如何守聖餐。", "source": "N1"}],
+        "verses": "",
+        "scriptures": [],
+        "inline_notes": [],
+    }]
+    problems, _, slides = chapter_slides.checked(raw, kept, CHAPTER, ctx)
+    assert problems == []
+    assert len(slides) == 1 and len(slides[0]["points"]) == 1
