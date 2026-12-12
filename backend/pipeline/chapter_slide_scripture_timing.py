@@ -156,10 +156,11 @@ def _piecemeal_start(slug, source, verse_text, explicit_verse_refs, matches):
     return None
 
 
-def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=None):
+def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=None, *, writer_min_anchor=None):
     known = wanted | {slug for _, slug in confirmed}
     placements = set(confirmed)
     found = {slug for _, slug in confirmed}
+    min_anchor = writer_min_anchor or {}
     texts = {slug: _scripture_text(slug, bible) for slug in known}
     matches = {}
     explicit = {}
@@ -179,8 +180,12 @@ def _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced=N
         explicit_verse_refs[sid] = explicit_refs
         explicit[sid] = explicit_refs | bare_books
         quoted = _QUOTED_WORDS.findall(text)
-        matches[sid] = {slug for slug in known if reads_scripture(text, slug, bible)
-                        or any(reads_scripture(quote, slug, bible) for quote in quoted)}
+        matches[sid] = {
+            slug for slug in known
+            if sid >= min_anchor.get(slug, "")
+            and (reads_scripture(text, slug, bible)
+                 or any(reads_scripture(quote, slug, bible) for quote in quoted))
+        }
         if explicit[sid]:
             matches[sid] &= explicit[sid]
             active = set(explicit[sid])
@@ -285,7 +290,13 @@ def locate_readings(raw, lines, verified, ask, *, bible=None, unplaced=None):
             else:
                 wanted.update(refs)
         confirmed = {(sid, slug) for sid, slug in placements if sid in source} | writer_anchored
-        readings, unresolved = _readings_for_slide(slide, source, wanted, confirmed, bible, ask, unplaced)
+        writer_min_anchor: dict[str, str] = {}
+        for sid, slug in writer_anchored:
+            if slug not in writer_min_anchor or sid < writer_min_anchor[slug]:
+                writer_min_anchor[slug] = sid
+        readings, unresolved = _readings_for_slide(
+            slide, source, wanted, confirmed, bible, ask, unplaced, writer_min_anchor=writer_min_anchor
+        )
         placements.update(readings)
         problems.extend(unresolved)
     return [{"sentence": sid, "slug": slug} for sid, slug in sorted(placements)], problems

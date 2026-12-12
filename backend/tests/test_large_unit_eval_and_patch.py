@@ -606,3 +606,30 @@ def test_subunit_one_sentence_slide_allows_single_point_without_duplication():
     problems, _, slides = chapter_slides.checked(raw, kept, CHAPTER, ctx)
     assert problems == []
     assert len(slides) == 1 and len(slides[0]["points"]) == 1
+
+
+def test_locate_readings_does_not_inject_parallel_verse_before_writer_explicit_anchor():
+    """2 Cor (5) U03 S0035 regression: writer explicitly anchored jos-15-19 at S0036 and jdg-1-15 at S0043;
+    identical CUV wording at S0038 must NOT inject jdg-1-15 before S0043."""
+    from backend.pipeline import chapter_slide_scripture_timing as st
+
+    lines = [
+        {"id": "S0035", "text": "再看約書亞記15章19節。"},
+        {"id": "S0036", "text": "她說求你賜福給我。"},
+        {"id": "S0038", "text": "你既將我安置在南地，求你也給我水泉。"},
+        {"id": "S0042", "text": "再看士師記也是一樣。"},
+        {"id": "S0043", "text": "求你賜福給我，你既將我安置在南地，求你也給我水泉。"},
+    ]
+    raw = [{
+        "first": "S0035",
+        "title": "求賜福與水泉",
+        "scriptures": [
+            {"ref": "約書亞記 15:19", "sentence": "S0036"},
+            {"ref": "士師記 1:15", "sentence": "S0043"},
+        ],
+    }]
+    placed, problems = st.locate_readings(raw, lines, [], lambda *a, **kw: {})
+    assert problems == []
+    assert {"sentence": "S0036", "slug": "jos-15-19"} in placed
+    assert {"sentence": "S0043", "slug": "jdg-1-15"} in placed
+    assert not any(p["slug"] == "jdg-1-15" and p["sentence"] < "S0043" for p in placed)
