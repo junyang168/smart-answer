@@ -119,6 +119,7 @@ def promote(data, series, selected, *, whole, previous, expected_study=None, app
         entries = records.setdefault(series, {})
         media = {}
         pending_studies = {}
+        promoted_staged = []
         for uid, version in selected.items():
             unit = units[uid]
             choice = next((c for c in unit["choices"] if c["version"] == version), None)
@@ -164,6 +165,7 @@ def promote(data, series, selected, *, whole, previous, expected_study=None, app
                 key = digest(study)
                 pending_studies[key] = study
                 entries[uid]["study"] = key
+                promoted_staged.append((uid, version))
             elif prior.get("version") == version:
                 entries[uid].update({k: prior[k] for k in ("study", "study_input", "study_prepare", "study_receipt") if k in prior})
             book_code = obj["chapter"].split("-", 1)[0].upper()
@@ -178,6 +180,13 @@ def promote(data, series, selected, *, whole, previous, expected_study=None, app
             for key, study in pending_studies.items():
                 write_json(dest / "study" / (key + ".json"), study)
             write_json(dest / "catalog.json", records)
+            if promoted_staged:
+                from backend.pipeline.scripture_study_automatic import StudyRelease, set_state, state
+
+                for uid, version in promoted_staged:
+                    release = StudyRelease(series, uid, version)
+                    if state(data, release).get("status") in {"staged", "staged_published"}:
+                        set_state(data, release, "published")
         return len(selected)
 
 

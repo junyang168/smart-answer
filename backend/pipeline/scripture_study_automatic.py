@@ -1170,10 +1170,10 @@ def series_study_status(data, series_keys, unit_count: int = 0) -> dict | None:
             counts["waiting_source"] += 1
         elif st_name == "no_entries":
             counts["no_entries"] += 1
-        elif st_name in ("staged", "staged_published"):
-            counts["staged"] += 1
         elif st_name == "published" or (row.get("study") and not row.get("staged_only")):
             counts["published"] += 1
+        elif st_name in ("staged", "staged_published"):
+            counts["staged"] += 1
         elif st_name == "preparing":
             counts["running"] += 1
         elif st_name == "retry_pending" or row.get("study_prepare"):
