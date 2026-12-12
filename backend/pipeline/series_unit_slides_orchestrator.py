@@ -900,6 +900,7 @@ def orchestrate(
                 if review_model is not None:
                     kwargs["review_model"] = review_model
                 waits = 0
+                timeout_retries = 0
                 while True:
                     try:
                         return runner(
@@ -913,6 +914,10 @@ def orchestrate(
                         if failover.is_quota_error(exc) and wait_on_quota and waits < 24:
                             waits += 1
                             sleep_fn(failover.reset_seconds(str(exc)))
+                            continue
+                        if "TimeoutExpired" in str(exc) and timeout_retries < 1:
+                            timeout_retries += 1
+                            sleep_fn(5)
                             continue
                         raise
 

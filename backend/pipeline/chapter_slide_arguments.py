@@ -315,6 +315,18 @@ def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dic
         allowed = set(route["source_slides"].values())
         if route.get("summarizes_branches") and isinstance(anchors, list):
             anchors = [sid for sid in anchors if points.get(sid) in allowed]
+        elif (
+            spread_ok
+            and isinstance(anchors, list)
+            and anchors
+            and all(isinstance(sid, str) and sid in points for sid in anchors)
+        ):
+            # In subunit mode, if the writer included an extra existing point on an adjacent
+            # slide outside `source_slides` while still covering `conclusion_slide` inside
+            # `allowed`, drop the out-of-scope extras instead of rejecting the whole deck.
+            in_allowed = [sid for sid in anchors if points[sid] in allowed]
+            if any(points[sid] == route["conclusion_slide"] for sid in in_allowed):
+                anchors = in_allowed
         confirmed = set(route.get("confirmed_repeat_points", []))
         if confirmed and isinstance(anchors, list) and all(isinstance(sid, str) for sid in anchors):
             previous = points[next(iter(confirmed))]
