@@ -192,3 +192,116 @@ def test_notes_scripture_study_builder(tmp_path: Path) -> None:
         "slide": 1,
         "slide_count": 1,
     }
+
+
+def test_reading_deck_pptx_export_all_layouts(tmp_path: Path) -> None:
+    import io
+    from pptx import Presentation
+    from backend.pipeline.notes_reading_deck_pptx import build_reading_deck_pptx_bytes
+
+    payload = {
+        "series": "notes-matthew-01",
+        "deck_title": "耶穌的來歷：家譜與降生",
+        "subtitle": "馬太福音第 1 章圖文精讀",
+        "passage": "太 1",
+        "source_url": "https://dallas-hlc.org/example",
+        "sections": [
+            {"title": "一、開篇結構", "first_slide_index": 0, "slide_count": 4, "slides": []}
+        ],
+        "slides": [
+            {
+                "index": 0,
+                "section_index": 0,
+                "section_title": "一、開篇結構",
+                "section_slide_index": 1,
+                "section_slide_count": 4,
+                "title": "對照表測試",
+                "banner": "重點 **醒目** 標示",
+                "layout": "comparison_table",
+                "table_headers": ["結構", "創世記", "馬太福音"],
+                "table_rows": [["標題", "創 5:1", "太 1:1"]],
+                "columns": [],
+                "cards": [],
+                "stages": [],
+                "callout": "核心結論一句話。",
+                "reading_notes": ["這是第一段 **精讀導言**。"],
+                "excerpts": [],
+            },
+            {
+                "index": 1,
+                "section_index": 0,
+                "section_title": "一、開篇結構",
+                "section_slide_index": 2,
+                "section_slide_count": 4,
+                "title": "三張卡片測試",
+                "banner": "",
+                "layout": "three_cards",
+                "table_headers": [],
+                "table_rows": [],
+                "columns": [],
+                "cards": [
+                    {"heading": "卡片一", "body": "說明一"},
+                    {"heading": "卡片二", "body": "說明二"},
+                    {"heading": "卡片三", "body": "說明三"},
+                ],
+                "stages": [],
+                "callout": "",
+                "reading_notes": [],
+                "excerpts": [],
+            },
+            {
+                "index": 2,
+                "section_index": 0,
+                "section_title": "一、開篇結構",
+                "section_slide_index": 3,
+                "section_slide_count": 4,
+                "title": "四階段流程測試",
+                "banner": "",
+                "layout": "four_stage_flow",
+                "table_headers": [],
+                "table_rows": [],
+                "columns": [],
+                "cards": [],
+                "stages": [
+                    {"label": "① 起點", "lines": ["第一行"], "accent": False},
+                    {"label": "② 高峰", "lines": ["第二行"], "accent": True},
+                ],
+                "callout": "階段結論。",
+                "reading_notes": [],
+                "excerpts": [],
+            },
+            {
+                "index": 3,
+                "section_index": 0,
+                "section_title": "一、開篇結構",
+                "section_slide_index": 4,
+                "section_slide_count": 4,
+                "title": "雙欄對照測試",
+                "banner": "",
+                "layout": "two_column",
+                "table_headers": [],
+                "table_rows": [],
+                "columns": [
+                    {"heading": "左欄", "bullets": ["重點 A"], "highlight": False, "footnote": "註解 A"},
+                    {"heading": "右欄", "bullets": ["重點 B"], "highlight": True, "footnote": ""},
+                ],
+                "cards": [],
+                "stages": [],
+                "callout": "",
+                "reading_notes": [],
+                "excerpts": [],
+            },
+        ],
+    }
+
+    raw = build_reading_deck_pptx_bytes(payload)
+    assert raw[:2] == b"PK"  # valid zip/pptx
+    prs = Presentation(io.BytesIO(raw))
+    assert len(prs.slides) == 5  # 1 cover + 4 content slides
+    # Verify Speaker Notes carry 精讀導言 with markdown stripped
+    notes_text = prs.slides[1].notes_slide.notes_text_frame.text
+    assert "精讀導言" in notes_text
+    assert "**" not in notes_text
+    # Verify native PowerPoint table exists on slide 1 (index 1 after cover)
+    assert any(sh.has_table for sh in prs.slides[1].shapes)
+

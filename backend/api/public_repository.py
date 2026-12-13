@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 
 from backend.api.scripture import BOOK_TO_OSIS, CHINESE_BOOKS
 
@@ -609,3 +610,29 @@ def get_reading_deck(series: str) -> dict[str, Any]:
     if not (series_dir / "reading_deck" / "reading_deck.json").is_file():
         raise HTTPException(status_code=404, detail="找不到這份圖文精讀。")
     return build_reading_deck_api_payload(series_dir)
+
+
+@router.get("/reading-decks/{series}/pptx")
+def download_reading_deck_pptx(series: str) -> Response:
+    from backend.api.config import DATA_BASE_PATH
+    from backend.pipeline.notes_reading_deck_pptx import build_reading_deck_pptx_bytes
+    from backend.pipeline.notes_reading_deck_renderer import build_reading_deck_api_payload
+
+    if not _READING_DECK_SERIES_RE.fullmatch(series):
+        raise HTTPException(status_code=404, detail="找不到這份圖文精讀。")
+    series_dir = Path(DATA_BASE_PATH) / "unit_argument_series" / series
+    if not (series_dir / "reading_deck" / "reading_deck.json").is_file():
+        raise HTTPException(status_code=404, detail="找不到這份圖文精讀。")
+    payload = build_reading_deck_api_payload(series_dir)
+    pptx_bytes = build_reading_deck_pptx_bytes(payload)
+    safe_title = re.sub(r'[\\/:*?"<>|\s]+', "_", str(payload.get("deck_title") or series)).strip("_") or series
+    utf8_name = quote(f"{safe_title}.pptx", safe="")
+    ascii_name = f"{series}.pptx"
+    return Response(
+        content=pptx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        headers={
+            "Content-Disposition": f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}',
+            "Cache-Control": "no-store",
+        },
+    )

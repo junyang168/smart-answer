@@ -585,6 +585,13 @@ export default function ReadingDeckViewer({ deck, initialSlide, backHref, backLa
           </div>
 
           <div className="flex items-center gap-2">
+            <a
+              href={`/api/public/repository/reading-decks/${encodeURIComponent(deck.series)}/pptx`}
+              download
+              className="rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              下載 PPT
+            </a>
             <button
               type="button"
               onClick={() => setOverviewMode((v) => !v)}
