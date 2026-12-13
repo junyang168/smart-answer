@@ -83,11 +83,15 @@ def set_state(data, release, status, detail=""):
 def wake(data, *, active_release_file=None):
     """Signal after catalog commit. A failed signal leaves the work recorded."""
     root = preview_root(data)
-    python_exe, cwd = worker_python_and_cwd(REPO_ROOT, active_release_file=active_release_file)
+    python_exe, cwd = worker_python_and_cwd(
+        REPO_ROOT,
+        active_release_file=active_release_file,
+        data_dir=Path(data),
+    )
     try:
         with (root / "study-worker.log").open("ab") as log:
             subprocess.Popen(
-                [python_exe, "-m", __name__, "--data", str(data), "--wait-on-quota"],
+                [python_exe, "-m", "backend.pipeline.scripture_study_automatic", "--data", str(data), "--wait-on-quota"],
                 cwd=cwd, stdin=subprocess.DEVNULL,
                 stdout=log, stderr=log, start_new_session=True,
             )

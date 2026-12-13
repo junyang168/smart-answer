@@ -601,3 +601,53 @@ def test_cross_series_rejection_red_flags_and_render_report(tmp_path):
     )
     assert "跨系列確定性退回紅燈" in md
     assert "cuv_inline_note_span_mismatch" in md
+
+
+def test_worker_release_hands_off_from_worktree_for_production_data(tmp_path, monkeypatch):
+    from backend.pipeline import worker_release
+
+    prod_church = tmp_path / "church"
+    prod_data = prod_church / "web" / "data"
+    prod_data.mkdir(parents=True)
+    worktree = tmp_path / "smart-answer-worktrees" / "wkp-986-stale"
+    worktree.mkdir(parents=True)
+    live_rel = tmp_path / "smart-answer-deploy" / "releases" / "live4550"
+    (live_rel / "backend" / ".venv" / "bin").mkdir(parents=True)
+    live_py = live_rel / "backend" / ".venv" / "bin" / "python"
+    live_py.write_text("#!/bin/sh\n", encoding="utf-8")
+    ptr = tmp_path / "smart-answer-deploy" / "active-release"
+    ptr.write_text(str(live_rel) + "\n", encoding="utf-8")
+
+    monkeypatch.setattr(worker_release, "PRODUCTION_DATA_ROOT", prod_church)
+    monkeypatch.setattr(worker_release, "PRODUCTION_ACTIVE_RELEASE_FILE", ptr)
+
+    # Production data_dir from a stale worktree MUST hand off to active-release.
+    py, cwd = worker_release.worker_python_and_cwd(worktree, data_dir=prod_data)
+    assert py == str(live_py.resolve())
+    assert cwd == live_rel.resolve()
+
+    # Non-production data_dir (e.g. test tmp_path) stays on the caller's repo_root.
+    local_data = tmp_path / "local-data"
+    local_data.mkdir()
+    _, local_cwd = worker_release.worker_python_and_cwd(worktree, data_dir=local_data)
+    assert local_cwd == worktree.resolve()
+
+
+def test_wake_uses_explicit_module_name_not_dunder_main(tmp_path, monkeypatch):
+    from backend.pipeline import scripture_study_automatic as study_auto
+
+    data = tmp_path / "data"
+    data.mkdir()
+    spawned = []
+
+    def fake_popen(cmd, **kw):
+        spawned.append(cmd)
+        return None
+
+    monkeypatch.setattr(auto.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(study_auto.subprocess, "Popen", fake_popen)
+
+    auto.wake(data)
+    study_auto.wake(data)
+    assert spawned[0][1:3] == ["-m", "backend.pipeline.series_slides_automatic"]
+    assert spawned[1][1:3] == ["-m", "backend.pipeline.scripture_study_automatic"]
