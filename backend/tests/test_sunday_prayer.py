@@ -90,3 +90,12 @@ def test_shared_api_routes_and_conflict_status(repo,monkeypatch):
     updated=client.put('/admin/sunday-services/prayer',json=payload)
     assert updated.status_code==200 and updated.json()['markdown']=='請爲教會禱告'
     assert client.put('/admin/sunday-services/prayer',json=payload).status_code==409
+
+
+def test_legacy_form_edit_keeps_optional_second_worship_hymn(repo):
+    day = "2026-12-13"
+    repo.create_sunday_service(SundayServiceEntry(date=day, hymn="普世歡騰", secondHymn="主曾離寶座"))
+    edited = repo.update_sunday_service(day, SundayServiceEntry(date=day, hymn="普世歡騰", responseHymn="愛主更深"))
+    assert edited.second_hymn == "主曾離寶座"
+    cleared = repo.update_sunday_service(day, SundayServiceEntry(date=day, hymn="普世歡騰", secondHymn=None))
+    assert cleared.second_hymn is None

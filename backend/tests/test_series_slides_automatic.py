@@ -447,3 +447,207 @@ def test_resolve_chapter_supports_non_matthew_books():
     assert ch.passage == "rom-1-1-32"
     with pytest.raises(KeyError):
         resolve_chapter("rom-1-1-99")
+
+
+def test_worker_release_detects_active_release_switch(tmp_path):
+    from backend.pipeline.worker_release import active_release_handoff_target, worker_python_and_cwd
+
+    deploy = tmp_path / "smart-answer-deploy"
+    old_rel = deploy / "releases" / "aaa111"
+    new_rel = deploy / "releases" / "bbb222"
+    (old_rel / "backend" / ".venv" / "bin").mkdir(parents=True)
+    (new_rel / "backend" / ".venv" / "bin").mkdir(parents=True)
+    new_py = new_rel / "backend" / ".venv" / "bin" / "python"
+    new_py.write_text("#!/bin/sh\n", encoding="utf-8")
+    ptr = deploy / "active-release"
+    ptr.write_text(str(old_rel) + "\n", encoding="utf-8")
+
+    assert active_release_handoff_target(old_rel) is None
+    ptr.write_text(str(new_rel) + "\n", encoding="utf-8")
+    assert active_release_handoff_target(old_rel) == new_rel.resolve()
+    py, cwd = worker_python_and_cwd(old_rel)
+    assert py == str(new_py.resolve())
+    assert cwd == new_rel.resolve()
+
+
+def test_process_queue_hands_off_when_active_release_changes(tmp_path):
+    data = tmp_path / "data"
+    series_id = "2020-handoff-test"
+    _make_series(data, series_id, ["U01"])
+    auto.approve_and_enqueue(data, series_id, approved_by="tester", wake_worker=False, unready_units_fn=lambda d, s: [])
+
+    new_rel = tmp_path / "smart-answer-deploy" / "releases" / "newsha"
+    new_rel.mkdir(parents=True)
+    ptr = tmp_path / "smart-answer-deploy" / "active-release"
+    ptr.write_text(str(new_rel) + "\n", encoding="utf-8")
+
+    ran = []
+    woken = []
+    res = auto.process_queue(
+        data,
+        orchestrate_fn=lambda *a, **kw: ran.append(a),
+        active_release_file=ptr,
+        wake_fn=lambda d: woken.append(d),
+    )
+    assert ran == []
+    assert woken == [data.resolve()]
+    assert res["handoff_release"] == str(new_rel.resolve())
+    assert auto.series_slides_status(data, series_id)["status"] == "queued"
+
+
+def test_process_queue_blocks_completion_when_preview_missing_from_inventory(tmp_path):
+    data = tmp_path / "data"
+    series_id = "2020-missing-preview"
+    _make_series(data, series_id, ["U01"])
+    auto.approve_and_enqueue(data, series_id, approved_by="tester", wake_worker=False, unready_units_fn=lambda d, s: [])
+
+    def fake_orch(cfg, *, data_dir, **kw):
+        sp = auto.state_path(data_dir, series_id)
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(json.dumps({
+            "series": series_id,
+            "units": {
+                "U01": {
+                    "recordings": {"__unit__": {"status": "passed"}},
+                    "preview": {"status": "preview", "version": "deadbeef" * 8},
+                }
+            },
+        }), encoding="utf-8")
+        return 0, {}
+
+    res = auto.process_queue(data, orchestrate_fn=fake_orch, verify_previews=True)
+    assert res["processed"][0]["status"] == "stage_blocked"
+    assert "Preview integrity check failed" in (res["processed"][0]["error"] or "")
+    st = auto.series_slides_status(data, series_id)
+    assert st["status"] == "stage_blocked"
+
+
+def test_process_queue_auto_publishes_completed_series_and_fails_closed_on_error(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    series_id = "2020-auto-pub"
+    _make_series(data, series_id, ["U01"])
+    auto.approve_and_enqueue(data, series_id, approved_by="tester", wake_worker=False, unready_units_fn=lambda d, s: [])
+
+    def fake_orch(cfg, *, data_dir, **kw):
+        sp = auto.state_path(data_dir, series_id)
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(json.dumps({
+            "series": series_id,
+            "units": {
+                "U01": {
+                    "recordings": {"__unit__": {"status": "passed"}},
+                    "preview": {"status": "preview", "version": "a" * 64},
+                }
+            },
+        }), encoding="utf-8")
+        return 0, {}
+
+    published_calls = []
+    monkeypatch.setattr(auto, "verify_completed_series_previews", lambda d, s: [])
+    monkeypatch.setattr(auto, "promote", lambda d, s, sel, **kw: published_calls.append((s, sel, kw)) or len(sel))
+
+    res = auto.process_queue(data, orchestrate_fn=fake_orch, verify_previews=True, auto_publish=True)
+    assert res["processed"][0]["status"] == "completed"
+    assert len(published_calls) == 1
+    assert published_calls[0][0] == series_id
+    assert published_calls[0][1] == {"U01": "a" * 64}
+    assert published_calls[0][2]["whole"] is True
+    assert published_calls[0][2]["apply"] is True
+    assert published_calls[0][2]["prepare_study"] is True
+
+    # Fail-closed if promote raises
+    series_fail = "2020-auto-pub-fail"
+    _make_series(data, series_fail, ["U01"])
+    auto.approve_and_enqueue(data, series_fail, approved_by="tester", wake_worker=False, unready_units_fn=lambda d, s: [])
+
+    def fake_orch_fail(cfg, *, data_dir, **kw):
+        sp = auto.state_path(data_dir, series_fail)
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(json.dumps({
+            "series": series_fail,
+            "units": {
+                "U01": {
+                    "recordings": {"__unit__": {"status": "passed"}},
+                    "preview": {"status": "preview", "version": "b" * 64},
+                }
+            },
+        }), encoding="utf-8")
+        return 0, {}
+
+    def boom(*a, **kw):
+        raise ValueError("catalog locked or invalid")
+
+    monkeypatch.setattr(auto, "promote", boom)
+    res2 = auto.process_queue(data, orchestrate_fn=fake_orch_fail, verify_previews=True, auto_publish=True)
+    assert res2["processed"][0]["status"] == "stage_blocked"
+    assert "Auto-publish failed" in (res2["processed"][0]["error"] or "")
+
+
+def test_cross_series_rejection_red_flags_and_render_report(tmp_path):
+    series_root = tmp_path / "unit_argument_series"
+    for s in ("s1", "s2", "s3"):
+        p = series_root / s / "slides-orchestrator" / "U01" / "attempt-1" / "data" / "chapter_slides" / "rom-1-1-32"
+        p.mkdir(parents=True)
+        (p / "rec.rejected.json").write_text(json.dumps({
+            "problems": ["T: 無法在和合本 rom-1-17 第 17 節唯一定位「以至於信」"]
+        }, ensure_ascii=False), encoding="utf-8")
+    flags = orch.cross_series_rejection_red_flags(series_root, min_series=3)
+    assert len(flags) == 1
+    assert flags[0]["category"] == "cuv_inline_note_span_mismatch"
+    assert flags[0]["series_count"] == 3
+    md = orch.render_report(
+        {"series": "s3", "updated_at": "2026-12-08T00:00:00Z", "units": {}},
+        ledger_path=series_root / orch.SLIDES_REPAIR_LEDGER,
+    )
+    assert "跨系列確定性退回紅燈" in md
+    assert "cuv_inline_note_span_mismatch" in md
+
+
+def test_worker_release_hands_off_from_worktree_for_production_data(tmp_path, monkeypatch):
+    from backend.pipeline import worker_release
+
+    prod_church = tmp_path / "church"
+    prod_data = prod_church / "web" / "data"
+    prod_data.mkdir(parents=True)
+    worktree = tmp_path / "smart-answer-worktrees" / "wkp-986-stale"
+    worktree.mkdir(parents=True)
+    live_rel = tmp_path / "smart-answer-deploy" / "releases" / "live4550"
+    (live_rel / "backend" / ".venv" / "bin").mkdir(parents=True)
+    live_py = live_rel / "backend" / ".venv" / "bin" / "python"
+    live_py.write_text("#!/bin/sh\n", encoding="utf-8")
+    ptr = tmp_path / "smart-answer-deploy" / "active-release"
+    ptr.write_text(str(live_rel) + "\n", encoding="utf-8")
+
+    monkeypatch.setattr(worker_release, "PRODUCTION_DATA_ROOT", prod_church)
+    monkeypatch.setattr(worker_release, "PRODUCTION_ACTIVE_RELEASE_FILE", ptr)
+
+    # Production data_dir from a stale worktree MUST hand off to active-release.
+    py, cwd = worker_release.worker_python_and_cwd(worktree, data_dir=prod_data)
+    assert py == str(live_py.resolve())
+    assert cwd == live_rel.resolve()
+
+    # Non-production data_dir (e.g. test tmp_path) stays on the caller's repo_root.
+    local_data = tmp_path / "local-data"
+    local_data.mkdir()
+    _, local_cwd = worker_release.worker_python_and_cwd(worktree, data_dir=local_data)
+    assert local_cwd == worktree.resolve()
+
+
+def test_wake_uses_explicit_module_name_not_dunder_main(tmp_path, monkeypatch):
+    from backend.pipeline import scripture_study_automatic as study_auto
+
+    data = tmp_path / "data"
+    data.mkdir()
+    spawned = []
+
+    def fake_popen(cmd, **kw):
+        spawned.append(cmd)
+        return None
+
+    monkeypatch.setattr(auto.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(study_auto.subprocess, "Popen", fake_popen)
+
+    auto.wake(data)
+    study_auto.wake(data)
+    assert spawned[0][1:3] == ["-m", "backend.pipeline.series_slides_automatic"]
+    assert spawned[1][1:3] == ["-m", "backend.pipeline.scripture_study_automatic"]

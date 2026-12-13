@@ -140,13 +140,34 @@ def omitted_markers(graph, audio):
         except ValueError:
             omitted_positions.add(pos)
             continue
-        if not any(lo <= line["at"] < line["end"] <= hi for lo, hi in audible_stretches):
+        if not any(lo <= line["at"] <= line["end"] <= hi for lo, hi in audible_stretches):
             omitted_positions.add(pos)
     omitted_nodes = sorted(
         nid for nid, node in graph["nodes"].items()
         if node.get("at") and all(p in omitted_positions for p in node["at"])
     )
     return sorted(omitted_positions), omitted_nodes
+
+
+def _chapter_zh(chapter: int) -> str:
+    digits = "零一二三四五六七八九"
+    if chapter <= 0:
+        return str(chapter)
+    if chapter < 10:
+        return digits[chapter]
+    if chapter == 10:
+        return "十"
+    if chapter < 20:
+        return f"十{digits[chapter % 10]}"
+    tens, ones = divmod(chapter, 10)
+    return f"{digits[tens]}十{digits[ones] if ones else ''}"
+
+
+def _has_target_chapter_mention(sentences, spec) -> bool:
+    chapter = int(spec["chapter"])
+    zh = _chapter_zh(chapter)
+    pattern = re.compile(rf"(?:第\s*{chapter}\s*章|{chapter}\s*章|第?\s*{zh}\s*章|(?<!\d){chapter}\s*[:：]\s*\d)")
+    return any(pattern.search(s.get("text") or "") for s in sentences)
 
 
 def study_packet(spec, graph, audio, verses, *, previous_unit=None):
@@ -165,6 +186,8 @@ def study_packet(spec, graph, audio, verses, *, previous_unit=None):
         packet["previous_unit"] = previous_unit
     if not packet["reading_matches"]:
         packet["slide_verses_are_unit_hints"] = True
+        if not _has_target_chapter_mention(graph["sentences"], spec):
+            packet["no_target_chapter_mentions"] = True
     omitted_positions, omitted_nodes = omitted_markers(graph, audio)
     if omitted_positions:
         packet["omitted_positions"] = omitted_positions
@@ -174,33 +197,31 @@ def study_packet(spec, graph, audio, verses, *, previous_unit=None):
 
 
 EXTRACT_PROMPT = (
-    "章號、投影片、單元標題與旁引僅供定位，絕不可僅憑投影片標註或單元歸屬建立入口。"
-    "只收錄實際展開目標經文（target）的獨立釋經講解。"
-    "例證、牧養勸勉、僅短暫順帶提到（如表示日後再談）、或承接前文而單獨起聽欠缺語境的內容，不另設入口。"
-    "若整段皆無實際展開目標經文的獨立講解，必須回傳空陣列。\n"
-    "先讀聆聽大單元、子單元、播放段 passage 及 continued 的關係，再對照同步投影片的標題、要點、經節、引文、註解、圖解來源，以及論證與原句，驗證主解經文、起點與收束。"
-    "matched_positions 是與單元口述逐字相符的定位線索。"
-    "換頁、投影片要點、只提一句或單獨聽不懂的論據與旁證本身不構成新入口，留在主題內。"
-    "同一講解在大綱、投影片、論證及口述中反覆出現，只輸出一次；每個入口的 id 必須唯一，交卷前逐項核對，不得換 id 重列同一題。"
-    "不得在主入口已涵蓋的口述範圍內，再把其中一段論據或旁引另切出重疊入口；只有確有各自獨立展開的不同問題時才分列，且各自的範圍、標題、導讀與節點須與實際口述一致。\n"
-    "verses 只填該段實際展開講解的目標章起訖節。選定 verses 前必須逐節對照 target 的和合本經文內容，確認所填經節確實記載口述正在講解的事件或主題，絕不可因 reading_matches 為空就直接照抄投影片或單元的 verses 標註（例如口述講空墳墓與復活見證、未講兵丁報信或賄賂時，不可沿用投影片標註的賄賂經節而漏掉空墓主段）。嚴禁把與目標經文無關的旁引他章或他卷講解掛到目標章經節上；但若講者由目標經文直接引出核心神學、教會觀或門徒觀命題與爭議，並藉他卷經文持續論證、收束回扣本段經文主旨（如由經文引出預定論、自由意志、或由群眾棄主事件展開教會增長與忠心門徒培育的完整專題），此類回扣本段主旨的專題展開應收錄為本段的主入口延續或延伸入口（extension_of），不可誤判為單純牧養勸勉而回空陣列，也不可只截開頭兩三分鐘就把核心論證丟棄；即使本單元未直接朗讀目標章經文（reading_matches 為空），只要講者明確承接目標章脈絡、以他卷經文展開核心釋經或神學／教會觀論證並回扣目標章主旨，仍屬目標章的有效專題入口，不可誤回空陣列。若輸入附有 previous_unit，可用它辨認本單元是否緊接前單元展開同章經文的核心專題（例如前單元講到目標章某節，本單元緊接著以他卷經文論證其神學或教會觀推論，應收錄為目標章有效專題入口；若與前單元及目標章皆無關，仍回空陣列）。反之，若本單元是承接他章（例如 previous_unit 屬於不同章）而順帶展開的跨經文詞義或神學專題附論，目標章某節只是與多處平行經文並列引用的佐證之一，講者並未實際展開目標章該節本身的脈絡與釋經，不可將該附論或後續一般神學論述掛為目標章入口或延伸入口，必須回空陣列。同樣地，即使 previous_unit 在同一章，若本單元主體是獨立的專題討論、譯詞爭議或教會歷史敘述，只在其中（例如段末數句）短暫引用目標章某節作為複習或例證、並未展開該節釋經，也不得藉那幾句旁引把整段單元掛到該節，必須回空陣列；嚴禁把 positions 拉長橫跨大段無關插敘或歷史故事（連入口自身 nodes 都跳過的大段內容）來硬湊首尾。讀經但明確延後、未實際展開講解的經節不計入 verses；僅因簡短回顧前文詞句而提及前節時，不得把中間跳過或未展開的經節拉進 verses。"
-    "reading_matches 列出整節讀經與口述序號的文字匹配提示，未匹配不代表沒讀，有匹配也不代表必有獨立講解。"
-    "若明示連續讀完一段並作為同一主解事件展開，包含構成事件收束的經節，verses 填完整讀段的首節與末節（含末節），即使重點只在其中一句；核對所讀節數與末節減首節加一是否相符。"
-    "但若開頭先通讀一大段、後續拆成多個入口分段講解，各入口的 verses 只填該入口實際展開講解的經節，首題不可把留待後段講解或從未講解的經節一併填入。"
-    "保留整個主解段落的首尾：若單元開頭數句即宣告本段經文主旨釋經並與結尾首尾呼應（例如先講全段責任主旨、再以「還有一個」展開其中子問題、最後回到同一主旨），開頭主旨釋經必須留在入口內，不可誤當牧養勸勉切掉導致後半失去語境並窄化 verses；也不可只取關鍵引句，或因旁引與投影片列出較廣範圍就擴大。\n"
-    "每個入口從 positions[0] 起聽須具備完整起聽語境，若段內回指前文所立的核心論證前提或圖示（如「我畫的那個圖」），positions[0] 必須往前包進該核心論證的起點，不可只截最後結論；但不可為了單純詞語呼應而把整單元開頭通讀或無關插話併入本題；到 positions[1] 須有完整收束，勿納入無關的轉場過渡語。"
-    "同一單元的 sentences 可能橫跨多堂錄音（不同 source）；每個入口的 positions 首末句必須全部落在同一個 source 內，嚴禁跨越不同 source 的邊界。"
-    "若同一主題橫跨多堂錄音續講（不同 source），因每個入口只能綁定單一 source，續講那一堂的實質展開必須另立屬於該 source 的入口（可以 extension_of 接在前堂主題之後，或各自針對該堂展開的子問題立題），不可因「不重列同題」而遺漏續講錄音；但若新堂只是簡短前情回顧（如開場幾句銜接上堂、未展開新論證），不另立續講入口。"
-    "輸出 section 使用對應實際播放段的 passage（包括續講），一個 section 可有多個獨立問題。"
-    "nodes 列出的每一個節點，其 at 必須至少有一個句號落在該入口自己的 positions[0]..positions[1] 閉區間內（且位於可聽段內，非 left_out）；延伸題也不可引用只出現在父題範圍內的節點；若輸入含有 omitted_positions 或 omitted_nodes，這些句號與節點位於已剪除片段，不可選作 positions 邊界，也不可列入 nodes。\n"
-    "先定主解起訖節 verses、同講單一 source 內的口述首末句序號 positions 和區間內依據的 nodes，再擬繁體中文短題 title（可獨立理解且實際回答的原問題可摘用，其餘用中性主題）。"
-    "intro 給一句緊扣該段實際口述與經文的聆聽線索，嚴禁超出原話或引入本段未提及的人物、經句與推論；來自他講或編輯整理的圖只作導航，頁面用語不能當作本講原話。"
-    "只作延伸的題列在主題之後，以 extension_of 指向排在前面的既有 id，其餘填空字串。"
+    "你負責從講道口述與論證結構中，篩選對應目標經文（target）的查經入口。請嚴格遵守以下五項正交原則：\n"
+    "一、收錄邊界（何時收錄、何時回空陣列）\n"
+    "- 只收錄實際展開目標經文的獨立釋經講解，或由目標章經文直接引出、藉他卷持續論證（含反例辯析）並最終回扣目標章主旨的完整神學專題展開（可作主入口延續或 extension_of）。\n"
+    "- 以下情況不另設入口；若全段皆屬此類，必須回傳空陣列 []：純例證或牧養勸勉；主講他章時僅花數十秒至一分鐘順帶旁引目標章某節（如與多處平行經文並列佐證，或預告「日後／數週後再詳講」）；承接他章而展開的跨卷附論或他章問答旁支；單獨起聽欠缺前提語境的碎片。\n"
+    "- 錄音檔名、章號、投影片與單元標題僅供定位，絕不可憑檔名數字（如「羅馬書11章7揀選」）或投影片標註硬掛未講解的經節。若輸入標註 no_target_chapter_mentions 為 true 且 reading_matches 為空，尤須核對口述是否確係緊接同章 previous_unit 展開目標章核心神學專題，否則必須回空陣列。\n"
+    "二、經節範圍（verses）\n"
+    "- verses 只填該入口實際展開講解的目標章起訖節，選定前須逐節對照 target 和合本經文（reading_matches 僅作提示，未匹配不代表沒讀，有匹配也不代表必有獨立講解）。\n"
+    "- 若明示連續通讀並作為同一事件主解，verses 填完整讀段首末節（含收束節）；若開頭先通讀大段再分題細講，各子入口只填各自實際講解的經節（惟開頭若有完整篇幅的總體結構或大綱釋經，應另立涵蓋全段的總覽入口）。\n"
+    "- 讀經但明示延後、或僅因簡短回顧前文／提及背景前提／跳躍旁引而帶過的經節，不得拉進 verses；絕不可把 verses 拉成跨越中間未講解經節的寬區間。延伸題（extension_of）未進入新經文時保留在父題對應經節。\n"
+    "三、段落完整性與邊界（positions）\n"
+    "- 每個入口的 positions 首末句必須全部落在同一個錄音 source 內，嚴禁跨 source，亦不可選取 omitted_positions / omitted_nodes（已剪除片段）。\n"
+    "- 起點 positions[0] 須具備完整起聽語境（涵蓋開頭點題與引出提問的鋪墊句、核心論證前提及首張引用投影片的起句），不可只截結論或從連續論點半途（如「第四個困難」）腰斬起聽；終點 positions[1] 須包含完整論證與回扣收束（含例證後的總結），不可把同一組連續論證與其總結拆成無頭無尾的兩半。\n"
+    "- 不得將入口內或首尾長達數分鐘、與釋經無關的個人生平、閒談、見證或他章旁論併入 positions：若前後各有可獨立起聽的釋經段落，應拆為前後入口並濾除中間離題段；結尾僅短暫宣讀總結投影片重述前段結論的叮囑語，不另設入口。\n"
+    "四、多堂續講與複習\n"
+    "- 同一主題橫跨多堂錄音（不同 source）時，續講那堂若有實質新展開（或前堂先以他卷建立核心神學前提、後堂回扣目標經文），各堂須各自立題，不可因「不重列同題」而遺漏；續講開頭若首次正面回答前堂未交代的核心釋經問題（即使後段簡要重提），亦須保留。\n"
+    "- 若新堂僅簡短前情回顧、重用舊投影片重述同套論證而未展開新釋經，或前堂僅簡短起頭約一分鐘而後堂從頭完整重講者，不重複立題；但若講者口頭謙稱「複習上週」卻以完整數分鐘深入定義核心神學詞彙並供後續入口沿用，屬實質釋經，不可遺漏。\n"
+    "五、節點、標題與導讀忠實度\n"
+    "- 同一講解只輸出一次，每個入口 id 唯一，不在主入口範圍內重疊切出碎片；延伸題列於父題之後並以 extension_of 指向父題 id，其餘填空字串；section 使用對應播放段的 passage。\n"
+    "- nodes 列出的每個節點，其 at 須至少有一句落在該入口自身 positions[0]..positions[1] 閉區間內（且非 left_out）；延伸題不可引用只在父題範圍內的節點。\n"
+    "- title（繁體中文短題）與 intro（一句緊扣起聽與收束重點的聆聽線索）須嚴格貼合該段實際口述與講者用語，嚴禁超出原話、引入未提及概念，或把留待後段才展開的內容寫成主標題。"
 )
 
 
 def extract_entries(spec, graph, audio, verses, client, *, feedback=None, previous_unit=None):
-    """Generate a blind candidate, or a bounded revision when minor review feedback is supplied."""
+    """Generate a blind candidate, or a bounded revision when review feedback is supplied."""
     from backend.pipeline.chapter_slide_claims import digest
 
     packet = study_packet(spec, graph, audio, verses, previous_unit=previous_unit)
@@ -209,11 +230,14 @@ def extract_entries(spec, graph, audio, verses, client, *, feedback=None, previo
     else:
         prompt = (
             EXTRACT_PROMPT + "\n"
-            "以下是初稿候選與獨立複核指出的局部微調意見（minor）。"
-            "只針對列出的意見修正對應入口的起訖邊界、經節或導讀措辭，保留其餘已合格入口，"
-            "並確保輸出仍嚴格滿足單一 source、節點在 positions 內及所有原話規則。"
+            "以下是初稿候選與獨立複核指出的修訂意見（置於 JSON 最前端的 revision_feedback，包含 major_issues 與 minor_issues）。"
+            "嚴禁原封不動照抄 previous_entries；請逐項對照原句與經文確實修正所有指出的問題（包括補回遺漏段落、移除不符收錄條件的入口、"
+            "合併過度切分的論證、修正經節與起訖邊界，或於全段確無目標章實質釋經時回傳空陣列 []；"
+            "補回獨立專題段落（新經文或新子題）時應另立獨立延伸入口，勿將不同經文或主題硬併入相鄰入口成超長段；"
+            "但若遺漏的是同一入口的例證與回扣收束，應直接延展原入口的 positions[1]，不可把例證單獨切成新入口），"
+            "保留其餘已合格入口，並確保輸出嚴格滿足單一 source、節點在 positions 內及所有原話規則。"
         )
-        payload = {**packet, "revision_feedback": feedback}
+        payload = {"revision_feedback": feedback, **packet}
     answer = client.generate_json(prompt, json.dumps(payload, ensure_ascii=False), Candidates.model_json_schema())
     rows = Candidates.model_validate(answer).model_dump()["entries"]
     # Preserve the recorded reply. Only identical rows may collapse, never ID conflicts.
@@ -296,14 +320,18 @@ def compile_passage(selection, graph, audio, verses, *, candidate=False):
             raise ValueError('invalid source sentence range')
         if not row['nodes'] or set(row['nodes']) - graph['nodes'].keys():
             raise ValueError('missing argument node')
-        if any(not any(first <= p <= last for p in graph['nodes'][node].get('at', [])) for node in row['nodes']):
-            raise ValueError('cited node outside selected sentences')
+        bad_nodes = [
+            node for node in row['nodes']
+            if not any(first <= p <= last for p in graph['nodes'][node].get('at', []))
+        ]
+        if bad_nodes:
+            raise ValueError(f"cited node outside selected sentences ({row['id']} p=[{first},{last}]: {bad_nodes})")
         source = sentences[first-1]['source_id']
         if any(s['source_id'] != source for s in sentences[first-1:last]):
-            raise ValueError('entry spans multiple recordings')
+            raise ValueError(f"entry spans multiple recordings ({row['id']} p=[{first},{last}])")
         start_verse, end_verse = row['verses']
         if not selection['first_verse'] <= start_verse <= end_verse <= selection['last_verse']:
-            raise ValueError('verse outside passage')
+            raise ValueError(f"verse outside passage ({row['id']} v=[{start_verse},{end_verse}])")
         if row['id'] in prior_ids or (row.get('extension_of') and row['extension_of'] not in prior_ids):
             raise ValueError('duplicate entry or missing parent')
         section = sections.get(row['section'])
@@ -327,7 +355,7 @@ def compile_passage(selection, graph, audio, verses, *, candidate=False):
                     line = boundary(sentences, position, recording['transcript'], edge='inside')
                 except ValueError:
                     return False
-                return any(lo <= line['at'] < line['end'] <= hi for lo, hi in segments)
+                return any(lo <= line['at'] <= line['end'] <= hi for lo, hi in segments)
 
             if any(not any(audible(p) for p in graph['nodes'][n]['at']) for n in row['nodes']):
                 raise ValueError('cited node has no verified sentence in the audible segments')

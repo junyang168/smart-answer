@@ -519,3 +519,397 @@ def test_reads_scripture_matches_unquoted_reading_after_spoken_reference_prefix(
         "rom-1-19-20",
         bible,
     )
+
+
+def test_bare_book_name_disambiguates_parallel_verses_on_same_slide():
+    """Romans 4 U07 S0761: 「你看民數記一樣，耶和華不輕易發怒…」 must switch from exo-34-6-7 to num-14-18."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide, bare_book_slugs
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    known = {"exo-34-6-7", "num-14-18"}
+    assert bare_book_slugs("你看民數記一樣，耶和華不輕易發怒", known) == {"num-14-18"}
+    source = {
+        "S0732": "耶和華耶和華是有憐憫有恩典的神，不輕易發怒，並有豐盛的慈愛和誠實，為千萬人存留慈愛，赦免罪孽過犯和罪惡。",
+        "S0761": "你看民數記一樣，耶和華不輕易發怒，並有豐盛的慈愛，赦免罪孽和過犯，萬不以有罪的為無罪，必追討他們的罪，自父及子直到三四代。",
+    }
+    placements, problems = _readings_for_slide({"title": "神公義與憐憫"}, source, known, set(), Bible(), ask=None)
+    assert not problems
+    assert ("S0732", "exo-34-6-7") in placements
+    assert ("S0761", "num-14-18") in placements
+    assert ("S0761", "exo-34-6-7") not in placements
+
+
+def test_reads_scripture_matches_core_verse_clause_after_spoken_quote_intro():
+    """Romans 7 U08 S0106: speaker slipped chapter/verse number but quoted core clause after 告訴我們說，."""
+    from backend.pipeline.chapter_slide_eval import Bible, reads_scripture
+
+    bible = Bible()
+    assert reads_scripture("羅馬第二章第六節告訴我們說，我們已經在罪上死了", "rom-6-2", bible)
+    assert not reads_scripture("羅馬第二章第六節告訴我們說，今天天氣很好", "rom-6-2", bible)
+
+
+def test_explicit_chapter_verse_not_widened_by_bare_book_slugs():
+    """Romans 11 U08 S0126/S0128/S0139: naming 出埃及記七章22節 must NOT pull in exo-8-19/exo-7-13."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    known = {"exo-7-13", "exo-7-22", "exo-8-19", "exo-10-20", "exo-11-10"}
+    source = {
+        "S0125": "你看七章13節，法老心裏剛硬，不肯聽從摩西、亞倫，正如耶和華所說的。",
+        "S0126": "然後呢出埃及記七章22節，法老心剛硬不聽摩西亞倫，正如耶和華所說的。",
+        "S0128": "出埃及記八章19節，法老心剛硬不肯聽摩西、亞倫，正如耶和華所說的。",
+        "S0137": "第10章20節，但耶和華使法老心剛硬不容以色列人去。",
+        "S0139": "出埃及記11章第10節，耶和華使法老心剛硬不容許以色列人",
+    }
+    placements, problems = _readings_for_slide({"title": "法老心硬的先後"}, source, known, set(), Bible(), ask=None)
+    assert not problems
+    assert ("S0126", "exo-7-22") in placements
+    assert ("S0126", "exo-8-19") not in placements
+    assert ("S0128", "exo-8-19") in placements
+    assert ("S0128", "exo-7-13") not in placements
+    assert ("S0128", "exo-7-22") not in placements
+    assert ("S0139", "exo-11-10") in placements
+    assert ("S0139", "exo-10-20") not in placements
+
+
+def test_grammar_words_and_editorial_greek_glosses_in_fidelity_check():
+    """Dallas Romans 6 U08: 文法/語法 in slide point satisfies grammar check, and editorial parenthetical Greek glosses in verse quote do not false-trigger."""
+    from backend.pipeline import chapter_slide_eval
+
+    slides = [
+        {
+            "first": "S0001", "last": "S0001", "title": "不可虧欠並非禁止借貸",
+            "points": [{"sentence": "S0001", "text": "不可虧欠人並非禁止貸款經營事業。"}],
+            "scriptures": [{"sentence": "S0001", "slug": "rom-13-8"}],
+        },
+        {
+            "first": "S0002", "last": "S0002", "title": "相愛之債與兩種讀法",
+            "points": [{"sentence": "S0002", "text": "兩讀法文法皆通，卻不能並存；不能單憑文法，須按脈絡抉擇。"}],
+            "scriptures": [],
+        },
+    ]
+    lines = [
+        {"id": "U001", "start": 0.0, "end": 10.0, "text": "羅13:8 『凡事都不可虧欠人（Μηδενὶ μηδὲν ὀφείλετε），惟有彼此相愛要常以為虧欠 （εἰ μὴ τὸ ἀλλήλους ἀγαπᾶν）。』"},
+        {"id": "U002", "start": 10.0, "end": 20.0, "text": "希臘原文：ὁ γὰρ ἀγαπῶν τὸν ἕτερον νόμον πεπλήρωκεν ，這句話有兩個可能。"},
+    ]
+    result = chapter_slide_eval.evaluate(slides, lines, candidates=["rom-13-1-14"])
+    assert not any("他在講原文或文法" in p for p in result["problems"])
+
+
+def test_parallel_gospel_reading_does_not_flip_back_to_lower_overlap_active_verse():
+    """Ruxin Romans 8 U18 S0154: full reading of Mark 5:22-23 after Matthew 9:18 must match mrk-5-22-23, not stay hijacked by mat-9-18."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    known = {"mat-9-18", "mrk-5-22-23"}
+    source = {
+        "S0141": "耶穌說這話的時候，有一個管會堂的來拜他說，我女兒剛纔死了，求你去按手在他身上，他就必活了。",
+        "S0151": "馬可說什麼？",
+        "S0154": "有一個管會堂的名叫睚魯來見耶穌，就俯伏在他腳前，再三的求他說，我的小女兒快要死了，求你去按手在她身上，使她痊癒得以活了。",
+    }
+    placements, problems = _readings_for_slide({"title": "福音書對照"}, source, known, set(), Bible(), ask=None)
+    assert not problems
+    assert ("S0141", "mat-9-18") in placements
+    assert ("S0154", "mrk-5-22-23") in placements
+    assert ("S0154", "mat-9-18") not in placements
+
+
+def test_piecemeal_clause_by_clause_reading_places_wanted_verse_at_first_clause():
+    """Ruxin Romans 8 U18 S0492-S0502: expounding John 5:24 clause by clause with Greek notes places jhn-5-24 at S0492."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0490": "還重要，這還沒有，再講下面講清楚一點怎麼樣？",
+        "S0492": "阿門阿門我告訴你們，不是我是阿門阿門，耶穌說阿門是什麼？",
+        "S0494": "那繼續聽我話的人，又是現在分詞。",
+        "S0498": "所以 ἀκούω 應該翻成聽從。",
+        "S0502": "那繼續信纔有來生就有永生，今天就有了。",
+    }
+    # Simulate Jev returning no single-sentence "start"
+    placements, problems = _readings_for_slide(
+        {"title": "持續信從與得救"}, source, {"jhn-5-24"}, set(), Bible(), ask=lambda *a, **kw: {}
+    )
+    assert not problems
+    assert ("S0492", "jhn-5-24") in placements
+
+
+def test_greek_transliteration_in_point_satisfies_original_term_check():
+    """Dallas Romans 3 U05 S0028/S0036: writing 'sarx' in a point satisfies the Greek term check for 'σάρξ'."""
+    from backend.pipeline import chapter_slide_eval
+
+    slides_ok = [
+        {
+            "first": "S0001", "last": "S0001", "title": "七章的展開與摘要",
+            "points": [{"sentence": "S0001", "text": "七章5–6節先談屬 sarx 的處境。"}],
+            "scriptures": [],
+        },
+    ]
+    slides_missing = [
+        {
+            "first": "S0001", "last": "S0001", "title": "七章的展開與摘要",
+            "points": [{"sentence": "S0001", "text": "七章5–6節先談這個處境（unrelated English word）。"}],
+            "scriptures": [],
+        },
+    ]
+    lines = [
+        {"id": "U001", "start": 0.0, "end": 10.0, "text": "你看七章五節到六節，談到屬「σάρξ, sarx」的情況。"},
+    ]
+    res_ok = chapter_slide_eval.evaluate(slides_ok, lines, candidates=["rom-7-1-25"])
+    assert not any("他在講原文或文法" in p for p in res_ok["problems"])
+
+    res_missing = chapter_slide_eval.evaluate(slides_missing, lines, candidates=["rom-7-1-25"])
+    assert any("他在講原文或文法" in p for p in res_missing["problems"])
+
+
+def test_piecemeal_fallback_anchors_at_explicit_citation_and_skips_earlier_verse():
+    """Dallas Romans 3 U09: rom-8-13 cited in compact form '在羅8:12-13命令' at S0051 must not be hijacked by S0008."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0001": "各位看，羅馬書第八章強調：耶穌完成救贖的工作後，聖靈帶來義和生命。",
+        "S0008": "因此，保羅在第八章第十節跟十一節必須來說明：『雖然你們的身體因罪而死，聖靈因義帶來生命。』",
+        "S0009": "這位聖靈將來要使你們必死的身體又活過來。",
+        "S0051": "所以保羅在羅8:12-13命令基督徒靠聖靈治死身體（σώμα, physical body）的惡行。",
+    }
+    placements, problems = _readings_for_slide(
+        {"title": "聖靈賜生命"}, source, {"rom-8-10-11", "rom-8-13"}, set(), Bible(), ask=lambda *a, **kw: {}
+    )
+    assert not problems
+    assert ("S0051", "rom-8-13") in placements
+    assert ("S0008", "rom-8-13") not in placements
+
+
+def test_grammar_words_includes_shishi_tense_term():
+    """Dallas Romans 3 U14 S0125: 過去時式 satisfies the original-term/grammar check."""
+    from backend.pipeline import chapter_slide_eval
+
+    slides = [{
+        "first": "S0001", "last": "S0001", "title": "過去時式與過去經驗",
+        "points": [{"sentence": "S0001", "text": "七章五至十三節使用過去時式，代表過去經驗。"}],
+        "scriptures": [],
+    }]
+    lines = [{"id": "U001", "start": 0.0, "end": 10.0, "text": "這裡原文的動詞是用過去時態。"}]
+    res = chapter_slide_eval.evaluate(slides, lines, candidates=["rom-7-1-25"])
+    assert not any("他在講原文或文法" in p for p in res["problems"])
+
+
+def test_reads_scripture_ignores_embedded_parenthetical_gloss():
+    """Dallas Romans 4 U13 S0041: editorial Greek gloss inside verse quote must not break reads_scripture."""
+    from backend.pipeline.chapter_slide_eval import Bible, reads_scripture
+
+    text = "提前2:4 神願意萬人(πάντας ἀνθρώπους 所有的人)得救，明白真道。"
+    assert reads_scripture(text, "1ti-2-4", Bible()) is True
+
+
+def test_reads_scripture_normalizes_deity_pronouns():
+    """Dallas Romans 5 U04 S0009: 祂/祢 in edited transcripts matches 他/你 in CUV."""
+    from backend.pipeline.chapter_slide_eval import Bible, reads_scripture
+
+    text = "十四到十五節：然而人未曾信祂，怎麼能求祂呢？"
+    assert reads_scripture(text, "rom-10-14-15", Bible()) is True
+
+
+def test_piecemeal_fallback_trims_leading_subset_mentions():
+    """Dallas Romans 5 U04 S0034-S0039: earlier '以色列人' mentions must not hijack Rom 10:21 from S0039."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0034": "好，你看以色列人因為缺少信、不信，所以沒有得救。",
+        "S0035": "以色列人不能硬辯說他們不知道，神把救恩計划啟示在舊約聖經裡面。",
+        "S0039": "以色列人雖是悖逆頂嘴的百姓，神卻仍整天伸手招呼他們。",
+    }
+    placements, problems = _readings_for_slide(
+        {"title": "福音條件已成就"}, source, {"rom-10-21"}, set(), Bible(), ask=lambda *a, **kw: {}
+    )
+    assert not problems
+    assert ("S0039", "rom-10-21") in placements
+    assert ("S0034", "rom-10-21") not in placements
+
+
+def test_explicit_co_cited_verse_not_blocked_by_other_match_on_same_sentence():
+    """Dallas Romans 5 U14 S0025: matching mrk-16-16 on S0025 must not suppress explicitly cited 1ti-2-4."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0019": "保羅所說的『以色列人雖多如海沙，得救的不過是剩下的餘數』（羅9:27），正說明多數以色列人因不信而未能承受救恩。",
+        "S0025": "聖經明確指出『神願萬人得救』（提前2:4），但同時要求『信而受洗的必然得救』（可16:16），這兩者並行不悖。",
+    }
+    asked_keys = []
+
+    def fake_ask(state, questions, *args, **kwargs):
+        asked_keys.extend(questions.keys())
+        return {}
+
+    placements, problems = _readings_for_slide(
+        {"title": "揀選與信心"}, source, {"rom-9-27", "1ti-2-4", "mrk-16-16"}, set(), Bible(), ask=fake_ask
+    )
+    assert not problems
+    assert "1ti-2-4:S0025" in asked_keys
+    assert ("S0025", "mrk-16-16") in placements
+    assert ("S0025", "1ti-2-4") in placements
+
+
+def test_stale_active_chapter_bare_verse_does_not_wipe_verbatim_match():
+    """Dallas Romans 6 U07 S0302-S0303: stale ch.12 active bare verse must not wipe out verbatim rom-13-8."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0296": "羅馬書十二章第九節到二十一節就是談到政府的作用的前文，羅 12:9-21 『愛人不可虛假，惡要厭惡，善要親近。",
+        "S0298": "你的仇敵若餓了，就給他吃；若渴了，就給他喝。",
+        "S0302": "到了十三章第一節到七節，講到政府的作用。",
+        "S0303": "然而到了第八節到第十節，政府的功用下面一段聖經又回歸到愛的教導，『凡事都不可虧欠人，唯有彼此相愛，要常以為虧欠。",
+        "S0305": "愛是不加害於人的，所以愛就完全了律法。』",
+    }
+    placements, problems = _readings_for_slide(
+        {"title": "在愛的環境中互動"},
+        source,
+        {"rom-12-9-10", "rom-12-20-21", "rom-13-8", "rom-13-10"},
+        set(),
+        Bible(),
+        ask=lambda *a, **kw: {},
+    )
+    assert not problems
+    assert ("S0303", "rom-13-8") in placements
+    assert ("S0305", "rom-13-10") in placements
+
+
+def test_piecemeal_fallback_trims_incidental_two_bigram_noise_before_strong_quote():
+    """Dallas Romans 6 U05 S0051-S0056: incidental '也沒有' at S0051 must not hijack isa-53-9 from S0056."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0051": "聖經也沒有叫我們隨便接受，聖經也說你們要查考證據，你們說是神差你來，證據在哪裡？",
+        "S0056": "又比如說耶穌他沒有犯罪，原本仇敵想要使耶穌死後與惡人同埋，可是以賽亞書五十三章講，耶穌根本沒有犯罪，口中沒有詭詐之言，結果他死的時候沒有與惡人同葬。",
+    }
+    placements, problems = _readings_for_slide(
+        {"title": "以賽亞預言"}, source, {"isa-53-9"}, set(), Bible(), ask=lambda *a, **kw: {}
+    )
+    assert not problems
+    assert ("S0056", "isa-53-9") in placements
+    assert ("S0051", "isa-53-9") not in placements
+
+
+def test_jev_questions_never_blocked_by_other_verse_match_or_bare_book():
+    """Simplification invariant: heuristic matches on a sentence must never hide it from JEV."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0001": "馬可福音說信而受洗的必然得救，同時也說神願意萬人得救。",
+    }
+    asked = []
+
+    def fake_ask(state, questions, *args, **kwargs):
+        asked.extend(questions.keys())
+        return {"1ti-2-4:S0001": "start"}
+
+    placements, problems = _readings_for_slide(
+        {"title": "並行經文"}, source, {"mrk-16-16", "1ti-2-4"}, set(), Bible(), ask=fake_ask
+    )
+    assert not problems
+    assert "1ti-2-4:S0001" in asked
+    assert ("S0001", "mrk-16-16") in placements
+    assert ("S0001", "1ti-2-4") in placements
+
+
+def test_point_timing_avoids_sentence_occupied_by_another_point_on_same_slide():
+    """1 Cor (3) U04 S0187: point 5 at S0198 must prefer unoccupied S0199 over S0197 owned by point 4."""
+    from backend.pipeline import chapter_slide_point_timing as pt
+
+    lines = [
+        {"id": "S0197", "start": 100.0, "text": "成聖跟不法是平行的，所以成聖就是狀態。"},
+        {"id": "S0198", "start": 106.19, "text": "好，你看明講神造我們本不是要我們沾污污穢。"},
+        {"id": "S0199", "start": 115.0, "text": "所以我們成了聖潔狀態。"},
+    ]
+    slides = [{
+        "first": "S0197",
+        "last": "S0199",
+        "title": "聖潔是狀態",
+        "points": [
+            {"sentence": "S0197", "text": "成聖與不法平行，所以成聖也是狀態"},
+            {"sentence": "S0198", "text": "帖前也把污穢與聖潔對照；污穢是狀態，聖潔也是"},
+        ],
+    }]
+
+    def fake_ask(state, questions, *args, **kwargs):
+        return {
+            "0:whole:S0197": "full",
+            "1:whole:S0197": "full",
+            "1:whole:S0198": "none",
+            "1:whole:S0199": "full",
+        }
+
+    results = pt.evaluate_points({"slides": slides, "source": lines}, fake_ask, model="test", max_bytes=100_000)
+    assert results[0]["expected_sentence"] == "S0197"
+    assert results[1]["expected_sentence"] == "S0199"
+    adjs = pt.timing_adjustments(slides, lines, results)
+    assert adjs == [{"slide": "S0197", "point": 1, "from": "S0198", "to": "S0199"}]
+
+
+def test_reads_scripture_normalizes_cuv_orthographic_variants():
+    """1 Cor (3) U10 S0032-S0033: modern 做 matches CUV 作 in 1co-9-19-21."""
+    from backend.pipeline.chapter_slide_eval import Bible, reads_scripture
+
+    assert reads_scripture("我甚至是自由的，沒有人轄制我，但我甘心做了眾人的僕人。", "1co-9-19-21", Bible()) is True
+    assert reads_scripture("為要得更多的人：像猶太人，我就做猶太人；為要得猶太人。", "1co-9-19-21", Bible()) is True
+
+
+def test_bare_chapter_verse_slugs_places_bookless_chapter_verse_in_single_book_slide():
+    """1 Cor (3) U06 S0008: '第12章第一節論到屬靈的' in a 1co-only slide anchors 1co-12-1 at S0008."""
+    from backend.pipeline.chapter_slide_scripture_timing import _readings_for_slide
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    source = {
+        "S0005": "論到你們信上所提的事。",
+        "S0007": "論到祭偶像之物。",
+        "S0008": "第12章第一節論到屬靈的。",
+    }
+    placements, problems = _readings_for_slide(
+        {"title": "論到三個主題"},
+        source,
+        {"1co-7-1", "1co-8-1", "1co-12-1"},
+        set(),
+        Bible(),
+        ask=lambda *a, **kw: {"1co-7-1:S0005": "start", "1co-8-1:S0007": "start"},
+    )
+    assert not problems
+    assert ("S0008", "1co-12-1") in placements
+
+
+def test_locate_readings_honors_explicit_writer_sentence_anchor():
+    """Architectural anti-deadlock fix: when writer supplies a valid `sentence` inside the slide,
+    locate_readings honors it directly without overwriting or silently dropping it."""
+    from backend.pipeline import chapter_slides
+    from backend.pipeline.chapter_slide_scripture_timing import locate_readings
+    from backend.pipeline.chapter_slide_eval import Bible
+
+    schema = chapter_slides.response_schema({
+        "scope": "subunit", "schema_version": "chapter-slide-outline-context.v1", "claims": [],
+    })
+    sc_item = schema["properties"]["slides"]["items"]["properties"]["scriptures"]["items"]
+    assert set(sc_item["required"]) == {"sentence", "ref"}
+    assert "sentence" in sc_item["properties"]
+
+    lines = [
+        {"id": "S0107", "text": "說了這話就睡了。"},
+        {"id": "S0108", "text": "掃羅也喜歡他被害，掃羅那時候還沒有悔改。"},
+        {"id": "S0110", "text": "為什麼寫這裡『喜悅』是什麼意思？"},
+    ]
+    raw = [{
+        "first": "S0107",
+        "title": "司提反殉道",
+        "scriptures": [{"ref": "使徒行傳 8:1", "sentence": "S0108"}],
+    }]
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("JEV should not be called when writer explicitly anchored the verse")
+
+    placed, problems = locate_readings(raw, lines, [], fail_if_called, bible=Bible())
+    assert problems == []
+    assert {"sentence": "S0108", "slug": "act-8-1"} in placed

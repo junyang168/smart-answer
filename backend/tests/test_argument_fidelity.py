@@ -64,7 +64,8 @@ def test_judge_refuses_an_answer_that_skips_a_record(tmp_path):
 
     class Skips(FakeClaude):
         def generate_json(self, system, user, schema):
-            return {'items': super().generate_json(system, user, schema)['items'][:1]}
+            items = super().generate_json(system, user, schema)['items']
+            return {'items': [x for x in items if x['job_id'] != 'DK-x-P01-ST01']}
     with pytest.raises(ValueError, match='unanswered'):
         af.judge(rows, tmp_path, Skips({'DK-x-CL0001': 'faithful', 'DK-x-P01-ST01': 'faithful'}))
 
@@ -227,3 +228,28 @@ def test_build_review_client_routes_gemini_claude_and_failover(monkeypatch):
 
     with pytest.raises(ValueError, match='Unsupported subscription review model'):
         af.build_review_client('gpt-6.1-sol')
+
+
+def test_judge_retries_missing_job_ids(tmp_path):
+    class FakeClient:
+        model = 'fake-model'
+        call_artifacts = None
+
+        def __init__(self):
+            self.calls = 0
+
+        def generate_json(self, prompt, user, schema, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return {'items': [{'job_id': 'C001', 'verdict': 'faithful', 'detail': 'ok'}]}
+            return {'items': [{'job_id': 'C002', 'verdict': 'faithful', 'detail': 'retried'}]}
+
+    rows = [
+        {'job_id': 'C001', 'kind': 'Claim', 'statement': 's1', 'his_words': 'w1', 'context': 'c1'},
+        {'job_id': 'C002', 'kind': 'Claim', 'statement': 's2', 'his_words': 'w2', 'context': 'c2'},
+    ]
+    client = FakeClient()
+    decided = af.judge(rows, tmp_path, client)
+    assert client.calls == 2
+    assert set(decided) == {'C001', 'C002'}
+    assert decided['C002']['detail'] == 'retried'

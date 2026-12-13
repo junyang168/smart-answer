@@ -158,6 +158,23 @@ def test_a_summary_over_branches_is_read_where_he_draws_it_together():
     assert bound[0]["writer_points"] == ["S0005", "S0007"]
 
 
+def test_two_slide_distant_argument_is_not_misclassified_as_branch_summary():
+    """1 Cor (2) U04 argument-8: premises on one distant slide (S0001) + conclusion on S0007
+    must keep S0001 in source_slides even when two unrelated branch_starts sit between them."""
+    from backend.pipeline import chapter_slide_arguments as A
+
+    source = [{"id": f"S{i:04d}", "text": f"句{i}。"} for i in range(1, 9)]
+    slides = [{"first": f"S{i:04d}", "last": f"S{i + 1:04d}", "title": "t",
+               "points": [{"sentence": f"S{i:04d}", "text": "p"}]} for i in (1, 3, 5, 7)]
+    context = {"claims": [], "argument_cases": [
+        {"kind": "branch_start", "source_text": "句3。"}, {"kind": "branch_start", "source_text": "句5。"}],
+        A.PLAN_KEY: [{"conclusion": "c", "conclusion_sentence": "S0008", "inference": "i", "reason": "r",
+                      "source_sentences": ["S0001", "S0002", "S0008"]}]}
+    [route] = A.review_requirements(context, source, slides)
+    assert not route.get("summarizes_branches")
+    assert set(route["source_slides"].values()) == {"S0001", "S0007"}
+
+
 def test_a_unit_argument_may_spread_over_distant_slides():
     """U11: five slides of Aramaic evidence before the conclusion are one argument."""
     from backend.pipeline import chapter_slide_arguments as A
@@ -288,6 +305,32 @@ def test_compile_recording_clamps_small_asr_boundary_overlap():
     assert selection["pieces"][1]["start"] == 110.0
     assert selection["pieces"][1]["end"] == 120.0
 
+    # 7s overlap (e.g. Dallas Romans 6 S 200719/S0017: 1417..1516 after 1259..1424) is clamped when end > prev_end.
+    proj_7s = project_script([
+        {"index": 1, "start_time": 1259.0, "end_time": 1424.0, "text": "第一段十個字。"},
+        {"index": 2, "start_time": 1417.0, "end_time": 1516.0, "text": "第二段十個字。"},
+    ])
+    sel_7s, _ = _compile_recording(rows, proj_7s, "L1", "rom-13-1-14", "U01", "T", "sha", ["13:1-7"])
+    assert sel_7s["pieces"][1]["start"] == 1424.0
+    assert sel_7s["pieces"][1]["end"] == 1516.0
+
+    # Up to 60s ASR boundary start jitter (e.g. Dallas Romans 1 2019-3-17 挽回祭/S0031: 1209..1299 after 1211.1..1255.4) is clamped when end > prev_end.
+    proj_46s = project_script([
+        {"index": 1, "start_time": 1211.1, "end_time": 1255.4, "text": "第一段十個字。"},
+        {"index": 2, "start_time": 1209.0, "end_time": 1299.0, "text": "第二段十個字。"},
+    ])
+    sel_46s, _ = _compile_recording(rows, proj_46s, "L1", "rom-3-1-31", "U01", "T", "sha", ["3:25-26"])
+    assert sel_46s["pieces"][1]["start"] == 1255.4
+    assert sel_46s["pieces"][1]["end"] == 1299.0
+
+    # >60s overlap still fails closed.
+    proj_bad = project_script([
+        {"index": 1, "start_time": 100.0, "end_time": 200.0, "text": "第一段十個字。"},
+        {"index": 2, "start_time": 135.0, "end_time": 250.0, "text": "第二段十個字。"},
+    ])
+    with pytest.raises(ValueError, match="Overlapping source times"):
+        _compile_recording(rows, proj_bad, "L1", "rom-13-1-14", "U01", "T", "sha", ["13:1-7"])
+
 
 def test_context_survives_a_json_round_trip_for_a_resumed_run():
     """A resumed run compares the saved outline with a fresh compile; tuples would never match."""
@@ -347,19 +390,19 @@ def test_list_cases_skips_one_slide_across_recordings_or_over_80_sentences():
     cases = list_cases(argument, positions)
     assert not any(c["kind"] == "one_slide" for c in cases)
 
-    # Same recording, timestamps within 300s, listed=True, but >80 sentences apart: still must not force one_slide.
-    many = [{"source_id": "L1", "start": float(i), "end": float(i + 1), "text": f"句{i}"} for i in range(1, 95)]
-    pos_many = {i: f"S{i:04d}" for i in range(1, 95)}
+    # Same recording, timestamps within 300s, listed=True, but >50 sentences apart (Dallas 4 U14 C007: S0009..S0072): must not force one_slide.
+    many = [{"source_id": "L1", "start": float(i), "end": float(i + 1), "text": f"句{i}"} for i in range(1, 80)]
+    pos_many = {i: f"S{i:04d}" for i in range(1, 80)}
     arg_many = {
         "sentences": many,
         "nodes": {
-            "N17": {"kind": "claim", "at": [1]},
-            "N18": {"kind": "evidence", "at": [1]},
-            "N52": {"kind": "evidence", "at": [90]},
+            "C007": {"kind": "claim", "at": [9]},
+            "N18": {"kind": "evidence", "at": [9]},
+            "N52": {"kind": "evidence", "at": [72]},
         },
         "edges": [
-            {"from_id": "N18", "to_id": "N17", "relation": "illustrates", "at": [1]},
-            {"from_id": "N52", "to_id": "N17", "relation": "illustrates", "at": [90]},
+            {"from_id": "N18", "to_id": "C007", "relation": "illustrates", "at": [9]},
+            {"from_id": "N52", "to_id": "C007", "relation": "illustrates", "at": [72]},
         ],
     }
     assert not any(c["kind"] == "one_slide" for c in list_cases(arg_many, pos_many))

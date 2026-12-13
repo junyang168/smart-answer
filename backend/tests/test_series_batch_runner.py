@@ -323,12 +323,12 @@ def test_fidelity_context_window_centers_on_target_paragraph_for_long_lectures()
     assert target_followup in ctx
     assert len(ctx) <= fid.MAX_WORDS + 4  # +4 for optional leading/trailing ……
 
-    # Also verify anti-neutral-question, audience attribution, and structural bridge rules are present
+    # Also verify anti-neutral-question, audience attribution, and generalized structural bridge rules are present
     assert '禁止建為 kind="question"' in cua.SPEAKER_RULE
     assert "聽眾提問／質疑" in cua.SPEAKER_RULE
-    assert "凡教授先宣告多点框架" in cua.GRAPH_PROMPT
+    assert "多点框架" in cua.GRAPH_PROMPT
     assert "严肃规范性警告" in cua.GRAPH_PROMPT
-    assert "因为……所以……" in cua.GRAPH_PROMPT
+    assert "连续因果推论链" in cua.GRAPH_PROMPT
 
 
 def test_agy_subscription_client_supports_png_attachments_via_add_dir(

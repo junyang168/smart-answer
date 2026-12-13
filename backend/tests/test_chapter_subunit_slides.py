@@ -265,7 +265,18 @@ def test_subunit_writer_only_supplies_content_evidence_and_reference():
         "scope": "subunit", "schema_version": "chapter-slide-outline-context.v1", "claims": [],
     })
     shapes = schema["properties"]["slides"]["items"]["properties"]
-    assert shapes["scriptures"]["items"]["required"] == ["ref"]
+    assert set(shapes["scriptures"]["items"]["required"]) == {"sentence", "ref"}
+    # OpenAI/Codex strict JSON schema invariant: every object's `required` must match `properties`.
+    def _assert_strict_schema(node):
+        if isinstance(node, dict):
+            if node.get("type") == "object" and "properties" in node:
+                assert set(node.get("required", [])) == set(node["properties"].keys())
+            for val in node.values():
+                _assert_strict_schema(val)
+        elif isinstance(node, list):
+            for item in node:
+                _assert_strict_schema(item)
+    _assert_strict_schema(schema)
     for key in ("points", "inline_notes"):
         assert "evidence_sentence" in shapes[key]["items"]["required"]
         assert "sentence" not in shapes[key]["items"]["properties"]

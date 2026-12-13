@@ -142,7 +142,7 @@ def test_backfill_and_empty_result_never_expose_a_fake_entry(release_case, appro
     if approved:
         assert checked[0]["entries"] == [] and len(checked[0]["text"]) == 34
     assert study.state(data, release)["status"] == expected
-    assert [len(m.calls) for m in models] == [1, 1]
+    assert [len(m.calls) for m in models] == ([1, 1] if approved else [2, 2])
     row = listening.catalog(data)["series"]["U19"]
     assert ("study" in row) is approved
     assert ("study_receipt" in row) is approved
@@ -317,25 +317,39 @@ class SequenceModel:
         return self.answers.pop(0)
 
 
-def test_major_finding_stops_without_revision(release_case, monkeypatch):
+@pytest.mark.parametrize("second_approved", [True, False])
+def test_major_finding_gets_single_bounded_revision(release_case, monkeypatch, second_approved):
     data, versions, _ = release_case
     entry = {"id": "topic", "title": "一題", "intro": "", "verses": [13, 13],
              "nodes": ["C1"], "positions": [1, 1], "section": "mat-19-1-30-series-U18", "extension_of": ""}
-    gen = SequenceModel("gpt", [{"entries": [entry]}])
-    rev = SequenceModel("neon", [{
-        "approved": False,
-        "findings": [
-            {"severity": "minor", "detail": "邊界微調"},
-            {"severity": "major", "detail": "掛錯經節"},
-        ],
-        "issues": [],
-    }])
+    revised = {**entry, "title": "修正後標題"}
+    gen = SequenceModel("gpt", [{"entries": [entry]}, {"entries": [revised]}])
+    rev = SequenceModel("neon", [
+        {
+            "approved": False,
+            "findings": [
+                {"severity": "minor", "detail": "邊界微調"},
+                {"severity": "major", "detail": "掛錯經節"},
+            ],
+            "issues": [],
+        },
+        {
+            "approved": second_approved,
+            "findings": [] if second_approved else [{"severity": "major", "detail": "仍掛錯經節"}],
+            "issues": [],
+        },
+    ])
     monkeypatch.setattr(study, "wake", lambda path: study.run(path, clients=(gen, rev), verify=lambda *_: None))
     listening.publish_request(data, request(versions, "U18"), apply=True)
     release = study.StudyRelease("series", "U18", versions["U18"])
-    assert study.state(data, release)["status"] == "review_required"
-    assert "掛錯經節" in study.state(data, release)["detail"]
-    assert [len(gen.calls), len(rev.calls)] == [1, 1]
+    assert [len(gen.calls), len(rev.calls)] == [2, 2]
+    assert gen.calls[1]["revision_feedback"]["major_issues"] == ["掛錯經節"]
+    assert gen.calls[1]["revision_feedback"]["minor_issues"] == ["邊界微調"]
+    if second_approved:
+        assert study.state(data, release)["status"] == "published"
+    else:
+        assert study.state(data, release)["status"] == "review_required"
+        assert "仍掛錯經節" in study.state(data, release)["detail"]
 
 
 @pytest.mark.parametrize("second_approved", [True, False])
@@ -344,17 +358,18 @@ def test_minor_only_finding_gets_single_bounded_revision(release_case, monkeypat
     entry = {"id": "topic", "title": "一題", "intro": "", "verses": [13, 13],
              "nodes": ["C1"], "positions": [1, 1], "section": "mat-19-1-30-series-U18", "extension_of": ""}
     revised = {**entry, "title": "修正後標題"}
-    gen = SequenceModel("gpt", [{"entries": [entry]}, {"entries": [revised]}])
+    revised2 = {**entry, "title": "再修正標題"}
+    gen = SequenceModel("gpt", [{"entries": [entry]}, {"entries": [revised]}] + ([] if second_approved else [{"entries": [revised2]}]))
     rev = SequenceModel("neon", [
         {"approved": False, "findings": [{"severity": "minor", "detail": "標題局部微調"}], "issues": []},
         {"approved": second_approved,
          "findings": [] if second_approved else [{"severity": "minor", "detail": "仍需微調"}],
          "issues": []},
-    ])
+    ] + ([] if second_approved else [{"approved": False, "findings": [{"severity": "minor", "detail": "仍未通過"}], "issues": []}]))
     monkeypatch.setattr(study, "wake", lambda path: study.run(path, clients=(gen, rev), verify=lambda *_: None))
     listening.publish_request(data, request(versions, "U18"), apply=True)
     release = study.StudyRelease("series", "U18", versions["U18"])
-    assert [len(gen.calls), len(rev.calls)] == [2, 2]
+    assert [len(gen.calls), len(rev.calls)] == ([2, 2] if second_approved else [3, 3])
     assert gen.calls[1]["revision_feedback"]["minor_issues"] == ["標題局部微調"]
     if second_approved:
         assert study.state(data, release)["status"] == "published"
@@ -682,3 +697,171 @@ def test_romans_ruxin_render_preserves_audio_source_and_check_public_uses_releas
     study.run(data)
     assert study.state(data, release)["status"] == "published"
     assert ("/api/public/original-audio/rom-1-1-32", {"source": "Ruxin"}) in requested_params
+
+
+def test_completed_preview_series_stages_study_before_human_publish(tmp_path, monkeypatch):
+    data = tmp_path / "web/data"
+    sdir = data / "unit_argument_series/ruxin-rom-staged"
+    sdir.mkdir(parents=True)
+    (sdir / "segmentation.json").write_text(json.dumps({
+        "series": "Ruxin 羅馬書預覽",
+        "sources": [{"lecture": "L1", "source_id": "rom-lec-1"}],
+        "units": [{"unit_id": "U01", "passage": "羅1:16-17", "ranges": ["L1-S1"]}],
+    }))
+    root = listening.preview_root(data)
+    root.mkdir()
+    text = "福音本是神的大能"
+    obj = {
+        "sub_unit": "U01", "title": "福音與神的義", "source": "Ruxin",
+        "chapter": "rom-1-1-32", "files": {"semantic-eval": "sha"},
+        "playback": {"selection_preview": True, "sections": [{"sermons": [{
+            "source_id": "rom-lec-1", "transcript_id": "rom-lec-1", "media_url": "/audio/rom1.mp3",
+            "slides": [{"at": 2, "title": text}], "stretches": [{"start": 2, "end": 10}],
+            "transcript": [{"at": 2, "end": 10, "text": text}],
+        }]}]},
+    }
+    version = listening.digest(obj)
+    (root / (version + ".json")).write_text(json.dumps({**obj, "version": version}))
+
+    orch_dir = sdir / "slides-orchestrator"
+    orch_dir.mkdir(parents=True)
+    (orch_dir / "queue.json").write_text(json.dumps({"series_id": "ruxin-rom-staged", "status": "completed"}))
+    (orch_dir / "state.json").write_text(json.dumps({
+        "units": {"U01": {"preview": {"version": version}}},
+    }))
+
+    graph = {
+        "change_set_id": "rev",
+        "sentences": [{"source_id": "rom-lec-1", "text": text, "sentence_id": "1"}],
+        "nodes": {"C1": {"at": [1]}},
+        "edges": [],
+    }
+    monkeypatch.setattr(listening, "reviewed_media", lambda *_: None)
+    monkeypatch.setattr(inputs, "chapter", lambda book, n: {str(i): f"羅1:{i}" for i in range(1, 33)})
+    monkeypatch.setattr(inputs, "_read_unit_from_db", lambda *_: graph)
+
+    gen = SavedModel("gpt", {"entries": [{
+        "id": "rom-1-16", "title": "福音為何是神的大能？", "intro": "聽講者解釋羅 1:16-17。",
+        "verses": [16, 17], "nodes": ["C1"], "positions": [1, 1],
+        "section": "rom-1-1-32-ruxin-rom-staged-U01", "extension_of": "",
+    }]})
+    rev = SavedModel("gemini", {"approved": True, "findings": [], "issues": []})
+
+    study.run(data, clients=(gen, rev), verify=lambda *_: None)
+
+    release = study.StudyRelease("ruxin-rom-staged", "U01", version)
+    assert study.state(data, release)["status"] == "staged"
+    assert inputs.study_path(data, "ruxin-rom-staged", version).is_file()
+    assert listening.catalog(data) == {}  # never auto-publishes to public catalog
+
+    # Human publish later promotes listening + pre-staged study in one atomic switch.
+    inv = listening.inventory(data)
+    assert inv[0]["units"][0]["choices"][0]["study_ready"] is True
+    assert listening.promote(data, "ruxin-rom-staged", {"U01": version}, whole=True, previous={}, apply=True) == 1
+    assert "study" in listening.catalog(data)["ruxin-rom-staged"]["U01"]
+
+
+def test_inputs_fingerprint_ignores_graph_edge_order():
+    from backend.pipeline.scripture_study_automatic import _inputs_fingerprint
+
+    edge_a = {"from_id": "C01", "to_id": "C02", "relation": "supports", "reason": "r1", "at": [1, 2]}
+    edge_b = {"from_id": "C03", "to_id": "C04", "relation": "contrasts", "reason": "r2", "at": [5]}
+    base = {"snapshot": "v1", "scope": {"unit": "U02"}, "graph": {"nodes": [], "edges": [edge_a, edge_b]}, "audio": {}, "verses": {}}
+    reordered = {"snapshot": "v1", "scope": {"unit": "U02"}, "graph": {"nodes": [], "edges": [edge_b, edge_a]}, "audio": {}, "verses": {}}
+    assert _inputs_fingerprint(base) == _inputs_fingerprint(reordered)
+
+
+def test_series_study_status_summarizes_catalog_and_status(tmp_path):
+    from backend.pipeline import scripture_study_automatic as study
+
+    data = tmp_path / "data"
+    dest = study.preview_root(data) / "published"
+    dest.mkdir(parents=True, exist_ok=True)
+    series = "達拉斯聖道教會：羅馬書釋經（二）羅 5–6"
+    v1 = "a" * 64
+    v2 = "b" * 64
+    study.write_json(
+        dest / "catalog.json",
+        {
+            series: {
+                "U01": {"version": v1, "study": "s1"},
+                "U02": {"version": v2},
+            }
+        },
+    )
+    study.write_json(study.StudyRelease(series, "U01", v1).directory(data) / "status.json", {"status": "published"})
+    study.write_json(study.StudyRelease(series, "U02", v2).directory(data) / "status.json", {"status": "no_entries"})
+
+    summary = study.series_study_status(data, [series, "dallas-romans-2"], unit_count=2)
+    assert summary is not None
+    assert summary["status"] == "published"
+    assert summary["done_count"] == 2
+    assert summary["published_count"] == 1
+    assert summary["no_entries_count"] == 1
+
+    study.write_json(study.StudyRelease(series, "U02", v2).directory(data) / "status.json", {"status": "review_required"})
+    summary2 = study.series_study_status(data, [series], unit_count=2)
+    assert summary2["status"] == "needs_attention"
+    assert summary2["needs_attention_count"] == 1
+
+    study.write_json(study.StudyRelease(series, "U02", v2).directory(data) / "status.json", {"status": "call_unresolved"})
+    summary3 = study.series_study_status(data, [series], unit_count=2)
+    assert summary3["status"] == "needs_attention"
+    assert summary3["needs_attention_count"] == 1
+
+    study.write_json(study.StudyRelease(series, "U02", v2).directory(data) / "status.json", {"status": "retry_pending"})
+    summary4 = study.series_study_status(data, [series], unit_count=2)
+    assert summary4["status"] == "queued"
+    assert summary4["queued_count"] == 1
+
+    # Once a staged study has been promoted into published catalog.json (`study` key present),
+    # series_study_status must report "published" even if status.json still says "staged".
+    study.write_json(
+        dest / "catalog.json",
+        {
+            series: {
+                "U01": {"version": v1, "study": "s1"},
+                "U02": {"version": v2, "study": "s2"},
+            }
+        },
+    )
+    study.write_json(study.StudyRelease(series, "U01", v1).directory(data) / "status.json", {"status": "staged"})
+    study.write_json(study.StudyRelease(series, "U02", v2).directory(data) / "status.json", {"status": "staged_published"})
+    summary5 = study.series_study_status(data, [series], unit_count=2)
+    assert summary5["status"] == "published"
+    assert summary5["published_count"] == 2
+    assert summary5["staged_count"] == 0
+
+
+def test_compile_passage_error_triggers_single_self_repair(release_case, monkeypatch):
+    data, versions, _ = release_case
+    bad_entry = {"id": "topic", "title": "一題", "intro": "", "verses": [13, 99],
+                 "nodes": ["C1"], "positions": [1, 1], "section": "mat-19-1-30-series-U18", "extension_of": ""}
+    good_entry = {**bad_entry, "verses": [13, 13]}
+    gen = SequenceModel("gpt", [{"entries": [bad_entry]}, {"entries": [good_entry]}])
+    rev = SequenceModel("neon", [{"approved": True, "findings": [], "issues": []}])
+    monkeypatch.setattr(study, "wake", lambda path: study.run(path, clients=(gen, rev), verify=lambda *_: None))
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    release = study.StudyRelease("series", "U18", versions["U18"])
+    assert study.state(data, release)["status"] == "published"
+    assert [len(gen.calls), len(rev.calls)] == [2, 1]
+    assert "verse outside passage" in gen.calls[1]["revision_feedback"]["major_issues"][0]
+
+
+def test_minor_only_after_rev1_gets_final_rev2_polish(release_case, monkeypatch):
+    data, versions, _ = release_case
+    entry = {"id": "topic", "title": "一題", "intro": "", "verses": [13, 13],
+             "nodes": ["C1"], "positions": [1, 1], "section": "mat-19-1-30-series-U18", "extension_of": ""}
+    rev1 = {**entry, "title": "修訂一"}
+    rev2 = {**entry, "title": "修訂二"}
+    gen = SequenceModel("gpt", [{"entries": [entry]}, {"entries": [rev1]}, {"entries": [rev2]}])
+    rev = SequenceModel("neon", [
+        {"approved": False, "findings": [{"severity": "major", "detail": "主問題"}], "issues": []},
+        {"approved": False, "findings": [{"severity": "minor", "detail": "小微調"}], "issues": []},
+        {"approved": True, "findings": [], "issues": []},
+    ])
+    monkeypatch.setattr(study, "wake", lambda path: study.run(path, clients=(gen, rev), verify=lambda *_: None))
+    listening.publish_request(data, request(versions, "U18"), apply=True)
+    release = study.StudyRelease("series", "U18", versions["U18"])
+    assert study.state(data, release)["status"] == "published"
+    assert [len(gen.calls), len(rev.calls)] == [3, 3]

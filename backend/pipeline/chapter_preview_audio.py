@@ -1,6 +1,7 @@
 """Prepare recording-level edited audio before admitting a series slide preview."""
 import fcntl
 import json
+import logging
 import os
 import shutil
 import tempfile
@@ -9,6 +10,8 @@ from pathlib import Path
 from backend.pipeline import chapter_listening_cuts as cuts
 from backend.pipeline.chapter_subunit_publish import preview_root
 from backend.pipeline.chapter_slide_claims import digest
+
+LOG = logging.getLogger(__name__)
 
 
 PREVIEW_AUDIO_RECIPE = 2
@@ -71,12 +74,20 @@ def project(index, data):
             if title not in edits:
                 edits[title] = recording_edit(data, title)
             edit = edits[title]
-            if edit and any(
-                span["start"] < end and start < span["end"]
-                for decision in edit["decisions"] if decision["decision"] == "hold"
-                for start, end in [decision["interval"]] for span in row["stretches"]
-            ):
-                raise ValueError(f"{title}: unresolved audio boundaries")
+            if edit:
+                held = [
+                    decision["interval"]
+                    for decision in edit.get("decisions") or []
+                    if decision.get("decision") == "hold"
+                    and any(
+                        span["start"] < decision["interval"][1] and decision["interval"][0] < span["end"]
+                        for span in row["stretches"]
+                    )
+                ]
+                if held:
+                    # Owner decision (2026-12-09): safely keep unconfirmed hold boundaries uncut
+                    # rather than blocking series staging/publication. Confirmed `skip` cuts still apply.
+                    LOG.warning("%s: keeping %d held audio boundary interval(s) uncut: %s", title, len(held), held)
             if row.get("audio_revision"):
                 if not edit or row["media_url"] != "/web/video/" + str(edit["media"]):
                     raise ValueError(f"{title}: restage slides against the updated recording")

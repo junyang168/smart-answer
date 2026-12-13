@@ -24,8 +24,10 @@ from backend.pipeline.chapter_preview_publish import catalog, digest, preview_ro
 from backend.pipeline.chapter_slide_claims import RecordedClient
 from backend.pipeline.scripture_study_entries import compile_passage, extract_entries, study_packet
 from backend.pipeline.scripture_study_publish import preview_inputs, study_path, write_json
+from backend.pipeline.worker_release import active_release_handoff_target, worker_python_and_cwd
 
 LOG = logging.getLogger(__name__)
+REPO_ROOT = Path(__file__).resolve().parents[2]
 PUBLIC_URL = "https://dallas-hlc.org"
 REVIEW_PROMPT = """獨立核對候選查經入口。對照完整口述、經文、論證和原聲範圍。
 檢查是否漏掉完整釋經、誤併、過度切分、掛錯經節、欠缺起聽語境或收束、標題或導讀超出原話。
@@ -35,9 +37,10 @@ REVIEW_PROMPT = """獨立核對候選查經入口。對照完整口述、經文�
 每一項具體缺陷填入 findings（含 severity 與 detail，標明原句位置），issues 可留空：
 - major（須停下檢查系統或提示詞）：非釋經／例證／短暫旁引誤建入口、將旁引他章掛到目標章或大範圍掛錯經節、遺漏整段獨立釋經、導讀嚴重超出或扭曲原話、切掉核心論證前提導致聽眾完全聽不懂、或誤併大段無關內容。
 - minor（局部邊界微調，可給一次修正機會）：主解主題與經文方向正確，僅起聽或收束邊界差少許鋪墊句、相鄰過渡經節差一兩節、或標題導讀局部措辭需微調。
+注意：每個入口的 verses 固定為兩元素閉區間 [起節, 訖節]（絕非離散節號陣列如 [2, 14, 15, 16]）；若本段主解單節（如 14:2）並旁引相隔多節的同章他節作佐證，verses 應掛主解節（如 [2, 2]），不可要求填入超過兩個元素的陣列或跨越大量未講解經節。
 在合理連續譜內、不影響聽眾獨立聽懂與原話忠實度的細微偏好差異，不列為缺陷。
 只有完整候選能發布時，approved 為 true 且 findings、issues 皆為空。"""
-TERMINAL = {"published", "no_entries", "review_required", "source_changed"}
+TERMINAL = {"published", "no_entries", "review_required", "source_changed", "staged"}
 DEFAULT_SELECT_WORKERS = 2
 DEFAULT_REVIEW_WORKERS = 2
 DEFAULT_WORKERS = 2
@@ -77,23 +80,90 @@ def set_state(data, release, status, detail=""):
     write_json(release.directory(data) / "status.json", {"status": status, "detail": detail})
 
 
-def wake(data):
+def wake(data, *, active_release_file=None):
     """Signal after catalog commit. A failed signal leaves the work recorded."""
     root = preview_root(data)
+    python_exe, cwd = worker_python_and_cwd(
+        REPO_ROOT,
+        active_release_file=active_release_file,
+        data_dir=Path(data),
+    )
     try:
         with (root / "study-worker.log").open("ab") as log:
             subprocess.Popen(
-                [sys.executable, "-m", __name__, "--data", str(data)],
-                cwd=Path(__file__).resolve().parents[2], stdin=subprocess.DEVNULL,
+                [python_exe, "-m", "backend.pipeline.scripture_study_automatic", "--data", str(data), "--wait-on-quota"],
+                cwd=cwd, stdin=subprocess.DEVNULL,
                 stdout=log, stderr=log, start_new_session=True,
             )
     except OSError:
         LOG.exception("Study work remains queued after listening publication")
 
 
+def _staged_release_row(data, release):
+    """Return a synthetic row when `release` is the current staged preview of a completed series."""
+    sdir = Path(data) / "unit_argument_series" / release.series / "slides-orchestrator"
+    qpath = sdir / "queue.json"
+    spath = sdir / "state.json"
+    if not (qpath.is_file() and spath.is_file()):
+        return None
+    try:
+        if json.loads(qpath.read_text(encoding="utf-8")).get("status") != "completed":
+            return None
+        u_state = (json.loads(spath.read_text(encoding="utf-8")).get("units") or {}).get(release.unit) or {}
+    except (OSError, ValueError):
+        return None
+    preview = u_state.get("preview") or {}
+    if not isinstance(preview, dict) or preview.get("version") != release.version:
+        return None
+    if not (preview_root(data) / (release.version + ".json")).is_file():
+        return None
+    return {"version": release.version, "staged_only": True}
+
+
+def _staged_jobs(data, allowed_series=None):
+    """Discover staged units from series whose Stage 2 preview staging reached `completed`."""
+    base = Path(data) / "unit_argument_series"
+    if not base.is_dir():
+        return []
+    published = catalog(data)
+    out = []
+    for qpath in sorted(base.glob("*/slides-orchestrator/queue.json")):
+        series = qpath.parent.parent.name
+        if allowed_series is not None and series not in allowed_series:
+            continue
+        try:
+            if json.loads(qpath.read_text(encoding="utf-8")).get("status") != "completed":
+                continue
+            spath = qpath.with_name("state.json")
+            if not spath.is_file():
+                continue
+            units = json.loads(spath.read_text(encoding="utf-8")).get("units") or {}
+        except (OSError, ValueError):
+            continue
+        pub_series = published.get(series, {})
+        for unit, u_state in sorted(units.items()):
+            preview = (u_state or {}).get("preview") or {}
+            version = preview.get("version") if isinstance(preview, dict) else None
+            if not version or not re.fullmatch(r"[a-f0-9]{64}", str(version)):
+                continue
+            pub_row = pub_series.get(unit, {})
+            if pub_row.get("version") == version and (pub_row.get("study") or pub_row.get("study_prepare")):
+                continue
+            if study_path(data, series, version).is_file():
+                continue
+            if not (preview_root(data) / (version + ".json")).is_file():
+                continue
+            out.append(StudyRelease(series, unit, version))
+    return out
+
+
 def current(data, release):
     row = catalog(data).get(release.series, {}).get(release.unit, {})
-    return row if row.get("version") == release.version and row.get("study_prepare") else None
+    if row.get("version") == release.version and row.get("study_prepare"):
+        return row
+    if row.get("version") == release.version and row.get("study"):
+        return None
+    return _staged_release_row(data, release)
 
 
 def publish_study(data, release, compiled, receipt):
@@ -470,10 +540,29 @@ def _saved_request_model(directory: Path, subdir: str) -> str | None:
     return None
 
 
+def _inputs_fingerprint(frozen: dict) -> str:
+    graph = frozen.get("graph")
+    if isinstance(graph, dict) and isinstance(graph.get("edges"), list):
+        edges = sorted(
+            graph["edges"],
+            key=lambda e: (
+                e.get("from_id", ""),
+                e.get("to_id", ""),
+                e.get("relation", ""),
+                e.get("reason", ""),
+                tuple(e.get("at") or []),
+            ),
+        )
+        frozen = {**frozen, "graph": {**graph, "edges": edges}}
+    return digest(frozen)
+
+
 def _prepare_unit(data, release):
     directory = release.directory(data)
+    row = current(data, release)
+    is_published = not (row or {}).get("staged_only")
     try:
-        scope, graph, audio, verses = preview_inputs(data, release.series, release.version, published=True)
+        scope, graph, audio, verses = preview_inputs(data, release.series, release.version, published=is_published)
     except (ValueError, OSError, httpx.HTTPError) as exc:
         set_state(data, release, "waiting_source", str(exc))
         return None
@@ -487,9 +576,9 @@ def _prepare_unit(data, release):
         set_state(data, release, "waiting_source", "論證來源與聆聽快照無法逐錄音對齊")
         return None
     frozen = {"snapshot": release.version, "scope": scope, "graph": graph, "audio": audio, "verses": verses}
-    fingerprint = digest(frozen)
+    fingerprint = _inputs_fingerprint(frozen)
     frozen_path = directory / "inputs.json"
-    if frozen_path.is_file() and digest(json.loads(frozen_path.read_text())) != fingerprint:
+    if frozen_path.is_file() and _inputs_fingerprint(json.loads(frozen_path.read_text())) != fingerprint:
         set_state(data, release, "source_changed", "已保存的論證或來源版本已變更")
         return None
     if not frozen_path.exists():
@@ -515,7 +604,7 @@ def _prepare_unit(data, release):
 def _select_stage(data, prepared, generator, *, round_idx=0, feedback=None):
     if round_idx == 0:
         set_state(data, prepared.release, "preparing")
-    subdir = "selection" if round_idx == 0 else "selection-rev1"
+    subdir = "selection" if round_idx == 0 else f"selection-rev{round_idx}"
     try:
         selection = extract_entries(
             prepared.scope, prepared.graph, prepared.audio, prepared.verses,
@@ -523,10 +612,31 @@ def _select_stage(data, prepared, generator, *, round_idx=0, feedback=None):
             feedback=feedback,
             previous_unit=prepared.prev_unit,
         )
-        compiled = {**compile_passage(selection, prepared.graph, prepared.audio, prepared.verses), "text": prepared.verses}
     except ValueError as exc:
         set_state(data, prepared.release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
         return None
+    try:
+        compiled = {**compile_passage(selection, prepared.graph, prepared.audio, prepared.verses), "text": prepared.verses}
+    except ValueError as compile_exc:
+        if round_idx != 0:
+            set_state(data, prepared.release, "review_required", str(compile_exc))
+            return None
+        try:
+            repair_feedback = {
+                "previous_entries": selection["entries"],
+                "major_issues": [f"程式編譯檢核失敗（{compile_exc}）：請修正對應入口的節點、經節或起訖句號，使所有入口嚴格符合結構限制。"],
+                "minor_issues": [],
+            }
+            selection = extract_entries(
+                prepared.scope, prepared.graph, prepared.audio, prepared.verses,
+                RecordedClient(generator, prepared.directory / "selection-compile-fix", once=True),
+                feedback=repair_feedback,
+                previous_unit=prepared.prev_unit,
+            )
+            compiled = {**compile_passage(selection, prepared.graph, prepared.audio, prepared.verses), "text": prepared.verses}
+        except ValueError as exc:
+            set_state(data, prepared.release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
+            return None
     if current(data, prepared.release) is None:
         return None
     return selection, compiled
@@ -549,34 +659,42 @@ def _review_stage(
         "published_transcripts": prepared.published_transcripts,
         "candidate": compiled["entries"],
     }
-    prefix = "review" if round_idx == 0 else "review-rev1"
+    prefix = "review" if round_idx == 0 else f"review-rev{round_idx}"
     try:
         verdict = _run_review(reviewer, prepared.directory, review_input, prefix=prefix)
     except ValueError as exc:
         set_state(data, prepared.release, "call_unresolved" if "One-shot request" in str(exc) else "review_required", str(exc))
         return "done", None
     if not verdict.approved or verdict.findings or verdict.issues:
-        if round_idx == 0:
-            # Major issues stop immediately so we inspect system/prompt causes; minor-only issues get one revision.
-            minor_only = bool(verdict.findings) and all(f.severity == "minor" for f in verdict.findings)
-            if not minor_only:
-                set_state(data, prepared.release, "review_required", "；".join(verdict.issues) or "獨立核對未通過")
-                return "done", None
+        minor_only = bool(verdict.findings) and all(f.severity == "minor" for f in verdict.findings)
+        if round_idx == 0 or (round_idx == 1 and minor_only):
+            # Allow round-0 revision for major/minor findings, and one final minor-only
+            # polish round (rev2) if round-1 resolved all major issues.
             if current(data, prepared.release) is None:
                 return "done", None
+            major_issues = [f.detail for f in verdict.findings if f.severity == "major"]
+            minor_issues = [f.detail for f in verdict.findings if f.severity == "minor"]
+            if not major_issues and not minor_issues:
+                major_issues = list(verdict.issues)
             return "revise", {
-                "initial_verdict": verdict,
-                "feedback": {"previous_entries": selection["entries"], "minor_issues": [f.detail for f in verdict.findings]},
+                "initial_verdict": initial_verdict or verdict,
+                "feedback": {
+                    "previous_entries": selection["entries"],
+                    "major_issues": major_issues,
+                    "minor_issues": minor_issues,
+                },
             }
-        set_state(data, prepared.release, "review_required", "；".join(verdict.issues) or "局部修正後獨立核對仍未通過")
+        set_state(data, prepared.release, "review_required", "；".join(verdict.issues) or "修訂後獨立核對仍未通過")
         return "done", None
-    if current(data, prepared.release) is None:
+    row = current(data, prepared.release)
+    if row is None:
         return "done", None
+    is_published = not row.get("staged_only")
     new_scope, new_graph, new_audio, new_verses = preview_inputs(
-        data, prepared.release.series, prepared.release.version, published=True
+        data, prepared.release.series, prepared.release.version, published=is_published
     )
-    if digest({"snapshot": prepared.release.version, "scope": new_scope, "graph": new_graph,
-               "audio": new_audio, "verses": new_verses}) != prepared.fingerprint:
+    if _inputs_fingerprint({"snapshot": prepared.release.version, "scope": new_scope, "graph": new_graph,
+                           "audio": new_audio, "verses": new_verses}) != prepared.fingerprint:
         set_state(data, prepared.release, "source_changed", "核對期間論證或來源版本已變更")
         return "done", None
     receipt = {
@@ -591,9 +709,14 @@ def _review_stage(
     }
     if initial_verdict is not None:
         receipt["initial_review"] = initial_verdict.model_dump()
-        receipt["revision_count"] = 1
-    if row := publish_study(data, prepared.release, compiled, receipt):
-        read_result(data, prepared.release, row, verify)
+        receipt["revision_count"] = round_idx
+    if is_published:
+        if published_row := publish_study(data, prepared.release, compiled, receipt):
+            read_result(data, prepared.release, published_row, verify)
+    else:
+        write_json(prepared.directory / "staged-review-receipt.json", receipt)
+        write_json(study_path(data, prepared.release.series, prepared.release.version), selection)
+        set_state(data, prepared.release, "staged")
     return "done", None
 
 
@@ -616,14 +739,16 @@ def process(data, release, generator, reviewer, verify):
         round_idx=0, initial_verdict=None,
         generator_model=getattr(generator, "model", None),
     )
-    if outcome == "revise":
-        revised = _select_stage(data, prepared, generator, round_idx=1, feedback=payload["feedback"])
+    round_idx = 0
+    while outcome == "revise" and round_idx < 2:
+        round_idx += 1
+        revised = _select_stage(data, prepared, generator, round_idx=round_idx, feedback=payload["feedback"])
         if revised is None:
             return
         selection, compiled = revised
-        _review_stage(
+        outcome, payload = _review_stage(
             data, prepared, selection, compiled, reviewer, verify,
-            round_idx=1, initial_verdict=payload["initial_verdict"],
+            round_idx=round_idx, initial_verdict=payload["initial_verdict"],
             generator_model=getattr(generator, "model", None),
         )
 
@@ -636,16 +761,19 @@ def write_triage_summary(data, series):
     rows = catalog(data).get(series, {})
     issues = []
     ready_count = 0
+    rev1_recovered = 0
     for unit, row in sorted(rows.items()):
         if not row.get("study_prepare"):
             continue
         rel = StudyRelease(series, unit, row["version"])
         st = state(data, rel)
         status = st.get("status") or ("published" if row.get("study") else "queued")
-        if status in {"published", "no_entries"} or row.get("study"):
-            ready_count += 1
-            continue
         directory = rel.directory(data)
+        if status in {"published", "no_entries", "staged", "staged_published"} or row.get("study"):
+            ready_count += 1
+            if (directory / "selection-rev1").is_dir():
+                rev1_recovered += 1
+            continue
         candidate_note = ""
         ans = next((directory / "selection").rglob("answer.json"), None) if (directory / "selection").is_dir() else None
         if ans and ans.is_file():
@@ -662,11 +790,12 @@ def write_triage_summary(data, series):
 
     out_dir = preview_root(data) / "study" / series
     out_dir.mkdir(mode=0o750, parents=True, exist_ok=True)
+    first_pass = max(0, ready_count - rev1_recovered)
     lines = [
         f"# 查經入口自動生成 Triage 摘要：{series}",
         "",
         f"- 更新時間：`{datetime.now(timezone.utc).isoformat()}`",
-        f"- 完成進度：**{ready_count} / {sum(1 for r in rows.values() if r.get('study_prepare'))}**",
+        f"- 完成進度：**{ready_count} / {sum(1 for r in rows.values() if r.get('study_prepare'))}**（首輪通過：{first_pass}，經 rev1 修訂通過：{rev1_recovered}）",
         "",
     ]
     if not issues:
@@ -716,11 +845,15 @@ def run(
     if phase not in {"all", "select", "review"}:
         raise ValueError(f"Unsupported phase: {phase}")
     root = preview_root(data)
-    if not (root / "published" / "catalog.json").is_file():
-        return
+    root.mkdir(mode=0o750, parents=True, exist_ok=True)
     s_workers = _clamp_workers(select_workers if select_workers is not None else workers, DEFAULT_SELECT_WORKERS)
     r_workers = _clamp_workers(review_workers if review_workers is not None else workers, DEFAULT_REVIEW_WORKERS)
     allowed_series = set(series_filter) if series_filter else None
+
+    if (target := active_release_handoff_target(REPO_ROOT)) is not None:
+        LOG.info("Active release switched to %s; handing off study worker", target)
+        wake(data)
+        return
 
     with (root / "study-worker.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -731,6 +864,11 @@ def run(
             for unit, row in rows.items()
             if row.get("study_prepare")
         ]
+        seen_jobs = set(jobs)
+        for staged_rel in _staged_jobs(data, allowed_series):
+            if staged_rel not in seen_jobs:
+                jobs.append(staged_rel)
+                seen_jobs.add(staged_rel)
         if not jobs:
             return
         thread_local = threading.local()
@@ -928,7 +1066,7 @@ def run(
                                     select_q.put(_SelectTask(
                                         release=task.prepared.release,
                                         prepared=task.prepared,
-                                        round_idx=1,
+                                        round_idx=task.round_idx + 1,
                                         feedback=payload["feedback"],
                                         initial_verdict=payload["initial_verdict"],
                                     ))
@@ -1018,6 +1156,88 @@ def retry_units(data, series, units):
         archive.mkdir(exist_ok=True)
         for item in items:
             shutil.move(str(item), str(archive / item.name))
+
+
+def series_study_status(data, series_keys, unit_count: int = 0) -> dict | None:
+    """Summarize Stage 3 scripture-study progress for a series from catalog & status files."""
+    if isinstance(series_keys, str):
+        keys = [series_keys]
+    else:
+        keys = [k for k in series_keys if k]
+    if not keys:
+        return None
+    cat = catalog(data)
+    series_name = next((k for k in keys if k in cat), None)
+    if not series_name:
+        return None
+    rows = cat.get(series_name) or {}
+    if not rows:
+        return None
+
+    counts = {
+        "published": 0,
+        "no_entries": 0,
+        "staged": 0,
+        "running": 0,
+        "queued": 0,
+        "needs_attention": 0,
+        "waiting_source": 0,
+    }
+    for unit, row in rows.items():
+        version = row.get("version")
+        st_name = ""
+        if version:
+            st_file = StudyRelease(series_name, unit, version).directory(data) / "status.json"
+            if st_file.is_file():
+                try:
+                    st_name = str(json.loads(st_file.read_text()).get("status") or "")
+                except (OSError, ValueError):
+                    st_name = ""
+        if st_name in ("review_required", "source_changed", "call_unresolved"):
+            counts["needs_attention"] += 1
+        elif st_name == "waiting_source":
+            counts["waiting_source"] += 1
+        elif st_name == "no_entries":
+            counts["no_entries"] += 1
+        elif st_name == "published" or (row.get("study") and not row.get("staged_only")):
+            counts["published"] += 1
+        elif st_name in ("staged", "staged_published"):
+            counts["staged"] += 1
+        elif st_name == "preparing":
+            counts["running"] += 1
+        elif st_name == "retry_pending" or row.get("study_prepare"):
+            counts["queued"] += 1
+
+    total = max(int(unit_count or 0), len(rows))
+    done_count = counts["published"] + counts["no_entries"]
+    ready_count = done_count + counts["staged"]
+    if counts["needs_attention"] > 0:
+        status = "needs_attention"
+    elif counts["waiting_source"] > 0:
+        status = "waiting_source"
+    elif counts["running"] > 0:
+        status = "running"
+    elif counts["queued"] > 0:
+        status = "queued"
+    elif done_count >= total:
+        status = "published"
+    elif ready_count >= total:
+        status = "completed"
+    else:
+        status = "not_started"
+
+    return {
+        "status": status,
+        "unit_count": total,
+        "done_count": done_count,
+        "published_count": counts["published"],
+        "no_entries_count": counts["no_entries"],
+        "staged_count": counts["staged"],
+        "running_count": counts["running"],
+        "queued_count": counts["queued"],
+        "needs_attention_count": counts["needs_attention"],
+        "waiting_source_count": counts["waiting_source"],
+    }
 
 
 REVIEW_MODEL = "gemini-4-neon-high"

@@ -449,6 +449,73 @@ def test_inline_notes_follow_the_cited_verse_and_sentence(tmp_path):
     assert not problems and slides[0]["inline_notes"] == [{**note, "sentence": "S0003"}]
 
 
+def test_inline_note_dropped_when_scripture_timing_strips_slide_verse(tmp_path):
+    """When scripture-timing omits a verse on a continuation slide (already read earlier),
+    a well-formed inline_note targeting that slide's verse is dropped instead of rejecting the deck."""
+    book = tmp_path / "MAT"
+    book.mkdir()
+    (book / "5.json").write_text(json.dumps({"3": "虛心的人有福了！因為天國是他們的。"}))
+    draft = slide("S0001", scriptures=[])
+    draft["verses"] = "5:3"
+    draft["inline_notes"] = [{
+        "sentence": "S0002", "scripture": "mat-5-3", "verse": 3, "span": "虛心",
+        "original": "ptochos", "reading": "", "explanation": "靈裡貧窮。",
+    }]
+    # With verified_scriptures present (from another sentence/slide), the unmountable note is cleanly dropped.
+    verified = [{"sentence": "S0099", "slug": "mat-5-3"}]
+    problems, _, slides = chapter_slides.check([draft], KEPT, CHAPTER, cuv_root=tmp_path, verified_scriptures=verified)
+    assert not problems
+    assert "inline_notes" not in slides[0]
+    # Cross-reference (e.g. jhn-5-24 on a rom-6-23 continuation slide, Ruxin Romans 8 U18) read earlier in the unit is also cleanly dropped.
+    draft_xref = slide("S0001", scriptures=[])
+    draft_xref["verses"] = "5:3"
+    draft_xref["inline_notes"] = [{
+        "sentence": "S0002", "scripture": "jhn-5-24", "verse": 24, "span": "聽我話",
+        "original": "ἀκούω", "reading": "", "explanation": "現在分詞，表繼續聽。",
+    }]
+    problems_xref, _, slides_xref = chapter_slides.check(
+        [draft_xref], KEPT, CHAPTER, cuv_root=tmp_path, verified_scriptures=[{"sentence": "S0099", "slug": "jhn-5-24"}]
+    )
+    assert not problems_xref
+    assert "inline_notes" not in slides_xref[0]
+    # Without verified_scriptures, an unshown scripture note still fails validation.
+    problems_no_timing, _, _ = chapter_slides.check([draft], KEPT, CHAPTER, cuv_root=tmp_path)
+    assert problems_no_timing
+
+
+def test_locate_cuv_span_handles_variants_and_translator_brackets_fail_closed():
+    loc = chapter_slides._locate_cuv_span
+    # CUV 1-to-1 orthography variants (real failures across 9 series)
+    assert loc("所以，你們要儆醒，因為不知道你們的主是那一天來到。", "你們要警醒") == "你們要儆醒"
+    assert loc("所以，你們要儆醒，因為不知道你們的主是那一天來到。", "不知道你們的主是哪一天來到") == "不知道你們的主是那一天來到"
+    assert loc("這義是本於信，以致於信。", "以至於信") == "以致於信"
+    assert loc("記念你們因信心所作的工夫", "因信心所做的工夫") == "因信心所作的工夫"
+    assert loc("凡你在地上所捆綁的，在天上也要捆綁", "在天上也要綑綁") == "在天上也要捆綁"
+    # CUV inline translator brackets splitting an exact phrase (2 Cor 5:21, 3 real failures)
+    v2co = "神使那無罪〔無罪：原文作不知罪〕的，替我們成為罪，好叫我們在他裏面成為神的義。"
+    resolved = loc(v2co, "那無罪的")
+    assert resolved == "那無罪〔無罪：原文作不知罪〕的"
+    assert v2co.count(resolved) == 1
+    # Genuine non-match MUST remain rejected (fail-closed)
+    assert loc("不至於閒懶不結果子了。", "稱為閒懶不結果子") is None
+    # Ambiguous span appearing both inside and outside brackets where raw text.count > 1 stays fail-closed
+    vmat28 = "奉父、子、聖靈的名給他們施洗〔或作：給他們施洗，歸於父、子、聖靈的名〕。"
+    assert loc(vmat28, "名") is None
+
+
+def test_parse_unit_verses_preserves_cross_book_reference_from_text_or_slide_scriptures():
+    """Ruxin Romans 9 U10: Matt 5:17-18 expounded under rom-7-1-25 must NOT become rom-5-17-18."""
+    from backend.pipeline.chapter_material import resolve_chapter
+
+    rom7 = resolve_chapter("rom-7-1-25")
+    # Explicit book name in verses field
+    assert chapter_slides.parse_unit_verses("馬太福音 5:17-18", rom7, (5, 7, 11)) == ["mat-5-17-18"]
+    # Bare 5:17-18 disambiguated by the slide's own displayed scriptures ({5: "mat"})
+    assert chapter_slides.parse_unit_verses("5:17-18", rom7, (5, 7, 11), chapter_books={5: "mat"}) == ["mat-5-17-18"]
+    # Without cross-book hint, falls back to chapter's own book
+    assert chapter_slides.parse_unit_verses("7:12", rom7, (5, 7, 11)) == ["rom-7-12"]
+
+
 def test_a_verse_read_again_later_on_the_slide_appears_again():
     kept = [{"id": "U001", "start": 0.0, "end": 100.0,
              "text": "以賽亞書六十一章七節。接著講別的。馬太五章五節。又是以賽亞六十一章第七節所預言的。"}]
@@ -646,3 +713,157 @@ def test_verified_repeat_does_not_displace_the_first_actual_reading(tmp_path):
                                                cuv_root=tmp_path, verified_scriptures=verified)
     assert not problems
     assert slides[0]["scriptures"] == [{"sentence": "S0002", "slug": "mat-13-17"}, *verified]
+
+
+def test_unit_chapter_books_resolves_bare_cross_book_verses_on_continuation_slides():
+    from backend.pipeline.chapter_material import Chapter
+
+    rom_chapter = Chapter('rom-3-1-31', 'Ruxin', ())
+    kept = [
+        {"id": "U1", "start": 0, "end": 10, "text": "耶穌說律法一點一畫也不能廢去，都要成全。"},
+        {"id": "U2", "start": 10, "end": 20, "text": "接著看綿羊山羊的比喻，作在我這弟兄中一個最小的身上。"},
+        {"id": "U3", "start": 20, "end": 30, "text": "這是延續說明前面的審判原則，沒有新讀經文。"},
+        {"id": "U4", "start": 30, "end": 40, "text": "馬可福音七章十九節說各樣食物都是潔淨的，仍呼應成全律法。"},
+    ]
+    raw_slides = [
+        {
+            "first": "S0001", "title": "成全律法", "verses": "5:18",
+            "points": [
+                {"sentence": "S0001", "text": "律法一點一畫都不能廢去"},
+                {"sentence": "S0001", "text": "基督來乃是要成全律法"},
+            ],
+            "scriptures": [{"sentence": "S0001", "ref": "馬太福音 5:18"}],
+        },
+        {
+            "first": "S0002", "title": "綿羊與山羊", "verses": "25:32-46",
+            "points": [
+                {"sentence": "S0002", "text": "作在最小弟兄身上"},
+                {"sentence": "S0002", "text": "就是作在主自己身上"},
+            ],
+            "scriptures": [{"sentence": "S0002", "ref": "馬太福音 25:40"}],
+        },
+        {
+            "first": "S0003", "title": "延續說明", "verses": "25:40, 25:45",
+            "points": [
+                {"sentence": "S0003", "text": "審判的根據在於對弟兄的態度"},
+                {"sentence": "S0003", "text": "正面與反面原則前後呼應"},
+            ],
+            "scriptures": [],
+        },
+        {
+            "first": "S0004", "title": "潔淨條例與成全", "verses": "5:18",
+            "points": [
+                {"sentence": "S0004", "text": "各樣食物都是潔淨的"},
+                {"sentence": "S0004", "text": "禮儀成全不違背律法本意"},
+            ],
+            "scriptures": [{"sentence": "S0004", "ref": "馬可福音 7:19"}],
+        },
+    ]
+    problems, _, slides = chapter_slides.check(
+        raw_slides,
+        kept,
+        rom_chapter,
+        unit_chapters=(5, 7, 25),
+    )
+    assert not problems
+    assert slides[0]["verses"] == ["mat-5-18"]
+    assert slides[1]["verses"] == ["mat-25-32-46"]
+    assert slides[2]["verses"] == ["mat-25-40", "mat-25-45"]
+    assert slides[3]["verses"] == ["mat-5-18"]
+
+
+def test_unit_chapter_books_keeps_default_book_when_unit_chapter_is_ambiguous():
+    from backend.pipeline.chapter_material import Chapter
+
+    rom_chapter = Chapter('rom-3-1-31', 'Ruxin', ())
+    kept = [
+        {"id": "U1", "start": 0, "end": 10, "text": "羅馬書五章一節講因信稱義。"},
+        {"id": "U2", "start": 10, "end": 20, "text": "馬太福音五章十八節講成全律法。"},
+        {"id": "U3", "start": 20, "end": 30, "text": "這裡沒有顯示新經文，只寫五章一節。"},
+    ]
+    raw_slides = [
+        {
+            "first": "S0001", "title": "因信稱義", "verses": "5:1",
+            "points": [
+                {"sentence": "S0001", "text": "因信稱義得與神相和"},
+                {"sentence": "S0001", "text": "藉主耶穌基督進入恩典"},
+            ],
+            "scriptures": [{"sentence": "S0001", "ref": "羅馬書 5:1"}],
+        },
+        {
+            "first": "S0002", "title": "成全律法", "verses": "5:18",
+            "points": [
+                {"sentence": "S0002", "text": "律法一點一畫都不能廢去"},
+                {"sentence": "S0002", "text": "都要成全"},
+            ],
+            "scriptures": [{"sentence": "S0002", "ref": "馬太福音 5:18"}],
+        },
+        {
+            "first": "S0003", "title": "延續羅馬書", "verses": "5:1",
+            "points": [
+                {"sentence": "S0003", "text": "延續討論因信稱義"},
+                {"sentence": "S0003", "text": "回到本章主軸"},
+            ],
+            "scriptures": [],
+        },
+    ]
+    problems, _, slides = chapter_slides.check(
+        raw_slides,
+        kept,
+        rom_chapter,
+        unit_chapters=(5,),
+    )
+    assert not problems
+    # Slide-level unambiguous book still wins on slides 1 & 2; ambiguous chapter 5 falls back to default_book on slide 3.
+    assert slides[0]["verses"] == ["rom-5-1"]
+    assert slides[1]["verses"] == ["mat-5-18"]
+    assert slides[2]["verses"] == ["rom-5-1"]
+
+
+def test_cross_book_same_chapter_never_overrides_unit_default_chapter():
+    """Dallas Romans 3 U07 S0078: 2co-8-9 on a rom-8 slide must not coerce bare 8:3 into 2co-8-3."""
+    from backend.pipeline.chapter_material import Chapter
+
+    rom8 = Chapter('rom-8-1-39', 'Dallas', ())
+    kept = [
+        {"id": "U1", "start": 0, "end": 10, "text": "哥林多後書八章九節講主為我們成為貧窮，呼應羅馬書八章三節。"},
+    ]
+    raw_slides = [
+        {
+            "first": "S0001", "title": "基督成為貧窮", "verses": "8:3",
+            "points": [
+                {"sentence": "S0001", "text": "主原本富足卻為我們成為貧窮"},
+                {"sentence": "S0001", "text": "呼應羅馬書八章三節道成肉身"},
+            ],
+            "scriptures": [{"sentence": "S0001", "ref": "哥林多後書 8:9"}],
+        },
+    ]
+    problems, _, slides = chapter_slides.check(raw_slides, kept, rom8, unit_chapters=(1, 3, 5, 6, 8))
+    assert not problems
+    assert slides[0]["verses"] == ["rom-8-3"]
+
+
+def test_inline_note_on_cuv_merged_verse_locates_span_in_previous_verse():
+    """Dallas Romans 4 U03: CUV Acts 1:25 is '併於上節' (merged into 1:24); verse=25 must locate span in 1:24."""
+    from backend.pipeline.chapter_material import Chapter
+
+    rom11 = Chapter("rom-11-1-36", "Dallas", ())
+    kept = [
+        {"id": "U1", "start": 0, "end": 10, "text": "使徒行傳一章二十四到二十五節說猶大往自己的地方去了。"},
+    ]
+    raw_slides = [{
+        "first": "S0001", "title": "猶大的結局", "verses": "11:1",
+        "points": [
+            {"sentence": "S0001", "text": "使徒行傳記載猶大往自己的地方去了"},
+            {"sentence": "S0001", "text": "此處不可曲解為預定論"},
+        ],
+        "scriptures": [{"sentence": "S0001", "ref": "徒1:24-25"}],
+        "inline_notes": [{
+            "sentence": "S0001", "scripture": "act-1-24-25", "verse": 25,
+            "span": "往自己的地方去了", "original": "πορευθῆναι εἰς τὸν τόπον τὸν ἴδιον",
+            "explanation": "去到屬於他自己的地方",
+        }],
+    }]
+    problems, _, slides = chapter_slides.check(raw_slides, kept, rom11)
+    assert not problems
+    assert slides[0]["inline_notes"][0]["verse"] == 25

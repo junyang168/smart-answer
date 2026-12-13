@@ -12,9 +12,10 @@ description: 端到端執行與運維一個講道系列的「論證層 → 逐�
    └─ 人工審閱核准（/admin/wang/series/[seriesId]）
         ↓
 階段 2：逐節聆聽 PPT 生成（series_slides_automatic → /admin/wang/slide-previews）
-   └─ 人工抽查並發布（published/catalog.json）
+   ├─ 最後一單元進預覽（completed）→ 自動推進下一個 queued series
+   └─ 最後一單元進預覽（completed）→ 立即自動喚醒階段 3 查經入口預備（暫存於 study/）
         ↓
-階段 3：查經資料入口生成（scripture_study_automatic → 公開查經工具）
+階段 3：查經資料入口生成（scripture_study_automatic → 暫存／人工發布時原子上線）
 ```
 
 每一階段都以「上一階段經過人工核准／發布的凍結快照」作為唯一輸入；任何一階段都不繞過獨立模型核對，也不得手改產物敷衍過關。
@@ -51,15 +52,15 @@ description: 端到端執行與運維一個講道系列的「論證層 → 逐�
 - **權威設計**：
   - `docs/wang-knowledge-platform/10-extraction/unit_argument_design.md`
   - `docs/wang-knowledge-platform/10-extraction/series_argument_design.md`
-- **單系列推進紀律（嚴禁搶跑下一個系列）**：
+- **單系列推進紀律（系統性問題未解前嚴禁搶跑下一個系列）**：
   - 一次只跑 **1 個系列**（`series_batch_runner.py --max-series 1`）。
-  - **當前系列尚未「做完」之前，絕不得提前 kick off 下一個系列**。
-  - **「做完」的定義**：該系列全部單元皆已完成收口入庫（系統性問題已完成 RCA 修復＋回歸測試＋盲跑重驗；剩餘零星偶發已完成 1 輪受控定點修補 `--phase repair` 並獨立重審通過，或極少數經確認交由人工裁決），使整個系列達到 **ready for PPT generation** 狀態。
+  - **在當前系列的系統性問題（與上游 ASR 錯字）完全解決前，絕不得啟動下一個系列**。
+  - **一旦所有系統性問題皆已收口、僅剩零星 `one-off` 小瑕疵時，即可啟動下一個系列**；同時對該批 `one-off` 單元提供最多 **2 輪**受控定點修補（`--phase repair`，硬上限 2 輪）。**2 輪修補後若已無任何 `high` 嚴重問題（且無 `stance_inversion`），直接自動入庫並觸發 PPT 排隊**，避免無休止空轉；若仍殘留 `high` 嚴重問題，則維持 fail-closed 攔截交人工／RCA 處理。
 - **偶發定點修補與跨系列台帳（必記、必對照）**：
-  - 排除系統性缺陷後，對剩餘孤立偶發單元執行上限 **1 輪** 的受控定點修補：`backend/.venv/bin/python -m backend.pipeline.series_unit_pipeline --series <SERIES> --phase repair`（自動歸檔 `.repair_r1_before/`、寫 `repair-r1-receipt.json`、重跑完整獨立審核、全綠才入庫）。
+  - 排除系統性缺陷後，對剩餘孤立偶發單元執行上限 **2 輪** 的受控定點修補：`backend/.venv/bin/python -m backend.pipeline.series_unit_pipeline --series <SERIES> --phase repair`（每輪自動歸檔 `.repair_r{N}_before/`、寫 `repair-r{N}-receipt.json`、重跑完整獨立審核、全綠才入庫）。
   - 每次定點修補的問題都會自動寫入跨系列台帳 `unit_argument_series/one_off_repair_ledger.jsonl`。**下一個系列跑完做 RCA 時，必須同時檢查此台帳**：凡先前當作「偶發」的問題在跨系列再次出現，立刻升格為 **systemic issue**，透過改 prompt 或改程式碼＋補回歸測試根治。
 - **重點規則**：任何單元重做或重新入庫，系列論證自動標為過期；重跑按請求 SHA 重放未變步驟。
-- **交接閘門**：所有單元入庫並通過檢核（ready for PPT generation）後，由負責人在 `/admin/wang/series/[seriesId]` 點擊「核准論證層並排隊生成 PPT」。
+- **交接閘門（自動觸發 PPT）**：一旦該系列全部單元入庫 PostgreSQL（`allLoaded=True`），管線直接自動呼叫 `series_slides_automatic.approve_and_enqueue(..., approved_by="auto_all_units_loaded")` 排入階段 2 PPT 生成隊列，無需人工按鈕；最終公開發布（`/admin/wang/slide-previews` → `published/catalog.json`）仍保留人工抽查與發布閘門。
 
 ### 階段 2：逐節聆聽 PPT 生成（`series_slides_automatic`）
 - **權威設計**：
@@ -82,7 +83,23 @@ description: 端到端執行與運維一個講道系列的「論證層 → 逐�
     ```
   - 每次 `--repair` 自動追加寫入跨系列台帳 `unit_argument_series/slides_one_off_repair_ledger.jsonl`；後續系列產出 `report.md` 時會自動比對台帳，凡跨 **≥2 個系列** 復現的同類問題立即升格為 **SYSTEMIC CANDIDATE**，必須改程式碼或 prompt＋補回歸測試根治。
 - **重跑方式**：修完系統並 `./scripts/deploy.sh` 後，由 `series_unit_slides_orchestrator` 對未過關單元跑新 `attempt` 並 `do_stage=True`；已過關單元自動跳過。
-- **交接閘門**：全部單元進 `/admin/wang/slide-previews` 後，由負責人抽查並點擊「發布」。
+- **交接閘門**：全部單元通過且通過預覽完整性檢查（`verify_completed_series_previews` 0 錯誤）後，系統**自動發布到公開目錄（`published/catalog.json`）**並立即喚醒階段 3 查經資料入口生成，同時自動開跑下一個已入隊系列。
+
+## 三、跨系列系統性復盤與防打地鼠紀律（強制執行）
+
+為了避免在不同系列間反覆對同一個模組打補丁、或讓同一個問題在多個單元重複耗掉定點修補輪次，所有 agent 在運維三階段生產線時必須主動落實以下三條紀律：
+
+1. **強制觸發復盤門檻（滿足任一即立刻觸發，不必等負責人詢問）**：
+   - **單一單元連續多輪死鎖（`DEADLOCK / SYSTEMIC SUSPECT`）**：凡任何單元走到 `attempt-3` 或 `needs_attention`，**嚴禁只看最後一輪就判成偶發**；必須並列比對 `attempt-1 / 2 / 3` 的失敗項目（`report.md` 頂部亦會自動標記連續 ≥2 輪同 `(slide, criterion)` 失敗）。只要同一項連續 ≥2 輪未消掉，一律先當系統／程式碼死鎖深挖，不准輕率重跑；
+   - **同一檔案／模組連續修滿 ≥3 個 PR**（例如 `chapter_slide_scripture_timing.py` 連續打補丁）；
+   - **同一類問題在多個單元或多次定點修補／`attempt-2/3`（或 `--repair`）中反覆出現**（即使仍在單一系列內，只要 ≥2 個單元反覆撞到同一類定點修補，就立刻拉警報做系統性復盤，不當作偶發忽略）；
+   - **每完成 3～5 個系列或整卷書收尾時**。
+   - 觸發後必須跑兩份真實統計向負責人匯報：① `git log` 的模組修改聚集度（評估簡化重構而非繼續疊特例）；② 所有已通過單元的 `attempt-1/2/3` 比例與退回 criterion 分佈（區分是確定性程式缺陷，還是需要用 Eval Key 做 writer/prompt 加固）。
+2. **修 code 前的「對稱分支＋全量掃描」檢查**：
+   - 修改任何確定性檢查或對齊邏輯前，先查同一檔案或上下游是否有**對稱分支**（例如修了 `claim_id` 就必查 `evidence_step_id`；修了 `parse_unit_verses` 就必查 `chapter_books` 與預設章節）。
+   - 放寬任何數值門檻（例如時間重疊秒數、覆蓋率比例）前，先對既有語料庫全量掃描分佈，一次定案，避免逐套微調。
+3. **「啟發式規則只加分／消歧，不封殺模型候選」原則**：
+   - 前置確定性規則只用於高把握直接命中或平手消歧；**不得靠猜測狀態（如舊章節 `active`、純書卷名、或他節已命中）把候選句從 JEV／獨立評審名單中封殺**。規則一旦過度自信誤殺正確句，會導致 writer 重跑 3 輪都修不掉。
 
 ### 階段 3：查經資料入口生成（`scripture_study_automatic`）
 - **權威設計**：

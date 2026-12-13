@@ -556,7 +556,7 @@ def _project_row(row, edit):
         # A retained sentence that ends in a removed interval belongs only
         # to the clip containing its anchor. It must not repeat after a seam.
         lines, unresolved = _split_captions(row['transcript'], edit.get('caption_seams', []))
-        out['transcript'] = [{**line, 'end': min(line['end'], span['end'])}
+        out['transcript'] = [{**line, 'end': max(line['at'], min(line['end'], span['end']))}
                              for span in stretches for line in lines
                              if span['start'] <= line['at'] < span['end']]
         if unresolved:

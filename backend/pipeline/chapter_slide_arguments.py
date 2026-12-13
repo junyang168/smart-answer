@@ -67,21 +67,44 @@ def validate(routes: list[dict], source: list[dict]) -> list[dict]:
     # The planner sometimes writes the sentence text itself where its ID belongs (U13/U15).
     # An exact, unique match to one source line is the same sentence; the plan is internal data.
     by_text: dict[str, list[str]] = {}
+    text_by_id: dict[str, str] = {}
     for line in lines:
         by_text.setdefault(line["text"], []).append(line["id"])
+        text_by_id[line["id"]] = line["text"]
 
     def resolve_sid(value: Any) -> Any:
         if isinstance(value, str) and value not in source_ids and len(by_text.get(value, [])) == 1:
             return by_text[value][0]
         return value
 
-    routes = [({**route,
-                "conclusion_sentence": resolve_sid(route["conclusion_sentence"]),
-                "source_sentences": ([resolve_sid(s) for s in route["source_sentences"]]
-                                     if isinstance(route.get("source_sentences"), list)
-                                     else route.get("source_sentences"))}
-               if isinstance(route, dict) and "conclusion_sentence" in route else route)
-              for route in routes]
+    def resolve_conclusion(value: Any, anchors: Any) -> Any:
+        resolved = resolve_sid(value)
+        if (isinstance(resolved, str) and resolved not in source_ids
+                and isinstance(anchors, list) and len(anchors) >= 2
+                and all(isinstance(sid, str) and sid in text_by_id for sid in anchors)):
+            norm_val = re.sub(r"\s+", "", resolved)
+            if len(norm_val) >= 6:
+                for i in range(len(anchors)):
+                    for j in range(i + 1, len(anchors) + 1):
+                        joined = re.sub(r"\s+", "", "".join(text_by_id[sid] for sid in anchors[i:j]))
+                        if joined == norm_val or joined.endswith(norm_val):
+                            return anchors[j - 1]
+        return resolved
+
+    normalized_routes = []
+    for route in routes:
+        if isinstance(route, dict) and "conclusion_sentence" in route:
+            anchors = ([resolve_sid(s) for s in route["source_sentences"]]
+                       if isinstance(route.get("source_sentences"), list)
+                       else route.get("source_sentences"))
+            normalized_routes.append({
+                **route,
+                "source_sentences": anchors,
+                "conclusion_sentence": resolve_conclusion(route["conclusion_sentence"], anchors),
+            })
+        else:
+            normalized_routes.append(route)
+    routes = normalized_routes
     validated = []
     seen = set()
     for index, route in enumerate(routes, 1):
@@ -140,10 +163,15 @@ def review_requirements(context: dict, source: list[dict], slides: list[dict]) -
         conclusion = locations[route["conclusion_sentence"]]
         sources = sorted(route["source_sentences"])
         crossed = [sid for sid in branch_starts if sources[0] < sid <= sources[-1]]
-        if len(crossed) >= 2 and any(abs(indices[at] - indices[conclusion]) > 1 for at in locations.values()):
+        if (len(crossed) >= 2 and len(set(locations.values())) >= 3
+                and any(abs(indices[at] - indices[conclusion]) > 1 for at in locations.values())):
             # A summary over several branches (U03 S0065: 「馬太記載三個對耶穌反應的插曲」
             # over the three reactions, each on its own slide). The branches are checked
             # where they start; this inference is read where he draws it together.
+            # A two-slide argument (one distant premise slide + one conclusion slide, e.g.
+            # 1 Cor (2) U04 argument-8 S0101–S0107 on S0082 -> S0164 on S0163) is NOT a
+            # multi-branch summary and must keep its premise slide in source_slides so the
+            # review window includes it in context_slides.
             locations = {sid: at for sid, at in locations.items()
                          if abs(indices[at] - indices[conclusion]) <= 1}
             route = {**route, "summarizes_branches": True}
@@ -287,6 +315,18 @@ def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dic
         allowed = set(route["source_slides"].values())
         if route.get("summarizes_branches") and isinstance(anchors, list):
             anchors = [sid for sid in anchors if points.get(sid) in allowed]
+        elif (
+            spread_ok
+            and isinstance(anchors, list)
+            and anchors
+            and all(isinstance(sid, str) and sid in points for sid in anchors)
+        ):
+            # In subunit mode, if the writer included an extra existing point on an adjacent
+            # slide outside `source_slides` while still covering `conclusion_slide` inside
+            # `allowed`, drop the out-of-scope extras instead of rejecting the whole deck.
+            in_allowed = [sid for sid in anchors if points[sid] in allowed]
+            if any(points[sid] == route["conclusion_slide"] for sid in in_allowed):
+                anchors = in_allowed
         confirmed = set(route.get("confirmed_repeat_points", []))
         if confirmed and isinstance(anchors, list) and all(isinstance(sid, str) for sid in anchors):
             previous = points[next(iter(confirmed))]
@@ -298,7 +338,14 @@ def bind_points(requirements: list[dict], slides: list[dict], bindings: list[dic
                 or not all(isinstance(sid, str) and points.get(sid) in allowed for sid in anchors)
                 or len(anchors) != len(set(anchors))
                 or not any(points[sid] == route["conclusion_slide"] for sid in anchors)):
-            raise ValueError(f"{route_id} must cite existing points in its source slides, including its conclusion slide")
+            bad = [sid for sid in (anchors if isinstance(anchors, list) else [])
+                   if not isinstance(sid, str) or points.get(sid) not in allowed]
+            avail = sorted(sid for sid, slide_first in points.items() if slide_first in allowed)
+            raise ValueError(
+                f"{route_id} must cite existing points in its source slides, including its conclusion slide"
+                + (f" (invalid={bad}, conclusion_slide={route['conclusion_slide']}, available={avail})"
+                   if bad or avail else "")
+            )
         bound_order = [order[points[sid]] for sid in anchors]
         if max(bound_order) - min(bound_order) > 1 and not spread_ok:
             local_repeats = {points[sid] for sid in anchors if sid in route.get("repeated_evidence_points", [])}

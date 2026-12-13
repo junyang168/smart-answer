@@ -9,6 +9,7 @@ import { readMembers } from "./members.mjs";
 import { registeredMessage, allowedBySettings, allowedDestination } from "./outgoing.mjs";
 import { saveAdminConfig, loadAdminConfig } from "./admin-config.mjs";
 import { messageVersion } from "./message-version.mjs";
+import { shouldRunHistorySync, historySyncPlan, shouldAutoReconnect, reconnectDelayMs } from "./sync-policy.mjs";
 
 const secret = process.env.SUNDAY_ASSISTANT_SECRET;
 const stateDir = resolve(process.env.SUNDAY_WHATSAPP_STATE_DIR || "./.state");
@@ -23,8 +24,39 @@ mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 const journal = new Durable(join(stateDir, "journal.json"));
 let client, connecting = false, qr = null, state = "disconnected", lastError = null;
 let groups = [], config = { enabled: false, groups: [] }, synced = false, lastSyncAt = null;
-let lastHistorySync = 0;
+let lastHistorySync = 0, fullHistorySyncNeeded = true;
 let roster = null, rosterAt = 0;
+let disconnectReason = null, lastDisconnectedAt = null;
+let lastStateChange = null, lastStateChangeAt = null;
+let reconnectAttempts = 0, reconnectTimer = null, stopping = false;
+
+function logEvent(event, fields = {}) {
+  process.stdout.write(JSON.stringify({ ts: new Date().toISOString(), event, ...fields }) + "\n");
+}
+
+function clearReconnectTimer() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function scheduleReconnect(reason) {
+  if (stopping || process.env.SUNDAY_WHATSAPP_AUTOCONNECT === "0") return;
+  if (!shouldAutoReconnect(reason)) {
+    clearReconnectTimer();
+    logEvent("reconnect_skipped", { reason: String(reason || "UNKNOWN") });
+    return;
+  }
+  clearReconnectTimer();
+  const delayMs = reconnectDelayMs(reconnectAttempts);
+  reconnectAttempts += 1;
+  logEvent("reconnect_scheduled", { reason: String(reason || "UNKNOWN"), attempt: reconnectAttempts, delayMs });
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (!stopping) void connect();
+  }, delayMs);
+}
 async function refreshRoster() {
   roster = await readMembers(client, config.groups);
   await backendCall("identity-roster", roster);
@@ -57,11 +89,12 @@ async function capture(message, edited = false, initialSync = false) {
     return;
   }
   if (!["chat", "image", "video", "audio", "ptt", "document"].includes(message.type)) return;
+  const version = messageVersion(message, edited);
+  if (journal.has(version.id)) return;
   let quoted = null;
   if (message.hasQuotedMsg) {
     try { quoted = (await message.getQuotedMessage()).id._serialized; } catch { /* context remains optional */ }
   }
-  const version = messageVersion(message, edited);
   journal.enqueue({ message_id: version.id, group_id: group,
     sender_id: senderId(message, client.info.wid._serialized),
     sent_at: version.sent_at, source_sent_at: version.source_sent_at, unverified_edit: version.unverified_edit, text: message.body || "",
@@ -70,6 +103,7 @@ async function capture(message, edited = false, initialSync = false) {
 
 async function connect() {
   if (connecting || state === "ready" || state === "qr") return;
+  clearReconnectTimer();
   connecting = true; state = "connecting"; lastError = null; synced = false;
   try {
     const [{ default: wweb }, { default: qrcode }] = await Promise.all([import("whatsapp-web.js"), import("qrcode")]);
@@ -133,15 +167,36 @@ async function connect() {
     });
     client.on("ready", () => {
       if (client !== current) return;
-      clearQr(); state = "ready"; connecting = false; lastHistorySync = 0;
+      clearQr(); clearReconnectTimer();
+      state = "ready"; connecting = false; lastError = null;
+      disconnectReason = null; reconnectAttempts = 0;
+      lastHistorySync = 0; fullHistorySyncNeeded = true;
+      logEvent("ready", { account: client.info?.wid?._serialized || null });
     });
-    client.on("auth_failure", () => {
+    client.on("change_state", nextState => {
       if (client !== current) return;
-      clearQr(); state = "auth_failure"; connecting = false; lastError = "WhatsApp 登入失敗，請重新連接";
+      lastStateChange = String(nextState || "");
+      lastStateChangeAt = new Date().toISOString();
+      logEvent("change_state", { whatsappState: lastStateChange });
     });
-    client.on("disconnected", () => {
+    client.on("auth_failure", message => {
       if (client !== current) return;
-      clearQr(); state = "disconnected"; synced = false; connecting = false; lastError = "WhatsApp 已斷線，請重新連接";
+      clearQr(); clearReconnectTimer();
+      state = "auth_failure"; connecting = false;
+      disconnectReason = "AUTH_FAILURE";
+      lastDisconnectedAt = new Date().toISOString();
+      lastError = "WhatsApp 登入失敗，請重新連接";
+      logEvent("auth_failure", { detail: String(message || "").slice(0, 200) });
+    });
+    client.on("disconnected", reason => {
+      if (client !== current) return;
+      clearQr();
+      state = "disconnected"; synced = false; connecting = false;
+      disconnectReason = String(reason || "UNKNOWN");
+      lastDisconnectedAt = new Date().toISOString();
+      lastError = `WhatsApp 已斷線（${disconnectReason}），請檢查或重新連接`;
+      logEvent("disconnected", { reason: disconnectReason });
+      scheduleReconnect(disconnectReason);
     });
     client.on("message_create", message => { capture(message).catch(error => { lastError = error.message; synced = false; }); });
     client.on("message_edit", message => { capture(message, true).catch(error => { lastError = error.message; synced = false; }); });
@@ -154,7 +209,11 @@ async function connect() {
         sent_at: new Date().toISOString(), text: "已撤回的消息：" + (before?.body || "（原文無法取得）"), revoked: true });
     });
     await client.initialize();
-  } catch (error) { qr = null; state = "error"; lastError = error.message; connecting = false; }
+  } catch (error) {
+    qr = null; state = "error"; lastError = error.message; connecting = false;
+    logEvent("connect_error", { error: error.message });
+    scheduleReconnect("INIT_ERROR");
+  }
 }
 
 async function poll() {
@@ -162,11 +221,11 @@ async function poll() {
     const nextConfig = await backendCall("bridge-config");
     saveAdminConfig(join(stateDir, "admin-config.json"), nextConfig);
     if (lastError === "fetch failed" || lastError?.startsWith("Backend bridge-config:")) lastError = null;
-    if (JSON.stringify(nextConfig) !== JSON.stringify(config)) { synced = false; lastHistorySync = 0; rosterAt = 0; }
+    if (JSON.stringify(nextConfig) !== JSON.stringify(config)) { synced = false; lastHistorySync = 0; fullHistorySyncNeeded = true; rosterAt = 0; }
     config = nextConfig;
     if (state === "ready" && config.enabled) {
       if (Date.now() - rosterAt > 600000) await refreshRoster();
-      if (Date.now() - lastHistorySync > 60000) {
+      if (shouldRunHistorySync({ lastHistorySync, nowMs: Date.now() })) {
         synced = false;
         const chats = await client.getChats();
         groups = chats.filter(c => c.isGroup).map(c => ({ id: c.id._serialized, name: c.name }));
@@ -174,17 +233,24 @@ async function poll() {
           const chat = chats.find(c => c.id._serialized === group);
           if (!chat) throw new Error(`無法讀取指定群 ${group}`);
           const initialSync = !journal.data.cursors[group];
-          const cutoff = journal.data.cursors[group] || Date.now() / 1000 - 30 * 86400;
-          const limit = Number(process.env.SUNDAY_WHATSAPP_HISTORY_LIMIT || 1000);
-          const messages = await chat.fetchMessages({ limit });
-          if (messages.length >= limit && messages[0].timestamp > cutoff - 120) throw new Error("歷史消息超過讀取上限，請提高 HISTORY_LIMIT 後重新同步");
-          // Revisit the retained 30-day window: a message may have been edited
-          // while offline without receiving a new original timestamp.
-          const windowStart = initialSync ? cutoff - 120 : Date.now() / 1000 - 30 * 86400;
-          for (const message of messages) if (message.timestamp >= windowStart) await capture(message, false, initialSync);
+          const plan = historySyncPlan({
+            initialSync,
+            fullSync: fullHistorySyncNeeded,
+            cursor: journal.data.cursors[group],
+            nowSec: Date.now() / 1000,
+          });
+          let messages = await chat.fetchMessages({ limit: plan.limit });
+          if (plan.mode === "routine" && messages.length >= plan.limit && messages[0].timestamp > plan.cutoff - 120 && plan.fallbackLimit > plan.limit) {
+            messages = await chat.fetchMessages({ limit: plan.fallbackLimit });
+          }
+          if (messages.length >= plan.fallbackLimit && messages[0].timestamp > plan.cutoff - 120) {
+            throw new Error("歷史消息超過讀取上限，請提高 HISTORY_LIMIT 後重新同步");
+          }
+          for (const message of messages) if (message.timestamp >= plan.windowStart) await capture(message, false, initialSync);
           journal.data.cursors[group] = Date.now() / 1000;
-          journal.save();
         }
+        journal.save();
+        fullHistorySyncNeeded = false;
         lastHistorySync = Date.now();
       }
     }
@@ -223,6 +289,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && req.url === "/status") return reply(200, {
       state, qr, error: lastError, synced, lastSyncAt, pending: Object.keys(journal.data.pending).length,
       account: state === "ready" ? client.info.wid._serialized : null,
+      disconnectReason, lastDisconnectedAt, lastStateChange, lastStateChangeAt, reconnectAttempts,
     });
     if (req.method === "GET" && req.url === "/groups") {
       if (state !== "ready") return reply(409, { error: "WhatsApp not ready" });
@@ -234,7 +301,12 @@ const server = http.createServer(async (req, res) => {
       config = await backendCall("bridge-config");
       return reply(200, await refreshRoster());
     }
-    if (req.method === "POST" && req.url === "/connect") { void connect(); return reply(202, { state: "connecting" }); }
+    if (req.method === "POST" && req.url === "/connect") {
+      clearReconnectTimer();
+      reconnectAttempts = 0;
+      void connect();
+      return reply(202, { state: "connecting" });
+    }
     if (req.method === "GET" && req.url.startsWith("/outbox/")) {
       const key = decodeURIComponent(req.url.slice(8));
       const result = journal.data.sent[key];
@@ -274,5 +346,5 @@ const server = http.createServer(async (req, res) => {
 server.listen(port, "127.0.0.1", () => process.stdout.write(`WhatsApp bridge listening on 127.0.0.1:${port}; connect from the admin page\n`));
 void poll();
 if (process.env.SUNDAY_WHATSAPP_AUTOCONNECT === "1") void connect();
-async function stop() { server.close(); if (client) await client.destroy().catch(() => {}); process.exit(0); }
+async function stop() { stopping = true; clearReconnectTimer(); server.close(); if (client) await client.destroy().catch(() => {}); process.exit(0); }
 process.on("SIGTERM", stop); process.on("SIGINT", stop);

@@ -50,7 +50,10 @@ class PptReady:
             missing.append('自動安排讀經同工')
         songs = []
         catalog = self.agent.repository.list_sunday_songs()
-        for title, video in [(entry.hymn, entry.hymn_youtube_url), (entry.response_hymn, entry.response_hymn_youtube_url)]:
+        selections = [(entry.hymn, entry.hymn_youtube_url), (entry.response_hymn, entry.response_hymn_youtube_url)]
+        if entry.second_hymn:
+            selections.insert(1, (entry.second_hymn, None))
+        for title, video in selections:
             if video:
                 continue
             matches = [song for song in catalog if song.title == title]

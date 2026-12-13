@@ -19,6 +19,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from tempfile import NamedTemporaryFile
 from pathlib import Path
 from typing import Any
@@ -30,7 +32,15 @@ READING_SHARE = 0.7
 #: 已顯示的經文只要有一節與這句這麼相近，就算畫面上有他念的經文。
 SHOWN_SHARE = 0.5
 _ORIGINAL_SCRIPT = re.compile(r"[Ͱ-Ͽἀ-῿֐-׿]")
-_GRAMMAR_WORDS = re.compile(r"原文|希臘文|希伯來文|亞蘭文|時態|現在式|將來式|未來式|過去式|不定過去|複數|單數|後綴|字根|語態")
+_GREEK_WORD = re.compile(r"[Ͱ-Ͽἀ-῿]{2,}")
+_GREEK_TRANSLIT = {
+    "α": "a", "β": "b", "γ": "g", "δ": "d", "ε": "e", "ζ": "z", "η": "e",
+    "θ": "th", "ι": "i", "κ": "k", "λ": "l", "μ": "m", "ν": "n", "ξ": "x",
+    "ο": "o", "π": "p", "ρ": "r", "σ": "s", "ς": "s", "τ": "t", "υ": "u",
+    "φ": "ph", "χ": "ch", "ψ": "ps", "ω": "o",
+}
+_GRAMMAR_WORDS = re.compile(r"原文|希臘文|希伯來文|亞蘭文|文法|語法|時態|時式|現在式|將來式|未來式|過去式|不定過去|複數|單數|後綴|字根|語態")
+_EDITORIAL_ORIGINAL_GLOSS = re.compile(r"[（(]\s*[Ͱ-Ͽἀ-῿֐-׿\s,.;:·]+\s*[）)]")
 # A language name alone is background, not a note to show (owner 2026-12-01, U11: 「只懂希臘文的人
 # 不會這樣講」 argues from the Aramaic setting). He is explaining the original only when the
 # sentence also talks about a word, its meaning or its grammar, or names a tense.
@@ -44,6 +54,29 @@ _EXPLAINS_ORIGINAL = re.compile(
 _S2T = None
 
 
+def _greek_transliterations(text: str) -> set[str]:
+    """Return lowercase Latin transliterations for Greek words appearing in `text`."""
+    out: set[str] = set()
+    for word in _GREEK_WORD.findall(text):
+        stripped = "".join(
+            ch for ch in unicodedata.normalize("NFD", word.lower())
+            if not unicodedata.combining(ch)
+        )
+        base = "".join(_GREEK_TRANSLIT.get(ch, "") for ch in stripped)
+        if len(base) >= 3:
+            out.add(base)
+            if "u" in base:
+                out.add(base.replace("u", "y"))
+    return out
+
+
+def _mentions_transliteration(text: str, translits: set[str]) -> bool:
+    if not translits:
+        return False
+    words = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", text)}
+    return bool(words & translits)
+
+
 def _to_traditional(text: str) -> str:
     global _S2T
     if _S2T is None:
@@ -53,8 +86,19 @@ def _to_traditional(text: str) -> str:
     return _S2T.convert(text)
 
 
+_CUV_VARIANTS = str.maketrans({
+    "祂": "他",
+    "祢": "你",
+    "做": "作",
+    "裡": "裏",
+    "着": "著",
+    "才": "纔",
+    "什": "甚",
+})
+
+
 def _bigrams(text: str) -> set[str]:
-    han = "".join(re.findall(r"[㐀-鿿]", _to_traditional(text)))
+    han = "".join(re.findall(r"[㐀-鿿]", _to_traditional(text).translate(_CUV_VARIANTS)))
     return {han[i:i + 2] for i in range(len(han) - 1)}
 
 
@@ -117,15 +161,18 @@ def reads_scripture(text: str, slug: str, bible: Bible) -> bool:
         for v in verses:
             union.update(v)
         verses.append(union)
-    if any(_is_reading(sample, verse) for sample in _reading_samples(text) for verse in verses):
-        return True
-    # Long spoken sentences without quotation marks can still contain a verbatim verse clause
-    # (e.g. U18 S0111 ending with 12/12 exact CUV bigrams) or read a multi-verse passage in
-    # Greek word order (e.g. U17 S0058 with 41 matching bigrams at 62% share). Because `slug`
-    # was already selected for this slide, require high overlap to avoid incidental matches.
-    full = _bigrams(text)
-    if any(len(full & verse) >= 20 and _share(full, verse) >= 0.55 for verse in verses):
-        return True
+    stripped = re.sub(r"[（(][^）)]*[）)]", "", text)
+    candidates_text = (text, stripped) if stripped != text else (text,)
+    for candidate in candidates_text:
+        if any(_is_reading(sample, verse) for sample in _reading_samples(candidate) for verse in verses):
+            return True
+        # Long spoken sentences without quotation marks can still contain a verbatim verse clause
+        # (e.g. U18 S0111 ending with 12/12 exact CUV bigrams) or read a multi-verse passage in
+        # Greek word order (e.g. U17 S0058 with 41 matching bigrams at 62% share). Because `slug`
+        # was already selected for this slide, require high overlap to avoid incidental matches.
+        full = _bigrams(candidate)
+        if any(len(full & verse) >= 20 and _share(full, verse) >= 0.55 for verse in verses):
+            return True
     if not re.search(r"…+|\.{3,}", text):
         clauses = [c for c in re.split(r"[，、。；：？！]+", text) if c.strip()]
         for i, clause in enumerate(clauses):
@@ -138,6 +185,12 @@ def reads_scripture(text: str, slug: str, bible: Bible) -> bool:
                 tail = _bigrams("".join(clauses[i:]))
                 if len(tail) >= 10 and any(len(tail & verse) >= 10 and _share(tail, verse) >= 0.70 for verse in verses):
                     return True
+        # Explicit spoken quote intro (e.g. 「羅馬第二章第六節告訴我們說，我們已經在罪上死了」)
+        # followed by a shorter core verse clause (Romans 7 U08 S0106).
+        for m in re.finditer(r"(?:告訴我們|這裏|這裡|聖經|經上|經文|保羅|耶穌)說[，,：:]\s*([^。？！]+)", text):
+            qb = _bigrams(m.group(1))
+            if len(qb) >= 5 and any(len(qb & verse) >= 5 and _share(qb, verse) >= 0.60 for verse in verses):
+                return True
     return False
 
 
@@ -180,10 +233,17 @@ def evaluate(
         for slug in sorted(missing):
             problems.append(f"{slide['title']}（{line['id']}）: 他在念 {slug}，畫面沒有顯示這節經文")
         spoken_only = re.sub(r"（註：[^）]*）", "", line["text"])
+        spoken_only = _EDITORIAL_ORIGINAL_GLOSS.sub("", spoken_only)
         if _ORIGINAL_SCRIPT.search(spoken_only) or _EXPLAINS_ORIGINAL.search(spoken_only):
             notes = [n for n in slide.get("inline_notes", []) if n.get("original") or n.get("explanation")]
-            mentioned = any(_ORIGINAL_SCRIPT.search(p["text"]) or _GRAMMAR_WORDS.search(p["text"])
-                            or "原" in p["text"] for p in slide["points"])
+            translits = _greek_transliterations(spoken_only)
+            mentioned = any(
+                _ORIGINAL_SCRIPT.search(p["text"])
+                or _GRAMMAR_WORDS.search(p["text"])
+                or "原" in p["text"]
+                or _mentions_transliteration(p["text"], translits)
+                for p in slide["points"]
+            )
             if not notes and not mentioned:
                 problems.append(f"{slide['title']}（{line['id']}）: 他在講原文或文法，這一張沒有原文註解或相應要點")
     return {"problems": problems, "checked_sentences": len(lines)}
@@ -389,6 +449,7 @@ def semantic_packet(slide_record: dict, selection: dict) -> dict:
 
 WINDOW_SLIDES = 8
 WINDOW_MAX_BYTES = 165_000
+MAX_EVAL_WORKERS = 3
 WINDOW_NOTE = ("這次只驗收 slides 裡列出的投影片。context_slides 是前後或被論證引用的其他張，"
                "只供對照前後文，不要為它們給任何判定。")
 
@@ -517,6 +578,12 @@ def _model_checks(raw):
     """Recover the review decisions from the saved provider response."""
     if "windows" in raw:
         return [row for window in raw["windows"] for row in _model_checks(window)]
+    if "inherited_checks" in raw:
+        inherited = raw["inherited_checks"]
+        if not isinstance(inherited, list) or not all(isinstance(row, dict) for row in inherited):
+            raise ValueError("Inherited review checks must be a list of decisions")
+        delta = _model_checks(raw["delta_response"]) if raw.get("delta_response") is not None else []
+        return [*inherited, *delta]
     if "stdout" in raw:
         envelope = json.loads(raw["stdout"])
         if envelope.get("is_error"):
@@ -880,9 +947,214 @@ def _reusable_passed_windows(
         return None, {}
 
 
+def _slide_eval_fingerprint(packet: dict, index: int) -> str:
+    """Fingerprint one slide plus its local source, scoped claims, neighbor boundaries, and criteria."""
+    slides = packet["slides"]
+    slide = slides[index]
+    first, last = slide["first"], slide["last"]
+    own_source = [line for line in packet["source"] if first <= line["id"] <= last]
+    own_sids = {line["id"] for line in own_source}
+    cited_sources = {pt.get("source") for pt in slide.get("points", []) if pt.get("source")}
+    own_claims = [
+        claim for claim in (packet.get("claims") or [])
+        if claim.get("claim_id") in cited_sources
+        or claim.get("stated") in own_sids
+        or any(sid in own_sids for p in claim.get("own_passages", []) for sid in p.get("sentences", []))
+        or any(
+            step.get("evidence_step_id") in cited_sources
+            or any(sid in own_sids for a in step.get("anchors", []) for sid in a.get("sentences", []))
+            for step in claim.get("evidence_steps", [])
+        )
+    ]
+    payload = {
+        "slide": slide,
+        "source": own_source,
+        "claims": own_claims,
+        "prev_last": slides[index - 1]["last"] if index > 0 else None,
+        "next_first": slides[index + 1]["first"] if index + 1 < len(slides) else None,
+        "criteria": packet["criteria"],
+    }
+    return _raw_sha256(payload)
+
+
+def _arg_eval_fingerprint(packet: dict, route: dict) -> str:
+    """Fingerprint one argument requirement plus every slide and sentence it cites."""
+    slides_by_first = {s["first"]: s for s in packet["slides"]}
+    referenced = sorted({route["conclusion_slide"], *route.get("source_slides", {}).values()})
+    payload = {
+        "route": route,
+        "slides": [slides_by_first.get(fid) for fid in referenced],
+        "source": [line for line in packet["source"] if line["id"] in set(route.get("source_sentences", []))],
+    }
+    return _raw_sha256(payload)
+
+
+def _packet_fingerprints(packet: dict) -> tuple[dict[str, str], dict[str, str]]:
+    slide_fps = {
+        slide["first"]: _slide_eval_fingerprint(packet, idx)
+        for idx, slide in enumerate(packet["slides"])
+    }
+    arg_fps = {
+        f"{route['conclusion_slide']}:{route['id']}": _arg_eval_fingerprint(packet, route)
+        for route in packet.get("argument_requirements", [])
+    }
+    return slide_fps, arg_fps
+
+
+def _reusable_passed_slides(
+    previous_receipt_path: Path | None,
+    *,
+    model: str,
+    criteria: dict[str, str],
+) -> tuple[str | None, dict[str, tuple[str, list[dict[str, Any]]]], dict[str, tuple[str, dict[str, Any]]]]:
+    """Return (prev_sha, reusable_slides, reusable_args) for unchanged slides/routes that passed."""
+    if previous_receipt_path is None or not previous_receipt_path.is_file():
+        return None, {}, {}
+    try:
+        raw_bytes = previous_receipt_path.read_bytes()
+        prev_sha = hashlib.sha256(raw_bytes).hexdigest()
+        prev = json.loads(raw_bytes)
+        prev_run = prev.get("run") or {}
+        if prev_run.get("model") != model or prev_run.get("criteria") != criteria:
+            return None, {}, {}
+        prev_slide_fps = prev_run.get("slide_fingerprints") or {}
+        prev_arg_fps = prev_run.get("arg_fingerprints") or {}
+        if not isinstance(prev_slide_fps, dict) or not prev_slide_fps:
+            return None, {}, {}
+        prev_model_checks = _model_checks(prev_run["raw_response"])
+        crit_keys = set(criteria)
+        by_slide: dict[str, list[dict[str, Any]]] = {}
+        by_arg: dict[str, dict[str, Any]] = {}
+        for chk in prev_model_checks:
+            sid = chk.get("slide")
+            crit = chk.get("criterion")
+            if not sid or not crit:
+                continue
+            if crit in crit_keys:
+                by_slide.setdefault(sid, []).append(chk)
+            else:
+                by_arg[f"{sid}:{crit}"] = chk
+        reusable_slides: dict[str, tuple[str, list[dict[str, Any]]]] = {}
+        for sid, fp in prev_slide_fps.items():
+            s_checks = by_slide.get(sid) or []
+            if (
+                len(s_checks) == len(crit_keys)
+                and {c["criterion"] for c in s_checks} == crit_keys
+                and all(c.get("passed") is True for c in s_checks)
+            ):
+                reusable_slides[sid] = (fp, s_checks)
+        reusable_args: dict[str, tuple[str, dict[str, Any]]] = {}
+        for key, fp in (prev_arg_fps.items() if isinstance(prev_arg_fps, dict) else ()):
+            chk = by_arg.get(key)
+            if chk is not None and chk.get("passed") is True:
+                reusable_args[key] = (fp, chk)
+        return prev_sha, reusable_slides, reusable_args
+    except (OSError, ValueError, TypeError, KeyError):
+        return None, {}, {}
+
+
+def _build_delta_window(
+    packet: dict,
+    base_window: dict,
+    eval_slides: list[dict],
+    eval_args: list[dict],
+) -> dict:
+    """Build a focused review payload grading only `eval_slides` and `eval_args`, with neighbors as context."""
+    eval_firsts = {s["first"] for s in eval_slides}
+    all_slides = packet["slides"]
+    idx_by_first = {s["first"]: i for i, s in enumerate(all_slides)}
+    cited = {first for route in eval_args for first in route.get("source_slides", {}).values()}
+    ctx_firsts: set[str] = set(cited)
+    for fid in eval_firsts:
+        idx = idx_by_first.get(fid)
+        if idx is not None:
+            if idx > 0:
+                ctx_firsts.add(all_slides[idx - 1]["first"])
+            if idx + 1 < len(all_slides):
+                ctx_firsts.add(all_slides[idx + 1]["first"])
+    context_slides = [s for s in all_slides if s["first"] in ctx_firsts and s["first"] not in eval_firsts]
+    shown = [*eval_slides, *context_slides]
+    needed = {sid for route in eval_args for sid in route.get("source_sentences", [])}
+    spans = [(s["first"], s["last"]) for s in shown]
+    window_source = [
+        line for line in packet["source"]
+        if line["id"] in needed or any(a <= line["id"] <= b for a, b in spans)
+    ]
+    window_sids = {line["id"] for line in window_source}
+    cited_sources = {pt.get("source") for s in shown for pt in s.get("points", []) if pt.get("source")}
+    window_claims = None
+    if isinstance(packet.get("claims"), list):
+        window_claims = [
+            claim for claim in packet["claims"]
+            if claim.get("claim_id") in cited_sources
+            or claim.get("stated") in window_sids
+            or any(sid in window_sids for p in claim.get("own_passages", []) for sid in p.get("sentences", []))
+            or any(
+                step.get("evidence_step_id") in cited_sources
+                or any(sid in window_sids for a in step.get("anchors", []) for sid in a.get("sentences", []))
+                for step in claim.get("evidence_steps", [])
+            )
+        ]
+    return {
+        **{key: value for key, value in base_window.items()
+           if key not in ("argument_requirements", "source", "slides", "context_slides", "claims")},
+        **({"claims": window_claims} if window_claims is not None else {}),
+        **({"argument_requirements": eval_args} if eval_args else {}),
+        "source": window_source,
+        "slides": eval_slides,
+        "context_slides": context_slides,
+    }
+
+
+def _partition_window_inheritance(
+    window: dict,
+    *,
+    slide_fps: dict[str, str],
+    arg_fps: dict[str, str],
+    reusable_slides: dict[str, tuple[str, list[dict[str, Any]]]],
+    reusable_args: dict[str, tuple[str, dict[str, Any]]],
+) -> tuple[list[dict], list[dict], list[dict], dict[str, str], dict[str, str]]:
+    """Split a window into (eval_slides, eval_args, inherited_checks, inherited_slide_fps, inherited_arg_fps)."""
+    routes = window.get("argument_requirements") or []
+    eval_args: list[dict] = []
+    inherited_arg_checks: list[dict] = []
+    inherited_arg_fps: dict[str, str] = {}
+    for route in routes:
+        akey = f"{route['conclusion_slide']}:{route['id']}"
+        cur_fp = arg_fps.get(akey)
+        prev_entry = reusable_args.get(akey)
+        if cur_fp and prev_entry is not None and prev_entry[0] == cur_fp:
+            inherited_arg_checks.append(prev_entry[1])
+            inherited_arg_fps[akey] = cur_fp
+        else:
+            eval_args.append(route)
+    # Any slide that is the conclusion_slide of a non-inherited argument route must stay in eval_slides.
+    forced_eval_firsts = {route["conclusion_slide"] for route in eval_args}
+    eval_slides: list[dict] = []
+    inherited_slide_checks: list[dict] = []
+    inherited_slide_fps: dict[str, str] = {}
+    for slide in window["slides"]:
+        fid = slide["first"]
+        cur_fp = slide_fps.get(fid)
+        prev_entry = reusable_slides.get(fid)
+        if fid not in forced_eval_firsts and cur_fp and prev_entry is not None and prev_entry[0] == cur_fp:
+            inherited_slide_checks.extend(prev_entry[1])
+            inherited_slide_fps[fid] = cur_fp
+        else:
+            eval_slides.append(slide)
+    return (
+        eval_slides,
+        eval_args,
+        [*inherited_slide_checks, *inherited_arg_checks],
+        inherited_slide_fps,
+        inherited_arg_fps,
+    )
+
+
 def run_semantic_eval(slide_path: Path, selection_path: Path, receipt_path: Path, model: str,
                       *, opus_api_spend_root: Path | None = None,
-                      previous_receipt_path: Path | None = None) -> dict:
+                      previous_receipt_path: Path | None = None,
+                      max_workers: int = MAX_EVAL_WORKERS) -> dict:
     """Review the frozen display and write its receipt without editing the candidate."""
     from backend.pipeline.chapter_exposition import chapter_client
 
@@ -923,23 +1195,62 @@ def run_semantic_eval(slide_path: Path, selection_path: Path, receipt_path: Path
         system += "\n" + ARGUMENT_REVIEW_SYSTEM
     schema = {"type": "object", "additionalProperties": False, "required": ["checks"],
               "properties": {"checks": {"type": "array", "items": row}}}
-    if opus_api_spend_root is not None:
-        from backend.pipeline.claim_anthropic_api import ClaimAnthropicAPI
 
-        client = ClaimAnthropicAPI(model=model, max_output_tokens=24000,
-                                   spend_root=opus_api_spend_root.resolve())
-    else:
-        client = chapter_client(model)
+    def _make_client():
+        if opus_api_spend_root is not None:
+            from backend.pipeline.claim_anthropic_api import ClaimAnthropicAPI
+
+            return ClaimAnthropicAPI(model=model, max_output_tokens=24000,
+                                     spend_root=opus_api_spend_root.resolve())
+        return chapter_client(model)
+
+    slide_fps, arg_fps = _packet_fingerprints(packet) if subunit else ({}, {})
+    prev_slide_sha, reusable_slides, reusable_args = (
+        _reusable_passed_slides(previous_receipt_path, model=model, criteria=packet["criteria"])
+        if subunit else (None, {}, {})
+    )
     windows = review_windows(packet) if subunit else []
     inherited_windows: dict[str, dict[str, str]] = {}
-    if windows:
-        # A long unit is reviewed window by window: each call judges only its own slides.
+    inherited_slides_meta: dict[str, dict[str, str]] = {}
+    inherited_args_meta: dict[str, dict[str, str]] = {}
+    client_backend: str | None = None
+
+    def _invoke_window(number: int, payload: dict, eval_args: list[dict], *, use_window_note: bool = True) -> tuple[dict, Any]:
+        nonlocal client_backend
         from backend.pipeline.chapter_slide_claims import RecordedClient, digest
 
+        task_client = _make_client()
+        if opus_api_spend_root is not None:
+            client_backend = task_client.backend
+        w_row = json.loads(json.dumps(row))
+        w_row["properties"]["slide"]["enum"] = [slide["first"] for slide in payload["slides"]]
+        w_row["properties"]["criterion"]["enum"] = [
+            *packet["criteria"], *(route["id"] for route in eval_args)]
+        w_schema = {"type": "object", "additionalProperties": False, "required": ["checks"],
+                    "properties": {"checks": {"type": "array", "items": w_row}}}
+        w_system = (SEMANTIC_SYSTEM + ("\n" + ARGUMENT_REVIEW_SYSTEM if eval_args else "")
+                    + ("\n" + WINDOW_NOTE if use_window_note else ""))
+        w_prompt = json.dumps(payload, ensure_ascii=False)
+        if opus_api_spend_root is not None:
+            request = {"model": model, "system": w_system, "user": w_prompt, "schema": w_schema}
+            task_client.call_artifacts = receipt_path.with_suffix(".reviewer-api") / digest(request) / "transport"
+            answer = task_client.generate_json(w_system, w_prompt, w_schema)
+        else:
+            record_dir = (
+                receipt_path.with_suffix(".reviewer") / f"window-{number}"
+                if windows else receipt_path.with_suffix(".reviewer")
+            )
+            answer = RecordedClient(task_client, record_dir, once=True).generate_json(w_system, w_prompt, w_schema)
+        return answer, getattr(task_client, "last_raw_response", None) or answer
+
+    if windows:
+        # A long unit is reviewed window by window: each call judges only its own slides.
         prev_sha, reusable = _reusable_passed_windows(
             previous_receipt_path, model=model, criteria=packet["criteria"]
         )
-        answers, raws = [], []
+        answers: list[dict | None] = [None] * len(windows)
+        raws: list[Any] = [None] * len(windows)
+        pending_tasks: list[tuple[int, dict, list[dict], list[dict]]] = []
         for number, window in enumerate(windows, 1):
             w_sha = _raw_sha256(window)
             window_expected = (
@@ -949,51 +1260,99 @@ def run_semantic_eval(slide_path: Path, selection_path: Path, receipt_path: Path
             if w_sha in reusable:
                 prev_raw, prev_checks = reusable[w_sha]
                 if not _receipt_checks(prev_checks, window_expected):
-                    answers.append({"checks": prev_checks})
-                    raws.append(prev_raw)
+                    answers[number - 1] = {"checks": prev_checks}
+                    raws[number - 1] = prev_raw
                     inherited_windows[str(number)] = {
                         "from_receipt_sha256": prev_sha or "",
                         "window_packet_sha256": w_sha,
                     }
                     continue
-            window_row = json.loads(json.dumps(row))
-            window_row["properties"]["slide"]["enum"] = [slide["first"] for slide in window["slides"]]
-            window_row["properties"]["criterion"]["enum"] = [
-                *packet["criteria"], *(route["id"] for route in window.get("argument_requirements", []))]
-            window_schema = {"type": "object", "additionalProperties": False, "required": ["checks"],
-                             "properties": {"checks": {"type": "array", "items": window_row}}}
-            window_system = (SEMANTIC_SYSTEM + ("\n" + ARGUMENT_REVIEW_SYSTEM if window.get("argument_requirements") else "")
-                             + "\n" + WINDOW_NOTE)
-            window_prompt = json.dumps(window, ensure_ascii=False)
-            if opus_api_spend_root is not None:
-                request = {"model": model, "system": window_system, "user": window_prompt, "schema": window_schema}
-                client.call_artifacts = receipt_path.with_suffix(".reviewer-api") / digest(request) / "transport"
-                answer = client.generate_json(window_system, window_prompt, window_schema)
+            eval_slides, eval_args, inh_checks, inh_sfps, inh_afps = _partition_window_inheritance(
+                window,
+                slide_fps=slide_fps,
+                arg_fps=arg_fps,
+                reusable_slides=reusable_slides,
+                reusable_args=reusable_args,
+            )
+            for fid, fp in inh_sfps.items():
+                inherited_slides_meta[fid] = {"from_receipt_sha256": prev_slide_sha or "", "slide_fp": fp}
+            for akey, fp in inh_afps.items():
+                inherited_args_meta[akey] = {"from_receipt_sha256": prev_slide_sha or "", "arg_fp": fp}
+            if not eval_slides and not eval_args:
+                answers[number - 1] = {"checks": inh_checks}
+                raws[number - 1] = {"inherited_checks": inh_checks, "delta_response": None}
+                continue
+            if inh_checks:
+                delta_payload = _build_delta_window(packet, window, eval_slides, eval_args)
+                pending_tasks.append((number, delta_payload, eval_args, inh_checks))
             else:
-                answer = RecordedClient(client, receipt_path.with_suffix(".reviewer") / f"window-{number}",
-                                        once=True).generate_json(window_system, window_prompt, window_schema)
-            answers.append(answer)
-            raws.append(getattr(client, "last_raw_response", None) or answer)
+                pending_tasks.append((number, window, window.get("argument_requirements") or [], []))
+
+        def _run_task(task: tuple[int, dict, list[dict], list[dict]]) -> tuple[int, dict, Any]:
+            num, payload, e_args, inh_checks = task
+            ans, r = _invoke_window(num, payload, e_args, use_window_note=True)
+            if inh_checks:
+                return num, {"checks": [*inh_checks, *ans["checks"]]}, {"inherited_checks": inh_checks, "delta_response": r}
+            return num, ans, r
+
+        if len(pending_tasks) > 1 and max_workers > 1:
+            with ThreadPoolExecutor(max_workers=min(max_workers, len(pending_tasks))) as pool:
+                for num, ans, r in pool.map(_run_task, pending_tasks):
+                    answers[num - 1] = ans
+                    raws[num - 1] = r
+        else:
+            for task in pending_tasks:
+                num, ans, r = _run_task(task)
+                answers[num - 1] = ans
+                raws[num - 1] = r
+
         raw = {"windows": raws}
         checks = [check for answer in answers for check in answer["checks"]]
     else:
-        prompt = json.dumps(packet, ensure_ascii=False)
-        if opus_api_spend_root is not None:
-            from backend.pipeline.chapter_slide_claims import digest
-
-            request = {"model": model, "system": system, "user": prompt, "schema": schema}
-            client.call_artifacts = receipt_path.with_suffix(".reviewer-api") / digest(request) / "transport"
-            answer = client.generate_json(system, prompt, schema)
-        elif subunit:
-            # Reuse the exact recorded review when receipt writing was interrupted.
-            from backend.pipeline.chapter_slide_claims import RecordedClient
-
-            answer = RecordedClient(client, receipt_path.with_suffix(".reviewer"), once=True).generate_json(
-                system, prompt, schema)
+        eval_slides, eval_args, inh_checks, inh_sfps, inh_afps = (
+            _partition_window_inheritance(
+                packet,
+                slide_fps=slide_fps,
+                arg_fps=arg_fps,
+                reusable_slides=reusable_slides,
+                reusable_args=reusable_args,
+            )
+            if subunit and (reusable_slides or reusable_args)
+            else (packet["slides"], requirements, [], {}, {})
+        )
+        for fid, fp in inh_sfps.items():
+            inherited_slides_meta[fid] = {"from_receipt_sha256": prev_slide_sha or "", "slide_fp": fp}
+        for akey, fp in inh_afps.items():
+            inherited_args_meta[akey] = {"from_receipt_sha256": prev_slide_sha or "", "arg_fp": fp}
+        if subunit and inh_checks and not eval_slides and not eval_args:
+            raw = {"inherited_checks": inh_checks, "delta_response": None}
+            checks = inh_checks
+        elif subunit and inh_checks:
+            delta_payload = _build_delta_window(packet, packet, eval_slides, eval_args)
+            ans, delta_raw = _invoke_window(1, delta_payload, eval_args, use_window_note=True)
+            raw = {"inherited_checks": inh_checks, "delta_response": delta_raw}
+            checks = [*inh_checks, *ans["checks"]]
         else:
-            answer = client.generate_json(system, prompt, schema)
-        raw = getattr(client, "last_raw_response", None) or answer
-        checks = answer["checks"]
+            client = _make_client()
+            if opus_api_spend_root is not None:
+                client_backend = client.backend
+            prompt = json.dumps(packet, ensure_ascii=False)
+            if opus_api_spend_root is not None:
+                from backend.pipeline.chapter_slide_claims import digest
+
+                request = {"model": model, "system": system, "user": prompt, "schema": schema}
+                client.call_artifacts = receipt_path.with_suffix(".reviewer-api") / digest(request) / "transport"
+                answer = client.generate_json(system, prompt, schema)
+            elif subunit:
+                # Reuse the exact recorded review when receipt writing was interrupted.
+                from backend.pipeline.chapter_slide_claims import RecordedClient
+
+                answer = RecordedClient(client, receipt_path.with_suffix(".reviewer"), once=True).generate_json(
+                    system, prompt, schema)
+            else:
+                answer = client.generate_json(system, prompt, schema)
+            raw = getattr(client, "last_raw_response", None) or answer
+            checks = answer["checks"]
     timing = {}
     if subunit:
         if any(check["criterion"] == "timing" for check in checks):
@@ -1008,12 +1367,19 @@ def run_semantic_eval(slide_path: Path, selection_path: Path, receipt_path: Path
     if subunit:
         receipt["run"]["packet_sha256"] = _raw_sha256(packet)
         receipt["run"]["criteria"] = packet["criteria"]
+        receipt["run"]["slide_fingerprints"] = slide_fps
+        if arg_fps:
+            receipt["run"]["arg_fingerprints"] = arg_fps
         if windows:
             receipt["run"]["window_packets"] = [_raw_sha256(window) for window in windows]
             if inherited_windows:
                 receipt["run"]["inherited_windows"] = inherited_windows
+        if inherited_slides_meta:
+            receipt["run"]["inherited_slides"] = inherited_slides_meta
+        if inherited_args_meta:
+            receipt["run"]["inherited_args"] = inherited_args_meta
     if opus_api_spend_root is not None:
-        receipt["run"].update(backend=client.backend, usage=raw.get("usage"))
+        receipt["run"].update(backend=client_backend or "anthropic_api", usage=raw.get("usage") if isinstance(raw, dict) else None)
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=receipt_path.parent, delete=False) as tmp:
         temp = Path(tmp.name)
     try:

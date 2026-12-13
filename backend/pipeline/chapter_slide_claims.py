@@ -399,11 +399,29 @@ def point_spans(context: dict, slides: list[dict], *, source_lines=None) -> list
     從引子開始，要點講的多是後面的結論，所以時間不能取這一步的第一句；由模型指出
     他講出這條要點的那一句，程序只核對它沒有跑出這一步。"""
     index = source_context_index(context, source_lines)
+    pos = {line["id"]: i for i, line in enumerate(source_lines or [])}
     problems = []
     for slide in slides:
+        s_first = slide.get("first") or ""
+        s_last = slide.get("last") or ""
         for point in slide["points"]:
             entry = index.get(point.get("source") or "")
             if entry and not entry["first"] <= point["sentence"] <= entry["last"]:
+                # Allow a tight ±2 sentence tolerance across an arbitrary transcript-piece
+                # boundary when the slide itself already overlaps the source span (e.g.
+                # 1 Cor (5) U01: S0827 at end of piece vs C037 S0828-S0835 in next piece).
+                if (
+                    pos
+                    and s_first
+                    and s_last
+                    and s_first <= entry["last"]
+                    and entry["first"] <= s_last
+                    and point["sentence"] in pos
+                    and entry["first"] in pos
+                    and entry["last"] in pos
+                    and (pos[entry["first"]] - 2 <= pos[point["sentence"]] <= pos[entry["last"]] + 2)
+                ):
+                    continue
                 problems.append(f"{slide['title']}: 要點「{point['text']}」綁在 {point['sentence']}，"
                                 f"但它的 source {point['source']} 在 {entry['first']}–{entry['last']}")
     return problems
@@ -459,6 +477,17 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
     reported = set()
     stated = {c['claim_id']: c['stated'] for c in context.get('claims', [])
               if isinstance(c.get('stated'), str) and c['stated'].startswith('S')}
+    claim_sentences = {
+        c['claim_id']: [s for p in c.get('own_passages', []) for s in p.get('sentences', [])]
+        for c in context.get('claims', [])
+    }
+    for c in context.get('claims', []):
+        for step in c.get('evidence_steps', []):
+            sid_key = step.get('evidence_step_id')
+            if sid_key:
+                claim_sentences.setdefault(sid_key, []).extend(
+                    s for a in step.get('anchors', []) for s in a.get('sentences', [])
+                )
     for rid, entry in sorted(index.items(), key=lambda kv: (kv[1]["first"], kv[0])):
         if rid in listened:
             continue
@@ -487,9 +516,20 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
             if all(any(chapter_slides.scripture_covers(ref, wanted) for ref in shown)
                    for wanted in map(parse_reference, readings[rid])):
                 continue
-        if not any(point.get("source") in related for point in slide["points"]):
+        candidate_slides = [slide]
+        for sent in claim_sentences.get(rid, ()):
+            other = next((s for s in slides if s["first"] <= sent <= s["last"]), None)
+            if other is not None and other not in candidate_slides:
+                candidate_slides.append(other)
+        if not any(point.get("source") in related for s in candidate_slides for point in s["points"]):
             problem = (f"{slide['title']}（{at}）: 他在講「{entry['statement'][:40]}」（{rid}），"
                        f"這一張沒有要點屬於它的 Claim（{'、'.join(sorted(entry['claims']))}）")
+            point_cap = chapter_slides.SUBUNIT_MOST_POINTS if context.get("scope") == "subunit" else chapter_slides.MOST_POINTS
+            if len(slide.get("points") or []) >= point_cap:
+                problem += (
+                    f"；本張已有 {len(slide['points'])} 個要點（已達單張上限），"
+                    "不可靠刪改既有要點硬擠，請將本張拆成兩張投影片讓未覆蓋的 Claim 都有歸屬"
+                )
             problems.append(problem)
             reported.add(at)
     return problems

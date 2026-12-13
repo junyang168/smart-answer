@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import json
+import shutil
 import os
 from pathlib import Path
 import re
@@ -108,16 +109,23 @@ def _chapter_for_passage(passage_text: str, *, preferred_book: str | None = None
     """Resolve default chapter slug from a unit's Chinese passage string (any Bible book)."""
     from backend.api.scripture import reference_slugs
 
-    normalized = slide_input._normalize_passage_numerals(passage_text)
+    normalized = slide_input._normalize_passage_numerals(re.sub(r"[（(][^）)]*[）)]", "", passage_text))
     clauses = [c.strip() for c in re.split(r"[；;]", normalized) if c.strip()]
     # Ignore trailing cross-reference clauses explicitly marked as 旁證/旁证.
     primary_clauses = [clauses[0]] + [c for c in clauses[1:] if "旁證" not in c and "旁证" not in c] if clauses else []
     target_text = "；".join(primary_clauses)
     parts = [p.strip() for p in re.split(r"[；;、,，]", target_text) if p.strip()]
+
+    def _part_slugs(part: str) -> list[str]:
+        slugs = reference_slugs(part) or []
+        if not slugs and re.search(r"\d+$", part):
+            slugs = reference_slugs(f"{part}:1") or []
+        return slugs
+
     if preferred_book:
         pref = preferred_book.lower()
         for part in parts:
-            for slug in reference_slugs(part) or []:
+            for slug in _part_slugs(part):
                 book, chap = slug.split("-")[:2]
                 if book.lower() == pref and chap.isdigit():
                     return _book_chapter_slug(book, int(chap))
@@ -128,14 +136,14 @@ def _chapter_for_passage(passage_text: str, *, preferred_book: str | None = None
         raise ValueError(f"Cannot resolve {pref} chapter from passage: {passage_text!r}")
 
     for part in parts:
-        for slug in reference_slugs(part) or []:
+        for slug in _part_slugs(part):
             if slug.startswith("mat-"):
                 return matthew_chapter_slug(int(slug.split("-")[1]))
     match = re.search(r"(?:馬太福音|馬太|太)\s*(\d+)", target_text)
     if match:
         return matthew_chapter_slug(int(match.group(1)))
     for part in parts:
-        for slug in reference_slugs(part) or []:
+        for slug in _part_slugs(part):
             book, chap = slug.split("-")[:2]
             if chap.isdigit():
                 return _book_chapter_slug(book, int(chap))
@@ -593,6 +601,117 @@ def _scripture_normalization_diffs(run_dir: str | None) -> list[str]:
     return diffs
 
 
+def _detect_repeated_attempt_findings(run_dir: str | None) -> list[dict[str, Any]]:
+    """Flag any (slide, criterion) failing across >=2 consecutive attempts of the same unit.
+
+    When the writer cannot clear the exact same (slide, criterion) across consecutive
+    revisions (e.g. attempt-1 -> attempt-2 -> attempt-3), it strongly signals a code or
+    timing/windowing deadlock rather than a one-off writer slip.
+    """
+    if not run_dir:
+        return []
+    rdir = Path(run_dir)
+    if not rdir.name.startswith("attempt-"):
+        return []
+    udir = rdir.parent
+    if not udir.is_dir():
+        return []
+    attempt_dirs = sorted(
+        (p for p in udir.glob("attempt-*") if p.is_dir()),
+        key=lambda p: (int(p.name.split("-", 1)[1]) if p.name.split("-", 1)[1].isdigit() else 999, p.name),
+    )
+    if len(attempt_dirs) < 2:
+        return []
+    per_attempt: list[tuple[str, dict[tuple[str, str], str]]] = []
+    for adir in attempt_dirs:
+        ev_path = adir / "round1.semantic-eval.json"
+        if not ev_path.is_file():
+            continue
+        try:
+            ev = json.loads(ev_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        failed: dict[tuple[str, str], str] = {}
+        for chk in ev.get("checks") or []:
+            if not chk.get("passed", True):
+                key = (str(chk.get("slide") or ""), str(chk.get("criterion") or ""))
+                failed[key] = str(chk.get("evidence") or "")
+        per_attempt.append((adir.name, failed))
+    if len(per_attempt) < 2:
+        return []
+    streaks: dict[tuple[str, str], list[str]] = {}
+    best_streak: dict[tuple[str, str], tuple[list[str], str]] = {}
+    for att_name, failed in per_attempt:
+        for key in list(streaks.keys()):
+            if key not in failed:
+                del streaks[key]
+        for key, evidence in failed.items():
+            streaks.setdefault(key, []).append(att_name)
+            cur = streaks[key]
+            if len(cur) >= 2 and len(cur) >= len(best_streak.get(key, ([], ""))[0]):
+                best_streak[key] = (list(cur), evidence)
+    return [
+        {
+            "slide": slide,
+            "criterion": criterion,
+            "attempts": attempts,
+            "streak": len(attempts),
+            "evidence": evidence,
+        }
+        for (slide, criterion), (attempts, evidence) in sorted(best_streak.items())
+    ]
+
+
+def _classify_rejection_problem(msg: str) -> str:
+    if "這一張沒有要點屬於它的 Claim" in msg:
+        return "missing_claim_on_slide"
+    if "他在講原文或文法" in msg:
+        return "missing_original_grammar_note"
+    if "無法在和合本" in msg:
+        return "cuv_inline_note_span_mismatch"
+    if "經文註解未對應本張已顯示的經節" in msg:
+        return "orphaned_inline_note_no_scripture"
+    if "要點" in msg and "但它的 source" in msg:
+        return "point_source_sentence_mismatch"
+    if "他在念" in msg or "它在念" in msg:
+        return "unshown_read_aloud_scripture"
+    if "綁同一句" in msg:
+        return "duplicate_point_same_sentence"
+    if "要點" in msg and "條" in msg:
+        return "slide_point_count_limit"
+    return "other"
+
+
+def cross_series_rejection_red_flags(series_root: Path, *, min_series: int = 3) -> list[dict[str, Any]]:
+    """Scan all series' rejected slide drafts and flag rejection patterns hitting >= `min_series` distinct series."""
+    if not series_root.is_dir():
+        return []
+    by_cat: dict[str, dict[str, Any]] = {}
+    for sdir in sorted(series_root.iterdir()):
+        orch_dir = sdir / "slides-orchestrator"
+        if not orch_dir.is_dir():
+            continue
+        for rf in orch_dir.rglob("*.rejected.json"):
+            try:
+                rd = json.loads(rf.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            for p in rd.get("problems") or []:
+                cat = _classify_rejection_problem(str(p))
+                if cat == "other":
+                    continue
+                entry = by_cat.setdefault(cat, {"category": cat, "count": 0, "series": set()})
+                entry["count"] += 1
+                entry["series"].add(sdir.name)
+    flags = [
+        {"category": e["category"], "count": e["count"], "series_count": len(e["series"]), "series": sorted(e["series"])}
+        for e in by_cat.values()
+        if len(e["series"]) >= min_series
+    ]
+    flags.sort(key=lambda item: (-item["series_count"], -item["count"], item["category"]))
+    return flags
+
+
 def render_report(state: dict[str, Any], *, ledger_path: Path | None = None) -> str:
     """Render deterministic failure/RCA markdown report with cross-series ledger alerts."""
     lines = [
@@ -604,6 +723,7 @@ def render_report(state: dict[str, Any], *, ledger_path: Path | None = None) -> 
     passed_units = 0
     issue_rows: list[str] = []
     norm_diffs: list[str] = []
+    deadlock_alerts: list[str] = []
     current_categories: dict[str, list[str]] = {}
     for uid in sorted(units):
         u = units[uid]
@@ -634,11 +754,24 @@ def render_report(state: dict[str, Any], *, ledger_path: Path | None = None) -> 
             )
             for diff in _scripture_normalization_diffs(r.get("run_dir")):
                 norm_diffs.append(f"- **{uid}** (`{source_id}`): {diff}")
+            for dl in _detect_repeated_attempt_findings(r.get("run_dir")):
+                deadlock_alerts.append(
+                    f"- **{uid}** (`{dl['slide']} {dl['criterion']}`)：連續 **{dl['streak']}** 輪重複失敗"
+                    f"（{' → '.join(dl['attempts'])}）→ **疑似程式／檢核死鎖，嚴禁當偶發直接重跑**；"
+                    f"原文：{dl['evidence'][:140].replace(chr(10), ' ')}"
+                )
 
     lines.extend([
         f"- 單元進度：**{passed_units} / {len(units)}** 全部通過",
         "",
     ])
+    if deadlock_alerts:
+        lines.extend([
+            "## 疑似程式死鎖告警（DEADLOCK / SYSTEMIC SUSPECT — 連續多輪同項失敗）",
+            "",
+            *deadlock_alerts,
+            "",
+        ])
     if not issue_rows:
         lines.append("所有單元錄音皆已通過，無失敗或待 RCA 項目。")
     else:
@@ -674,6 +807,18 @@ def render_report(state: dict[str, Any], *, ledger_path: Path | None = None) -> 
                 "## 跨系列台帳升格警示（SYSTEMIC CANDIDATE）",
                 "",
                 *escalations,
+            ])
+    if ledger_path is not None and ledger_path.parent.is_dir():
+        red_flags = cross_series_rejection_red_flags(ledger_path.parent)
+        if red_flags:
+            lines.extend([
+                "",
+                "## 跨系列確定性退回紅燈（>= 3 系列）",
+                "",
+                *[
+                    f"- **`{rf['category']}`**：跨 **{rf['series_count']}** 個系列累計 **{rf['count']}** 次退回（優先做系統 RCA）"
+                    for rf in red_flags
+                ],
             ])
     return "\n".join(lines) + "\n"
 
@@ -756,6 +901,7 @@ def orchestrate(
                 if review_model is not None:
                     kwargs["review_model"] = review_model
                 waits = 0
+                timeout_retries = 0
                 while True:
                     try:
                         return runner(
@@ -769,6 +915,24 @@ def orchestrate(
                         if failover.is_quota_error(exc) and wait_on_quota and waits < 24:
                             waits += 1
                             sleep_fn(failover.reset_seconds(str(exc)))
+                            continue
+                        if "TimeoutExpired" in str(exc) and timeout_retries < 1:
+                            timeout_retries += 1
+                            # Remove incomplete RecordedClient call dirs (missing answer.json) so the retry
+                            # is not blocked by `One-shot request has no recorded answer; no automatic retry`.
+                            for base_name in ("calls", "argument-plan", "diagram-plan", "round1.semantic-eval.reviewer"):
+                                base_dir = out_dir / base_name
+                                if not base_dir.is_dir():
+                                    continue
+                                for req_file in list(base_dir.rglob("request.json")):
+                                    cdir = req_file.parent
+                                    if not (cdir / "answer.json").is_file():
+                                        shutil.rmtree(cdir, ignore_errors=True)
+                            # Drop Codex reasoning_effort from high -> medium on timeout retry to break
+                            # deterministic >600s high-reasoning loops (e.g. 2 Cor (1) U06).
+                            if runner is subunit_slides.run:
+                                kwargs["slide_reasoning_effort"] = "medium"
+                            sleep_fn(5)
                             continue
                         raise
 
@@ -996,8 +1160,8 @@ def repair_unit_once(
     - Stages immediately into `/admin/wang/slide-previews` if independent eval passes.
     """
     resolved_data_dir = Path(data_dir) if data_dir is not None else Path(DATA_BASE_PATH)
-    cfg = {**config, "only_units": [unit_id]}
-    plan = plan_series(cfg, run_root=run_root, data_dir=resolved_data_dir, unit_mode=True)
+    cfg = {**config, "only_units": [unit_id], "data_dir": str(resolved_data_dir)}
+    plan = plan_series(cfg, run_root=run_root, unit_mode=True)
     out_root = Path(plan["run_root"])
     unit_plan = next((u for u in plan["units"] if u["unit_id"] == unit_id), None)
     if unit_plan is None:
@@ -1030,7 +1194,7 @@ def repair_unit_once(
         except (OSError, ValueError):
             findings_before = []
 
-    runner = run_fn or chapter_subunit_slides.run
+    runner = run_fn or subunit_slides.run
     stager = stage_fn or slide_preview.stage
     prepared = (rec["selection"], rec["context"])
     res = runner(
@@ -1039,7 +1203,7 @@ def repair_unit_once(
         unit_id,
         next_dir,
         prepared=prepared,
-        revise_from=prev_dir,
+        revise_from=prev_dir if prev_eval.is_file() else None,
         review_model=review_model or "gemini-4-neon-high",
     )
     passed = res.get("status") == "passed"

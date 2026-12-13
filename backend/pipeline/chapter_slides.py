@@ -270,13 +270,17 @@ def response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
         for spec in (point, properties["inline_notes"]["items"]):
             spec["properties"]["evidence_sentence"] = spec["properties"].pop("sentence")
             spec["required"] = ["evidence_sentence" if name == "sentence" else name for name in spec["required"]]
-        scripture = properties["scriptures"]["items"]
-        scripture["properties"].pop("sentence")
-        scripture["required"].remove("sentence")
+        # Keep `sentence` in both properties and required (OpenAI strict JSON schema
+        # requires every property to be listed in `required`); writer passes "" to use
+        # automatic timing or a valid sentence ID (e.g. "S0108") to anchor explicitly.
     # The cap goes only where parallel examples are shown item by item (U02); elsewhere the writer
     # must split a slide instead of writing eleven points (U10). A unit slide holds six.
     if claim_context.get("scope") == "subunit":
         schema["properties"]["slides"]["items"]["properties"]["points"]["maxItems"] = SUBUNIT_MOST_POINTS
+        # Allow 1 point in JSON schema for ultra-short (1-2 sentence) subunit slides so the
+        # writer is not forced to duplicate a single sentence (checked() still enforces
+        # FEWEST_POINTS=2 on slides spanning >=3 sentences; e.g. 2 Cor (2) U06 S0001).
+        schema["properties"]["slides"]["items"]["properties"]["points"]["minItems"] = 1
     if any(case.get("listed") for case in claim_context.get("argument_cases") or []):
         # A listed slide may hold one point per thing he says (#921); the program sets its limit.
         schema["properties"]["slides"]["items"]["properties"]["points"].pop("maxItems", None)
@@ -603,19 +607,46 @@ def _earlier_term_introduction(
     return None
 
 
-def parse_unit_verses(text: str, chapter: Chapter, chapters: tuple[int, ...]) -> list[str] | None:
+def parse_unit_verses(
+    text: str,
+    chapter: Chapter,
+    chapters: tuple[int, ...],
+    *,
+    chapter_books: dict[int, str] | None = None,
+) -> list[str] | None:
     """Verse labels of a series unit that spans chapters (U16: 太13:53–58, 太14, 太15:21–28);
-    each label must fall in one of the unit's own chapters."""
-    book = chapter_material.verse_range(chapter.passage)[0]
+    each label must fall in one of the unit's own chapters.
+
+    If `text` explicitly names a book (e.g. `馬太福音 5:17-18` or `太 5:17-18`), preserves that
+    book. For bare `chapter:verse` (e.g. `5:17-18`), prefers `chapter_books[chapter_num]` when
+    the slide's displayed scriptures unambiguously identify a cross-book chapter (e.g. Ruxin
+    Romans 9 U10 expounding Matt 5:17-18 under a rom-7 chapter).
+    """
+    raw_text = str(text or "").strip()
+    if raw_text:
+        from backend.api.scripture import parse_reference, slide_reference_slugs
+
+        explicit_slugs = slide_reference_slugs(raw_text)
+        if explicit_slugs:
+            valid = []
+            for slug in explicit_slugs:
+                ref = parse_reference(slug)
+                if ref is None or ref["chapter"] not in chapters:
+                    return None
+                valid.append(slug)
+            return valid
+    default_book = chapter_material.verse_range(chapter.passage)[0]
     out: list[str] = []
-    for match in chapter_exposition._VERSE.finditer(str(text or "")):
+    for match in chapter_exposition._VERSE.finditer(raw_text):
         first_chapter, first, second_chapter, last = match.groups()
         if second_chapter and second_chapter != first_chapter:
             return None
+        ch_num = int(first_chapter)
         start, end = int(first), int(last) if last else int(first)
-        if end < start or int(first_chapter) not in chapters:
+        if end < start or ch_num not in chapters:
             return None
-        out.append(f"{book}-{int(first_chapter)}-{start}" + (f"-{end}" if end != start else ""))
+        book = (chapter_books or {}).get(ch_num, default_book).lower()
+        out.append(f"{book}-{ch_num}-{start}" + (f"-{end}" if end != start else ""))
     return out or None
 
 
@@ -686,6 +717,24 @@ def check(
     if problems:
         return problems, unshown, []
 
+    default_book, default_chapter = chapter_material.verse_range(chapter.passage)[:2]
+    unit_books_by_ch: dict[int, set[str]] = {}
+    for item in verified_scriptures:
+        ref = parse_reference(item["slug"])
+        if ref is not None:
+            unit_books_by_ch.setdefault(ref["chapter"], set()).add(ref["slug_book"].lower())
+    for slide in slides:
+        for item in slide.get("scriptures") or []:
+            for slug in slide_reference_slugs(str(item.get("ref") or "")):
+                ref = parse_reference(slug)
+                if ref is not None:
+                    unit_books_by_ch.setdefault(ref["chapter"], set()).add(ref["slug_book"].lower())
+    unit_chapter_books = {
+        ch: next(iter(bks))
+        for ch, bks in unit_books_by_ch.items()
+        if len(bks) == 1 and ch != default_chapter
+    }
+
     normalised: list[dict[str, Any]] = []
     verse_cache: dict[Path, dict[str, str]] = {}
     for index, slide in enumerate(slides):
@@ -732,14 +781,9 @@ def check(
         # the usual limit (U05: two reasons for hating tax collectors let ten points through).
         counted = [point for point in points
                    if not any(a <= point["sentence"] <= b for a, b in list_spans)] if listed else points
-        if len(points) < FEWEST_POINTS or len(counted) > limit:
+        min_points = 1 if allow_no_chapter_verses and len(own_ids) <= 2 else FEWEST_POINTS
+        if len(points) < min_points or len(counted) > limit:
             problems.append(f"{title}: 要點 {len(points)} 條")
-        verse_field = str(slide.get("verses") or "")
-        verses = ([] if allow_no_chapter_verses and not verse_field.strip()
-                  else parse_unit_verses(verse_field, chapter, unit_chapters) if unit_chapters
-                  else parse_slide_verses(verse_field, chapter))
-        if verses is None:
-            problems.append(f"{title}: 經節讀不出來或不在這一章（{slide.get('verses')}）")
         scriptures = []
         for item in slide.get("scriptures") or []:
             slugs = slide_reference_slugs(str(item.get("ref") or ""))
@@ -763,6 +807,22 @@ def check(
                           or reads_scripture(text_at[item["sentence"]], item["slug"], bible)] + confirmed
         scriptures = merge_scripture_ranges(scriptures, own_ids)
         shown = [parse_reference(item["slug"]) for item in scriptures]
+        books_by_ch: dict[int, set[str]] = {}
+        for ref in shown:
+            if ref is not None:
+                books_by_ch.setdefault(ref["chapter"], set()).add(ref["slug_book"].lower())
+        slide_chapter_books = {
+            ch: next(iter(bks))
+            for ch, bks in books_by_ch.items()
+            if len(bks) == 1 and ch != default_chapter
+        }
+        chapter_books = {**unit_chapter_books, **slide_chapter_books}
+        verse_field = str(slide.get("verses") or "")
+        verses = ([] if allow_no_chapter_verses and not verse_field.strip()
+                  else parse_unit_verses(verse_field, chapter, unit_chapters, chapter_books=chapter_books) if unit_chapters
+                  else parse_slide_verses(verse_field, chapter))
+        if verses is None:
+            problems.append(f"{title}: 經節讀不出來或不在這一章（{slide.get('verses')}）")
         for line in own:
             for _, slug in spoken_references(line["text"]):
                 if not _covers(shown, parse_reference(slug)):
@@ -787,6 +847,18 @@ def check(
                 scripture = later
             if scripture is not None:
                 note = {**note, "scripture": scripture["slug"]}
+            elif (verified_scriptures
+                  and note["sentence"] in own_ids
+                  and wanted is not None
+                  and wanted["start"] <= note["verse"] <= wanted["end"]
+                  and note["span"].strip()
+                  and _covers(
+                      [parse_reference(v) for v in (verses or [])]
+                      + [parse_reference(item["slug"]) for item in verified_scriptures],
+                      wanted,
+                  )):
+                # 經文對時未在本張顯示此經節（例如前一張已讀出本段經文或引用經文、本張僅口頭延續說明），略過無法掛載的行內註解，不因此退回整份投影片。
+                continue
             ref = parse_reference(scripture["slug"]) if scripture else None
             if (note["sentence"] not in own_ids or ref is None
                     or not ref["start"] <= note["verse"] <= ref["end"]
@@ -804,10 +876,11 @@ def check(
                 except (OSError, ValueError):
                     verse_cache[path] = {}
             text = verse_cache[path].get(str(note["verse"]), "")
-            folded = _fold_variants(text).find(_fold_variants(note["span"]))
-            if folded >= 0 and _fold_variants(text).count(_fold_variants(note["span"])) == 1:
-                # 模型寫「得著」、和合本檔是「得着」：同一個字。存和合本的寫法，頁面才找得到。
-                note = {**note, "span": text[folded:folded + len(note["span"])]}
+            if text.strip() == "併於上節" and note["verse"] > 1:
+                text = verse_cache[path].get(str(note["verse"] - 1), "")
+            resolved_span = _locate_cuv_span(text, note["span"])
+            if resolved_span is not None:
+                note = {**note, "span": resolved_span}
             if text.count(note["span"]) != 1:
                 hint = f"（該節和合本原文：「{text}」，請改用其中完全相符且唯一出現的連續字串）" if text else ""
                 problems.append(f"{title}: 無法在和合本 {note['scripture']} 第 {note['verse']} 節唯一定位「{note['span']}」{hint}")
@@ -827,11 +900,52 @@ def check(
 
 
 #: 和合本檔與模型輸出常用不同寫法的同一個字；逐字等長替換，只用來定位。
-_VARIANTS = str.maketrans({"着": "著", "裏": "裡", "峯": "峰", "綫": "線", "麪": "麵", "衆": "眾", "爲": "為", "僞": "偽"})
+_VARIANTS = str.maketrans({
+    "着": "著", "裏": "裡", "峯": "峰", "綫": "線", "麪": "麵", "衆": "眾", "爲": "為", "僞": "偽",
+    "儆": "警", "綑": "捆", "哪": "那", "做": "作", "致": "至",
+})
 
 
 def _fold_variants(text: str) -> str:
     return text.translate(_VARIANTS)
+
+
+def _locate_cuv_span(text: str, span: str) -> str | None:
+    """Locate `span` uniquely in CUV `text`, tolerating 1-to-1 CUV orthography variants
+    and inline translator brackets `〔...〕` that split a phrase (e.g. `那無罪〔無罪：原文作不知罪〕的`).
+    Returns the exact substring of `text` whose `text.count(resolved) == 1`, or None."""
+    if not text or not span:
+        return None
+    if text.count(span) == 1:
+        return span
+    folded_text = _fold_variants(text)
+    folded_span = _fold_variants(span)
+    if folded_text.count(folded_span) == 1:
+        idx = folded_text.find(folded_span)
+        return text[idx:idx + len(span)]
+    # Strip CUV inline translator brackets 〔...〕 while preserving original character indices.
+    stripped_chars: list[str] = []
+    orig_indices: list[int] = []
+    depth = 0
+    for i, ch in enumerate(text):
+        if ch == "〔":
+            depth += 1
+        elif ch == "〕" and depth > 0:
+            depth -= 1
+        elif depth == 0:
+            stripped_chars.append(ch)
+            orig_indices.append(i)
+    if len(stripped_chars) < len(text):
+        stripped = "".join(stripped_chars)
+        folded_stripped = _fold_variants(stripped)
+        if folded_stripped.count(folded_span) == 1:
+            idx = folded_stripped.find(folded_span)
+            orig_start = orig_indices[idx]
+            orig_end = orig_indices[idx + len(span) - 1] + 1
+            resolved = text[orig_start:orig_end]
+            if text.count(resolved) == 1:
+                return resolved
+    return None
 
 
 def checked(
@@ -890,9 +1004,9 @@ def checked(
                 problems.append(
                     f"{slide['title']}: 投影片不可橫跨不同堂錄音邊界（{', '.join(crossed)} 為下一堂錄音起點，請從邊界句另起一張）"
                 )
-    if not problems and claim_context is not None:
+    if slides and claim_context is not None:
         from backend.pipeline.chapter_slide_claims import argument_alignment, evidence_scripture_gaps
-        problems = evidence_scripture_gaps(claim_context, slides,
+        problems += evidence_scripture_gaps(claim_context, slides,
             source_lines=[line["text"] for line in sentences(kept)], passage=chapter.passage)
         if outline:
             from backend.pipeline.chapter_slide_claims import point_spans, stale_points
@@ -1069,6 +1183,94 @@ def _reread(scriptures: list[dict[str, Any]], own: list[dict[str, Any]], lines: 
     return sorted(timed, key=lambda item: item["at"])
 
 
+#: Local patch revision activates only when the unit has at least this many slides.
+PATCH_MIN_SLIDES = 10
+
+
+def patch_response_schema(claim_context: dict[str, Any] | None) -> dict[str, Any]:
+    """Strict JSON schema for local-patch revisions: returns only `patched_slides` (+ optional bindings)."""
+    import copy
+
+    schema = copy.deepcopy(response_schema(claim_context))
+    schema["properties"]["patched_slides"] = schema["properties"].pop("slides")
+    schema["required"] = ["patched_slides" if name == "slides" else name for name in schema["required"]]
+    return schema
+
+
+def merge_slide_patch(
+    previous_answer: dict[str, Any],
+    patch_response: dict[str, Any],
+    allowed_firsts: list[str] | set[str],
+    *,
+    sentence_order: dict[str, int],
+) -> tuple[list[str], dict[str, Any] | None]:
+    """Merge `patched_slides` (and optional `argument_bindings`) into `previous_answer` without touching other slides."""
+    import copy
+
+    prev_slides = previous_answer.get("slides") or []
+    patched = patch_response.get("patched_slides")
+    if not isinstance(patched, list) or not patched:
+        return (["patched_slides 不可為空"], None)
+    allowed_set = set(allowed_firsts)
+    # Build allowed sentence-index spans [lo, hi) for each target slide in previous_answer.
+    slot_spans: list[tuple[int, int, int]] = []
+    for idx, slide in enumerate(prev_slides):
+        fid = slide.get("first")
+        if fid not in allowed_set or fid not in sentence_order:
+            continue
+        lo = sentence_order[fid]
+        hi = sentence_order[prev_slides[idx + 1]["first"]] if idx + 1 < len(prev_slides) and prev_slides[idx + 1].get("first") in sentence_order else len(sentence_order)
+        slot_spans.append((idx, lo, hi))
+    if not slot_spans:
+        return ([f"找不到可修補的目標投影片：{sorted(allowed_set)}"], None)
+
+    seen_firsts: set[str] = set()
+    by_slot: dict[int, list[dict[str, Any]]] = {}
+    problems: list[str] = []
+    for item in patched:
+        fid = item.get("first")
+        if not isinstance(fid, str) or fid not in sentence_order:
+            problems.append(f"patched_slides 包含無效的起始句號 {fid!r}")
+            continue
+        if fid in seen_firsts:
+            problems.append(f"patched_slides 出現重複的起始句號 {fid}")
+            continue
+        seen_firsts.add(fid)
+        pos = sentence_order[fid]
+        matched_slot = next((idx for idx, lo, hi in slot_spans if lo <= pos < hi), None)
+        if matched_slot is None:
+            problems.append(f"patched_slides 包含不在指定修補範圍內的投影片 {fid}（僅允許修補 {', '.join(sorted(allowed_set))}）")
+            continue
+        by_slot.setdefault(matched_slot, []).append(copy.deepcopy(item))
+    if problems:
+        return (problems, None)
+
+    merged_slides: list[dict[str, Any]] = []
+    for idx, slide in enumerate(prev_slides):
+        if idx in by_slot:
+            slot_items = sorted(by_slot[idx], key=lambda s: sentence_order[s["first"]])
+            merged_slides.extend(slot_items)
+        else:
+            merged_slides.append(copy.deepcopy(slide))
+
+    merged: dict[str, Any] = copy.deepcopy(previous_answer)
+    merged["slides"] = merged_slides
+    bkey = chapter_slide_arguments.BINDINGS_KEY
+    if bkey in patch_response or bkey in previous_answer:
+        base_bindings = [copy.deepcopy(b) for b in (previous_answer.get(bkey) or [])]
+        by_id = {b["id"]: i for i, b in enumerate(base_bindings) if isinstance(b, dict) and "id" in b}
+        for b in (patch_response.get(bkey) or []):
+            if not isinstance(b, dict) or "id" not in b:
+                continue
+            if b["id"] in by_id:
+                base_bindings[by_id[b["id"]]] = copy.deepcopy(b)
+            else:
+                by_id[b["id"]] = len(base_bindings)
+                base_bindings.append(copy.deepcopy(b))
+        merged[bkey] = base_bindings
+    return ([], merged)
+
+
 def decide(
     chapter: Chapter,
     lecture: str,
@@ -1078,6 +1280,7 @@ def decide(
     force: bool = False,
     claim_context: dict[str, Any] | None = None,
     revision: str | None = None,
+    patch_revision: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     decisions_path = chapter_exposition.record_path(data_base_dir, chapter.passage, lecture)
     if not decisions_path.exists():
@@ -1093,11 +1296,25 @@ def decide(
         from backend.pipeline.chapter_slide_claims import validate_context
         validate_context(claim_context, chapter.passage, lecture, decisions_record,
                          decisions_sha(data_base_dir, chapter.passage, lecture))
-    prompt = user_prompt(lecture, decisions_record, claim_context) + (revision or "")
-    schema = response_schema(claim_context)
     system = system_prompt(chapter, lecture, subunit=(claim_context or {}).get("scope") == "subunit")
-    response = client.generate_json(system, prompt, schema)
-    result = save(chapter, lecture, data_base_dir, response, prompt, kept, getattr(client, "model", ""), claim_context)
+    if patch_revision is not None:
+        prompt = user_prompt(lecture, decisions_record, claim_context) + patch_revision["prompt_suffix"]
+        schema = patch_response_schema(claim_context)
+        sent_order = {line["id"]: idx for idx, line in enumerate(sentences(kept))}
+        response = client.generate_json(system, prompt, schema)
+        merge_problems, merged = merge_slide_patch(
+            patch_revision["previous_answer"], response, patch_revision["target_slides"], sentence_order=sent_order
+        )
+        if merge_problems:
+            result: dict[str, Any] = {"lecture": lecture, "status": "rejected", "problems": merge_problems}
+        else:
+            result = save(chapter, lecture, data_base_dir, merged, prompt, kept, getattr(client, "model", ""), claim_context)
+    else:
+        prompt = user_prompt(lecture, decisions_record, claim_context) + (revision or "")
+        schema = response_schema(claim_context)
+        sent_order = {}
+        response = client.generate_json(system, prompt, schema)
+        result = save(chapter, lecture, data_base_dir, response, prompt, kept, getattr(client, "model", ""), claim_context)
     # 程序核對不通過：把問題和上一份交回模型改，最多 REPAIRS 次。改的是同一份，不換提示詞。
     # A unit gets one repair of a program-check failure (U15: an inline note anchored to the wrong
     # sentence stopped a revision); the reviewer is not called again for it.
@@ -1116,11 +1333,24 @@ def decide(
                 covering = sorted(k for k, v in ctx_index.items() if v["first"] <= sid <= v["last"])
                 if covering:
                     hint_lines.append(f"- 提示：涵蓋 {sid} 的有效 source 為 {', '.join(covering[:8])}")
-        repair = (prompt + "\n\n上一份投影片（JSON）：\n" + json.dumps(response, ensure_ascii=False)
-                  + "\n\n程序核對不通過，請整份交回並改正這些問題（其他照舊）：\n"
-                  + "\n".join([*(f"- {p}" for p in result["problems"]), *hint_lines]))
-        response = client.generate_json(system, repair, schema)
-        result = save(chapter, lecture, data_base_dir, response, prompt, kept, getattr(client, "model", ""), claim_context)
+        if patch_revision is not None:
+            repair = (prompt + "\n\n上一份局部修補（JSON）：\n" + json.dumps(response, ensure_ascii=False)
+                      + "\n\n程序核對不通過，請交回修正後的局部修補 JSON（patched_slides）並改正這些問題：\n"
+                      + "\n".join([*(f"- {p}" for p in result["problems"]), *hint_lines]))
+            response = client.generate_json(system, repair, schema)
+            merge_problems, merged = merge_slide_patch(
+                patch_revision["previous_answer"], response, patch_revision["target_slides"], sentence_order=sent_order
+            )
+            if merge_problems:
+                result = {"lecture": lecture, "status": "rejected", "problems": merge_problems}
+            else:
+                result = save(chapter, lecture, data_base_dir, merged, prompt, kept, getattr(client, "model", ""), claim_context)
+        else:
+            repair = (prompt + "\n\n上一份投影片（JSON）：\n" + json.dumps(response, ensure_ascii=False)
+                      + "\n\n程序核對不通過，請整份交回並改正這些問題（其他照舊）：\n"
+                      + "\n".join([*(f"- {p}" for p in result["problems"]), *hint_lines]))
+            response = client.generate_json(system, repair, schema)
+            result = save(chapter, lecture, data_base_dir, response, prompt, kept, getattr(client, "model", ""), claim_context)
     return result
 
 

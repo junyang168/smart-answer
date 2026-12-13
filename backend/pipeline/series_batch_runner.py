@@ -42,23 +42,55 @@ def _load_sermon_index(data_base_dir: Path) -> dict[str, dict[str, Any]]:
     return {str(r.get("item") or "").strip(): r for r in rows if r.get("item")}
 
 
-def query_loaded_series_ids() -> set[str]:
-    """Return active loaded series IDs from PostgreSQL (``wang_knowledge.change_sets``)."""
+def query_loaded_series_ids(data_base_dir: Path = sup.DEFAULT_DATA_BASE_DIR) -> set[str]:
+    """Return fully loaded series IDs from PostgreSQL (``wang_knowledge.change_sets``).
+
+    Fail-closed end-to-end check: when ``segmentation.json`` exists for a series,
+    require every expected ``unit_id`` to have an active applied/approved/draft
+    change set before treating the series as already loaded.
+    """
     from dotenv import load_dotenv
     from backend.pipeline import argument_review
 
     load_dotenv(".env")
+    loaded_units_by_series: dict[str, set[str]] = {}
     with argument_review.connect() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT DISTINCT metadata->>'series_id'
+                SELECT metadata->>'series_id', metadata->>'unit_id'
                 FROM wang_knowledge.change_sets
                 WHERE status IN ('applied', 'approved', 'draft')
                   AND metadata->>'series_id' IS NOT NULL
                 """
             )
-            return {str(row[0]).strip("\u200b ") for row in cur.fetchall() if row and row[0]}
+            for row in cur.fetchall():
+                if not row or not row[0]:
+                    continue
+                sid = str(row[0]).strip("\u200b ")
+                uid = str(row[1]).strip() if row[1] else ""
+                loaded_units_by_series.setdefault(sid, set())
+                if uid:
+                    loaded_units_by_series[sid].add(uid)
+
+    series_root = Path(data_base_dir) / "unit_argument_series"
+    fully_loaded: set[str] = set()
+    for sid, loaded_uids in loaded_units_by_series.items():
+        seg_path = series_root / sid / "segmentation.json"
+        if seg_path.exists():
+            try:
+                seg = json.loads(seg_path.read_text(encoding="utf-8"))
+                expected_uids = {
+                    str(u.get("unit_id") or "").strip()
+                    for u in (seg.get("units") or [])
+                    if u.get("unit_id")
+                }
+                if expected_uids and not expected_uids.issubset(loaded_uids):
+                    continue
+            except Exception:  # noqa: BLE001
+                continue
+        fully_loaded.add(sid)
+    return fully_loaded
 
 
 def _classify_sermon_media(item: str, sermon_index: dict[str, dict[str, Any]]) -> str:

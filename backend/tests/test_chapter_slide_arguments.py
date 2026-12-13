@@ -395,3 +395,49 @@ def test_a_conclusion_written_as_its_sentence_text_is_read_as_that_sentence():
         pass
     else:
         raise AssertionError("unknown conclusion text must still be rejected")
+
+
+def test_bind_points_error_reports_invalid_and_available_point_sentences():
+    """Romans 3 U09 argument-7: error must name the invalid sentence ID and available points so writer retry can fix it."""
+    from backend.pipeline import chapter_slide_arguments as A
+
+    slides = [{"first": "S0133", "last": "S0157", "points": [{"sentence": "S0155", "text": "非後裔也蒙接納；出埃及時已有同行者。"}]}]
+    route = {
+        "id": "argument-7",
+        "source_sentences": ["S0155", "S0157"],
+        "source_slides": {"S0155": "S0133", "S0157": "S0133"},
+        "conclusion_sentence": "S0155",
+        "conclusion_slide": "S0133",
+    }
+    with pytest.raises(ValueError, match=r"invalid=\['S0157'\].*available=\['S0155'\]"):
+        A.bind_points([route], slides, [{"id": "argument-7", "point_sentences": ["S0155", "S0157"]}])
+
+
+def test_validate_resolves_concatenated_source_sentences_in_conclusion_sentence():
+    """Romans 6 U16: planner concatenated two consecutive source_sentences as conclusion_sentence."""
+    from backend.pipeline import chapter_slide_arguments as A
+
+    s1 = "過犯一增加，罪一定增加。"
+    s2 = "可是罪增加，過犯不一定增加。"
+    source = [{"id": "S0001", "text": s1}, {"id": "S0002", "text": s2}]
+    route = {
+        "conclusion": "過犯增加，罪一定增加；但罪增加，過犯不一定增加。",
+        "inference": "大小氣球包含關係。",
+        "reason": "過犯是大氣球裡的小氣球。",
+        "source_sentences": [s1, s2],
+        "conclusion_sentence": s1 + s2,
+    }
+    [checked] = A.validate([route], source)
+    assert checked["source_sentences"] == ["S0001", "S0002"]
+    assert checked["conclusion_sentence"] == "S0002"
+
+    # Also handles a partial suffix of S0001 + full S0002.
+    s1_long = "很有意思的話，你看啊，我說罪就是一個很大的氣球，所以啊，你過犯一增加，罪一定增加。"
+    source2 = [{"id": "S0004", "text": s1_long}, {"id": "S0005", "text": s2}]
+    route2 = {
+        **route,
+        "source_sentences": [s1_long, s2],
+        "conclusion_sentence": "所以啊，你過犯一增加，罪一定增加。" + s2,
+    }
+    [checked2] = A.validate([route2], source2)
+    assert checked2["conclusion_sentence"] == "S0005"

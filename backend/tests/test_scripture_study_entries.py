@@ -205,24 +205,21 @@ def test_distinct_questions_share_playback_and_verses():
 def test_extract_prompt_aligns_exclusion_and_structural_constraints_with_reviewer():
     from backend.pipeline.scripture_study_entries import EXTRACT_PROMPT
 
+    # Guard against patch-on-patch prompt bloat (previously grew past 5,400 chars).
+    assert len(EXTRACT_PROMPT) <= 2200
     for phrase in (
-        "絕不可僅憑投影片標註或單元歸屬建立入口",
-        "只收錄實際展開目標經文",
-        "例證、牧養勸勉、僅短暫順帶提到",
-        "嚴禁把與目標經文無關的旁引他章或他卷講解掛到目標章經節上",
-        "此類回扣本段主旨的專題展開應收錄為本段的主入口延續或延伸入口",
-        "讀經但明確延後、未實際展開講解的經節不計入 verses",
-        "不得把中間跳過或未展開的經節拉進 verses",
-        "首題不可把留待後段講解或從未講解的經節一併填入",
-        "positions[0] 必須往前包進該核心論證的起點",
-        "不可為了單純詞語呼應而把整單元開頭通讀或無關插話併入本題",
-        "嚴禁跨越不同 source 的邊界",
-        "不可因「不重列同題」而遺漏續講錄音",
-        "若新堂只是簡短前情回顧",
-        "仍屬目標章的有效專題入口，不可誤回空陣列",
-        "若輸入含有 omitted_positions 或 omitted_nodes",
-        "落在該入口自己的 positions[0]..positions[1] 閉區間內",
-        "延伸題也不可引用只出現在父題範圍內的節點",
+        "只收錄實際展開目標經文的獨立釋經講解",
+        "必須回傳空陣列 []",
+        "no_target_chapter_mentions",
+        "逐節對照 target 和合本經文",
+        "絕不可把 verses 拉成跨越中間未講解經節的寬區間",
+        "嚴禁跨 source",
+        "omitted_positions",
+        "第四個困難",
+        "不可因「不重列同題」而遺漏",
+        "口頭謙稱「複習上週」",
+        "positions[0]..positions[1] 閉區間內",
+        "延伸題不可引用只在父題範圍內的節點",
         "嚴禁超出原話",
     ):
         assert phrase in EXTRACT_PROMPT
@@ -240,14 +237,31 @@ def test_study_packet_marks_omitted_and_unresolved_positions_and_nodes():
     assert "OMIT" in pkt["omitted_nodes"]
 
 
-def test_extract_prompt_carries_target_verse_and_thesis_invariants():
-    from backend.pipeline.scripture_study_entries import EXTRACT_PROMPT
+def test_study_packet_flags_no_target_chapter_mentions():
+    from backend.pipeline.scripture_study_entries import study_packet
 
-    assert "逐節對照 target 的和合本經文內容" in EXTRACT_PROMPT
-    assert "不可因 reading_matches 為空就直接照抄投影片" in EXTRACT_PROMPT
-    assert "開頭主旨釋經必須留在入口內" in EXTRACT_PROMPT
-    assert "不可誤判為單純牧養勸勉而回空陣列" in EXTRACT_PROMPT
-    assert "多處平行經文並列引用的佐證之一" in EXTRACT_PROMPT
-    assert "必須回空陣列" in EXTRACT_PROMPT
-    assert "短暫引用目標章某節作為複習或例證" in EXTRACT_PROMPT
-    assert "橫跨大段無關插敘或歷史故事" in EXTRACT_PROMPT
+    spec, graph, audio, verses = material()
+    spec["book"] = "ROM"
+    spec["chapter"] = 11
+    graph["sentences"] = [
+        {"source_id": "2019-12-08 羅馬書11章7揀選", "time": "0:01", "text": "我們看約翰福音六章七十節，耶穌揀選了十二個門徒。"},
+    ]
+    pkt = study_packet(spec, graph, audio, verses)
+    assert pkt.get("no_target_chapter_mentions") is True
+
+    graph["sentences"].append({"source_id": "2019-12-08 羅馬書11章7揀選", "time": "0:10", "text": "羅馬書十一章第七節講的是揀選。"})
+    pkt2 = study_packet(spec, graph, audio, verses)
+    assert "no_target_chapter_mentions" not in pkt2
+
+
+def test_zero_duration_transcript_line_is_audible_not_omitted():
+    from backend.pipeline.scripture_study_entries import study_packet
+
+    spec, graph, audio, verses = material()
+    rec = audio["sections"][0]["sermons"][0]
+    rec["stretches"] = [dict(start=0, end=10)]
+    rec["transcript"][2] = dict(at=10.0, end=10.0, text=graph["sentences"][2]["text"])
+    graph["nodes"]["Z0"] = {"at": [3]}
+    pkt = study_packet(spec, graph, audio, verses)
+    assert 3 not in pkt.get("omitted_positions", [])
+    assert "Z0" not in pkt.get("omitted_nodes", [])

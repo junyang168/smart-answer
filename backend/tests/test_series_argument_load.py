@@ -103,11 +103,15 @@ def test_refuses_a_missing_unit_claim(tmp_path):
         sal.load_series(None, tmp_path, series_id=S, dry_run=True, store=store)
 
 
-def test_refuses_a_new_cross_unit_claim(tmp_path):
+def test_supports_a_new_cross_unit_claim(tmp_path):
     data, store = _setup(tmp_path)
     data["series_claims"]["A1"]["existing_claim"] = ""
-    with pytest.raises(ValueError, match="not supported yet"):
-        sal.build_package(data, {"all": []}, store, series_id=S)
+    verify = json.loads((tmp_path / "series-verify.json").read_text())
+    pkg = sal.build_package(data, verify, store, series_id=S)
+    assert len(pkg["claims"]) == 1
+    assert pkg["claims"][0]["claim_id"] == f"SA-{S}-A1"
+    assert pkg["claims"][0]["claim_type"] == "series_claim"
+    assert pkg["claims"][0]["source_fragment_ids"]
 
 
 def test_series_places_for_the_unit_page(tmp_path):

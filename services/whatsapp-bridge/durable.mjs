@@ -22,8 +22,11 @@ export class Durable {
     chmodSync(this.path + ".tmp", 0o600);
     renameSync(this.path + ".tmp", this.path);
   }
+  has(id) {
+    return Boolean(this.data.seen[id] || this.data.pending[id]);
+  }
   enqueue(message) {
-    if (this.data.seen[message.message_id] || this.data.pending[message.message_id]) return false;
+    if (this.has(message.message_id)) return false;
     this.data.pending[message.message_id] = message;
     this.save();
     return true;

@@ -35,7 +35,7 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
         if not all(isinstance(t, (int, float)) and math.isfinite(t) for t in (start, end)) or not 0 <= start < end:
             raise ValueError(f"Missing source timing: {source_id}/{paragraph}")
         if start < previous[1]:
-            if previous[1] - start <= 5.0 and end > previous[1]:
+            if previous[1] - start <= 60.0 and end > previous[1]:
                 start = previous[1]
             else:
                 raise ValueError(f"Overlapping source times: {source_id}/{paragraph}")
@@ -76,15 +76,18 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
     return selection, positions
 
 
-def unit_chapters(passage: str, first_segment_verses: list[str]) -> list[int]:
+def unit_chapters(passage: str, first_segment_verses: list[str], *, default_passage: str = "") -> list[int]:
     """Chapters of the unit's own book named in its passage (「太13:53–58；太14；太15:21–28；可1」
     → 13, 14, 15). Other books are labelled through scriptures, not the slide's verse field."""
     from backend.api.scripture import reference_slugs
 
-    book = first_segment_verses[0].split("-")[0]
+    default_parts = default_passage.split("-") if default_passage else []
+    book = default_parts[0] if len(default_parts) >= 2 and default_parts[1].isdigit() else first_segment_verses[0].split("-")[0]
     parts = passage.replace("–", "-").split("；")
     name = re.match(r"\D+", parts[0].strip())
     chapters: set[int] = set()
+    if len(default_parts) >= 2 and default_parts[1].isdigit():
+        chapters.add(int(default_parts[1]))
     for part in parts:
         for slug in reference_slugs(part) or []:
             if slug.split("-")[0] == book:
@@ -170,14 +173,23 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
             different_source = bool(
                 s0.get("source_id") and s1.get("source_id") and s0.get("source_id") != s1.get("source_id")
             )
-            # Never force a one_slide constraint across two recordings (timestamps reset per recording)
-            # or across >80 sentences (U09 N17 spanned S0248..S0849 across 2 lectures, forcing 84 points onto 1 slide).
+            # Never force a one_slide constraint across two recordings (timestamps reset per recording),
+            # across >50 sentences (e.g. Dallas 4 U14 C007 had 2 illustrates leaves at S0009 and S0072),
+            # or across a span crowded with >6 distinct nodes when not a parallel example list (e.g.
+            # 2 Cor (4) U14 C005 spanned S0029..S0078 with 16 intervening nodes, making one_slide +
+            # 6-point cap mathematically unsatisfiable).
+            intervening_nodes = [
+                nid for nid in nodes
+                if nid != parent and nid not in leaves
+                and (ns := start(nid)) is not None and first <= ns <= last
+            ]
             too_long = (
                 different_source
                 or (isinstance(t0, (int, float)) and isinstance(t1, (int, float)) and (t1 < t0 or t1 - t0 > 300.0))
-                or (last - first > 80)
+                or (last - first > 50)
+                or (not listed and len(leaves) + len(intervening_nodes) > 6)
             )
-            if not too_long and (listed or (len(leaves) <= 6 and last - first <= 50)):
+            if not too_long and (listed or len(leaves) <= 6):
                 cases.append({
                     "kind": "one_slide", "owner": "argument", "node": parent,
                     "from": positions[first], "to": positions[last],
@@ -456,7 +468,7 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *,
 
     context = {
         "argument_cases": list_cases(argument, positions),
-        **({"unit_chapters": chapters} if len(chapters := unit_chapters(unit["passage"], verses)) > 1 else {}),
+        **({"unit_chapters": chapters} if len(chapters := unit_chapters(unit["passage"], verses, default_passage=passage)) > 1 else {}),
         # A unit that spans several recordings is cut at each recording's edge: a node whose text
         # sits in another lecture is not in this lecture's claims. Keep the whole unit's links
         # (node IDs only) so a question can still reach the points that answer it (U15).

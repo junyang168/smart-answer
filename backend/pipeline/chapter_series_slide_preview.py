@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -36,31 +37,65 @@ def _transcript_path(data_root: Path, title: str) -> Path:
 
 
 def _ensure_media_available(data_root: Path, title: str) -> None:
-    """Publish playback.mp3 from transcript_review into web/video via hardlink if missing."""
+    """Ensure web/video/<title>.mp3 exists from transcript_review playback.mp3 or source.{mp3,mp4,m4a,wav,mov}."""
     if not title or Path(title).name != title or title in (".", ".."):
         return
     if audio.media_file(data_root, title) is not None:
         return
-    src = data_root / "transcript_review" / title / "playback.mp3"
-    if not src.is_file():
-        return
+    review_dir = data_root / "transcript_review" / title
     dest_dir = Path(data_root).parent / audio.MEDIA_DIR_NAME
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / f"{title}.mp3"
-    if not dest.exists():
-        try:
-            os.link(src, dest)
-        except FileExistsError:
-            pass
-        except OSError:
+
+    for mp3_name in ("playback.mp3", "source.mp3"):
+        src = review_dir / mp3_name
+        if src.is_file():
+            if not dest.exists():
+                try:
+                    os.link(src, dest)
+                except FileExistsError:
+                    pass
+                except OSError:
+                    with tempfile.NamedTemporaryFile(dir=dest_dir, prefix=".media-", suffix=".mp3", delete=False) as tmp:
+                        tmp_path = Path(tmp.name)
+                    shutil.copy2(src, tmp_path)
+                    os.replace(tmp_path, dest)
+            try:
+                os.chmod(dest, 0o644)
+            except OSError:
+                pass
+            return
+
+    for media_name in ("source.mp4", "source.m4a", "source.wav", "source.mov"):
+        src = review_dir / media_name
+        if src.is_file():
+            ffmpeg = shutil.which("ffmpeg") or next(
+                (p for p in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg") if os.path.isfile(p) and os.access(p, os.X_OK)),
+                None,
+            )
+            if not ffmpeg:
+                return
             with tempfile.NamedTemporaryFile(dir=dest_dir, prefix=".media-", suffix=".mp3", delete=False) as tmp:
                 tmp_path = Path(tmp.name)
-            shutil.copy2(src, tmp_path)
-            os.replace(tmp_path, dest)
-    try:
-        os.chmod(dest, 0o644)
-    except OSError:
-        pass
+            try:
+                subprocess.run(
+                    [ffmpeg, "-y", "-i", str(src), "-vn", "-acodec", "libmp3lame", "-q:a", "4", str(tmp_path)],
+                    check=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                os.replace(tmp_path, dest)
+                try:
+                    os.chmod(dest, 0o644)
+                except OSError:
+                    pass
+            except (OSError, subprocess.CalledProcessError):
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return
 
 
 def _recording(data_root: Path, title: str, source: str) -> dict:
@@ -247,13 +282,16 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path], *, 
     # A unit that spans chapters is filed under the chapter the owner names (U01, 太4:23–9:35, sits
     # at the front of 太5, where the structure of chapters 5–9 is taught); the files stay where they are.
     shown = as_chapter or passage
-    series_hint = str((runs[0][0].get("subunit") or {}).get("series") or run_dirs[0])
+    series_id = str((runs[0][0].get("subunit") or {}).get("series") or "").strip()
+    series_hint = series_id or str(run_dirs[0])
     index = playback_index(data_root, shown, unit_id, unit_title, runs, source=_series_source(series_hint))
     from backend.api.scripture import format_chinese_reference
 
     snapshot = {"bundle": digest(files), "chapter": shown, "chapter_label": format_chinese_reference(shown),
                 "sub_unit": unit_id, "title": unit_title, "source": index["source"], "files": files,
                 "playback": {**index, "sections": index["sections"], "sermons": []}}
+    if series_id:
+        snapshot["series_id"] = series_id
     displayed = {"sections": index["sections"]}
     problems = (chapter_listening_eval.playback_alignment_problems(displayed)
                 + chapter_listening_eval.diagram_index_problems(displayed, data_root=data_root))
@@ -266,7 +304,10 @@ def stage(data_root: Path, passage: str, unit_id: str, run_dirs: list[Path], *, 
         staged = Path(directory) / "preview.json"
         staged.write_text(json.dumps({**snapshot, "version": version}, ensure_ascii=False))
         os.replace(staged, root / f"{version}.json")
-    supersede_older_previews(root, chapter=shown, sub_unit=unit_id, source=index["source"], keep_version=version)
+    supersede_older_previews(
+        root, chapter=shown, sub_unit=unit_id, source=index["source"],
+        keep_version=version, series_id=series_id or None,
+    )
     return {"status": "preview", "sub_unit": unit_id, "version": version, "recordings": len(runs),
             "href": f"/admin/wang/slide-previews?chapter={shown}&version={version}",
             "playback_problems": problems}
