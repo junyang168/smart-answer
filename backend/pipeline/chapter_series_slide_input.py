@@ -173,13 +173,21 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
             different_source = bool(
                 s0.get("source_id") and s1.get("source_id") and s0.get("source_id") != s1.get("source_id")
             )
-            # Never force a one_slide constraint across two recordings (timestamps reset per recording)
-            # or across >50 sentences (e.g. Dallas 4 U14 C007 had 2 illustrates leaves at S0009 and
-            # S0072 with 12 unrelated claims in between, forcing 64 sentences onto 1 slide).
+            # Never force a one_slide constraint across two recordings (timestamps reset per recording),
+            # across >50 sentences (e.g. Dallas 4 U14 C007 had 2 illustrates leaves at S0009 and S0072),
+            # or across a span crowded with >6 distinct nodes when not a parallel example list (e.g.
+            # 2 Cor (4) U14 C005 spanned S0029..S0078 with 16 intervening nodes, making one_slide +
+            # 6-point cap mathematically unsatisfiable).
+            intervening_nodes = [
+                nid for nid in nodes
+                if nid != parent and nid not in leaves
+                and (ns := start(nid)) is not None and first <= ns <= last
+            ]
             too_long = (
                 different_source
                 or (isinstance(t0, (int, float)) and isinstance(t1, (int, float)) and (t1 < t0 or t1 - t0 > 300.0))
                 or (last - first > 50)
+                or (not listed and len(leaves) + len(intervening_nodes) > 6)
             )
             if not too_long and (listed or len(leaves) <= 6):
                 cases.append({

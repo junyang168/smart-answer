@@ -1004,9 +1004,9 @@ def checked(
                 problems.append(
                     f"{slide['title']}: 投影片不可橫跨不同堂錄音邊界（{', '.join(crossed)} 為下一堂錄音起點，請從邊界句另起一張）"
                 )
-    if not problems and claim_context is not None:
+    if slides and claim_context is not None:
         from backend.pipeline.chapter_slide_claims import argument_alignment, evidence_scripture_gaps
-        problems = evidence_scripture_gaps(claim_context, slides,
+        problems += evidence_scripture_gaps(claim_context, slides,
             source_lines=[line["text"] for line in sentences(kept)], passage=chapter.passage)
         if outline:
             from backend.pipeline.chapter_slide_claims import point_spans, stale_points
