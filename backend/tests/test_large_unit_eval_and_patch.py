@@ -668,3 +668,76 @@ def test_missing_claim_on_full_slide_adds_split_slide_hint():
     small_problems = chapter_slide_claims.argument_alignment({"claims": claims[:2]}, small_slide)
     assert len(small_problems) == 1
     assert "請將本張拆成兩張投影片" not in small_problems[0]
+
+
+def test_argument_cases_skips_one_slide_when_intervening_nodes_exceed_six():
+    """2 Cor (4) U14 regression: 2 leaves 49 sentences apart with 5+ intervening nodes (>6 total)
+    must NOT emit a contradictory one_slide constraint."""
+    from backend.pipeline import chapter_series_slide_input as si
+
+    sentences = [{"id": f"S{i:04d}", "text": f"句{i}", "start": float(i * 3), "end": float(i * 3 + 2)} for i in range(1, 21)]
+    positions = {i: f"S{i:04d}" for i in range(1, 21)}
+    nodes = {
+        "C005": {"at": [18]},
+        "L1": {"at": [1]},
+        "L2": {"at": [19]},
+        **{f"M{i}": {"at": [i + 2]} for i in range(1, 7)},  # 6 intervening nodes -> 2 + 6 = 8 > 6
+    }
+    argument = {
+        "sentences": sentences,
+        "nodes": nodes,
+        "edges": [
+            {"from_id": "L1", "to_id": "C005", "relation": "supports", "at": [1]},
+            {"from_id": "L2", "to_id": "C005", "relation": "supports", "at": [19]},
+        ],
+    }
+    cases = si.list_cases(argument, positions)
+    assert not any(c["kind"] == "one_slide" and c["node"] == "C005" for c in cases)
+
+    # Without overcrowding (only 2 leaves, 0 intervening), one_slide IS still emitted.
+    clean_arg = {
+        "sentences": sentences,
+        "nodes": {"C005": {"at": [5]}, "L1": {"at": [1]}, "L2": {"at": [3]}},
+        "edges": [
+            {"from_id": "L1", "to_id": "C005", "relation": "supports", "at": [1]},
+            {"from_id": "L2", "to_id": "C005", "relation": "supports", "at": [3]},
+        ],
+    }
+    clean_cases = si.list_cases(clean_arg, positions)
+    assert any(c["kind"] == "one_slide" and c["node"] == "C005" for c in clean_cases)
+
+
+def test_checked_reports_claim_alignment_alongside_cuv_span_mismatch():
+    """2 Cor (4) U09 regression: a CUV inline_note span typo must NOT mask missing_claim_on_slide
+    until the next repair call."""
+    from backend.tests.test_chapter_slides import CHAPTER
+
+    kept = [{"id": f"P{i}", "start": float(i * 5), "end": float(i * 5 + 4), "text": f"第{i}句。"} for i in range(1, 8)]
+    claims = [
+        {"claim_id": f"C00{i}", "statement": f"論點 {i}", "own_passages": [{"sentences": [f"S000{i}"]}], "evidence_steps": []}
+        for i in range(1, 8)
+    ]
+    ctx = {
+        "scope": "subunit",
+        "schema_version": "chapter-slide-outline-context.v1",
+        "claims": claims,
+    }
+    raw = [{
+        "first": "S0001",
+        "title": "命令的用例與三一真神",
+        "verses": "",
+        "scriptures": [{"ref": "馬太福音 28:19", "sentence": "S0001"}],
+        "inline_notes": [{
+            "scripture": "mat-28-19",
+            "verse": 19,
+            "span": "名",  # ambiguous in CUV mat-28-19 -> triggers span mismatch
+            "original": "ὄνομα",
+            "reading": "",
+            "explanation": "單數",
+            "sentence": "S0001",
+        }],
+        "points": [{"sentence": f"S000{i}", "text": f"要點 {i}。", "source": f"C00{i}"} for i in range(1, 7)],
+    }]
+    problems, _, _ = chapter_slides.checked(raw, kept, CHAPTER, ctx)
+    assert any("無法在和合本 mat-28-19" in p for p in problems)
+    assert any("這一張沒有要點屬於它的 Claim（C007）" in p and "請將本張拆成兩張投影片" in p for p in problems)
