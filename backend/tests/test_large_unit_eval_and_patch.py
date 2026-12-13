@@ -633,3 +633,38 @@ def test_locate_readings_does_not_inject_parallel_verse_before_writer_explicit_a
     assert {"sentence": "S0036", "slug": "jos-15-19"} in placed
     assert {"sentence": "S0043", "slug": "jdg-1-15"} in placed
     assert not any(p["slug"] == "jdg-1-15" and p["sentence"] < "S0043" for p in placed)
+
+
+def test_missing_claim_on_full_slide_adds_split_slide_hint():
+    """2 Cor (4) U09/U14 regression: when a slide already has MAX_POINTS (6) points and misses a 7th Claim,
+    covered_claims must instruct the model to split the slide instead of playing musical chairs."""
+    from backend.pipeline import chapter_slide_claims
+
+    claims = [
+        {"claim_id": f"C00{i}", "statement": f"論點 {i}", "own_passages": [{"sentences": [f"S000{i}"]}], "evidence_steps": []}
+        for i in range(1, 8)
+    ]
+    ctx = {"claims": claims}
+    full_slide = [{
+        "first": "S0001",
+        "last": "S0007",
+        "title": "形態字義與通用希臘文",
+        "scriptures": [],
+        "points": [{"sentence": f"S000{i}", "text": f"要點 {i}", "source": f"C00{i}"} for i in range(1, 7)],
+    }]
+    problems = chapter_slide_claims.argument_alignment(ctx, full_slide)
+    assert len(problems) == 1
+    assert "這一張沒有要點屬於它的 Claim（C007）" in problems[0]
+    assert "請將本張拆成兩張投影片" in problems[0]
+
+    # A non-full slide (1 point) gets the normal message without the split-slide suffix.
+    small_slide = [{
+        "first": "S0001",
+        "last": "S0007",
+        "title": "短張",
+        "scriptures": [],
+        "points": [{"sentence": "S0001", "text": "要點 1", "source": "C001"}],
+    }]
+    small_problems = chapter_slide_claims.argument_alignment({"claims": claims[:2]}, small_slide)
+    assert len(small_problems) == 1
+    assert "請將本張拆成兩張投影片" not in small_problems[0]

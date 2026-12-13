@@ -524,6 +524,11 @@ def argument_alignment(context: dict, slides: list[dict]) -> list[str]:
         if not any(point.get("source") in related for s in candidate_slides for point in s["points"]):
             problem = (f"{slide['title']}（{at}）: 他在講「{entry['statement'][:40]}」（{rid}），"
                        f"這一張沒有要點屬於它的 Claim（{'、'.join(sorted(entry['claims']))}）")
+            if len(slide.get("points") or []) >= chapter_slides.MOST_POINTS:
+                problem += (
+                    f"；本張已有 {len(slide['points'])} 個要點（已達單張上限），"
+                    "不可靠刪改既有要點硬擠，請將本張拆成兩張投影片讓未覆蓋的 Claim 都有歸屬"
+                )
             problems.append(problem)
             reported.add(at)
     return problems

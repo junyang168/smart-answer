@@ -37,14 +37,34 @@ def active_release_handoff_target(
     return target
 
 
+PRODUCTION_DATA_ROOT = Path("/opt/homebrew/var/www/church")
+PRODUCTION_ACTIVE_RELEASE_FILE = Path("/opt/homebrew/var/www/smart-answer-deploy/active-release")
+
+
+def production_active_release_file(data_dir: Path | None) -> Path | None:
+    """Return the production active-release pointer when `data_dir` targets production data."""
+    if data_dir is None:
+        return None
+    try:
+        resolved = Path(data_dir).resolve()
+        prod_root = PRODUCTION_DATA_ROOT.resolve()
+        if resolved != prod_root and prod_root not in resolved.parents:
+            return None
+    except OSError:
+        return None
+    return PRODUCTION_ACTIVE_RELEASE_FILE if PRODUCTION_ACTIVE_RELEASE_FILE.is_file() else None
+
+
 def worker_python_and_cwd(
     repo_root: Path,
     *,
     active_release_file: Path | None = None,
+    data_dir: Path | None = None,
 ) -> tuple[str, Path]:
     """Return `(python_executable, cwd)` preferring the live active release if newer."""
     resolved_root = Path(repo_root).resolve()
-    target = active_release_handoff_target(resolved_root, active_release_file=active_release_file)
+    pointer = active_release_file if active_release_file is not None else production_active_release_file(data_dir)
+    target = active_release_handoff_target(resolved_root, active_release_file=pointer)
     if target is not None:
         candidate = target / "backend" / ".venv" / "bin" / "python"
         if candidate.is_file():

@@ -256,7 +256,11 @@ def wake(data: Path, *, active_release_file: Path | None = None) -> None:
     """Spawn detached background worker after queue commit; failures leave work queued."""
     root = preview_root(Path(data))
     root.mkdir(mode=0o750, parents=True, exist_ok=True)
-    python_exe, cwd = worker_python_and_cwd(REPO_ROOT, active_release_file=active_release_file)
+    python_exe, cwd = worker_python_and_cwd(
+        REPO_ROOT,
+        active_release_file=active_release_file,
+        data_dir=Path(data),
+    )
     env = os.environ.copy()
     path_parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
     for extra in ("/opt/homebrew/bin", "/usr/local/bin"):
@@ -266,7 +270,7 @@ def wake(data: Path, *, active_release_file: Path | None = None) -> None:
     try:
         with (root / "slides-worker.log").open("ab") as log:
             subprocess.Popen(
-                [python_exe, "-m", __name__, "--data", str(Path(data).resolve())],
+                [python_exe, "-m", "backend.pipeline.series_slides_automatic", "--data", str(Path(data).resolve())],
                 cwd=cwd,
                 env=env,
                 stdin=subprocess.DEVNULL,
