@@ -91,16 +91,25 @@ def validate(routes: list[dict], source: list[dict]) -> list[dict]:
                             return anchors[j - 1]
         return resolved
 
+    source_order = {line["id"]: idx for idx, line in enumerate(_content_lines(source))}
     normalized_routes = []
     for route in routes:
         if isinstance(route, dict) and "conclusion_sentence" in route:
             anchors = ([resolve_sid(s) for s in route["source_sentences"]]
                        if isinstance(route.get("source_sentences"), list)
                        else route.get("source_sentences"))
+            conclusion = resolve_conclusion(route["conclusion_sentence"], anchors)
+            # If the planner omitted conclusion_sentence from source_sentences even though
+            # conclusion_sentence is a valid source sentence (e.g. 1 Tim (1) U12: S0078 between
+            # S0077 and S0080), include it deterministically in source order instead of aborting.
+            if (isinstance(anchors, list) and all(isinstance(sid, str) for sid in anchors)
+                    and isinstance(conclusion, str) and conclusion in source_ids
+                    and conclusion not in anchors):
+                anchors = sorted([*anchors, conclusion], key=lambda sid: source_order.get(sid, 10**9))
             normalized_routes.append({
                 **route,
                 "source_sentences": anchors,
-                "conclusion_sentence": resolve_conclusion(route["conclusion_sentence"], anchors),
+                "conclusion_sentence": conclusion,
             })
         else:
             normalized_routes.append(route)

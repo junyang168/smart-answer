@@ -741,3 +741,70 @@ def test_checked_reports_claim_alignment_alongside_cuv_span_mismatch():
     problems, _, _ = chapter_slides.checked(raw, kept, CHAPTER, ctx)
     assert any("無法在和合本 mat-28-19" in p for p in problems)
     assert any("這一張沒有要點屬於它的 Claim（C007）" in p and "請將本張拆成兩張投影片" in p for p in problems)
+
+
+def test_argument_plan_auto_includes_valid_conclusion_sentence_in_source_sentences():
+    """1 Tim (1) U12 regression: planner gave conclusion_sentence S0078 with source_sentences
+    [S0033, S0077, S0080] (omitting S0078). Valid conclusion_sentence must be inserted in order."""
+    from backend.pipeline import chapter_slide_arguments as args_mod
+
+    source = [
+        {"id": "S0033", "text": "偶像算不得什麼。"},
+        {"id": "S0077", "text": "沒有參與祭偶像就可以吃。"},
+        {"id": "S0078", "text": "但叫別人跌倒就不可吃。"},
+        {"id": "S0080", "text": "這是吃祭物的界線。"},
+    ]
+    routes = [{
+        "reason": "偶像算不得什麼，但不可叫人跌倒。",
+        "inference": "吃祭物受不參與祭偶像與不絆倒人限制。",
+        "conclusion": "不參與祭偶像且不叫人跌倒就可以吃。",
+        "conclusion_sentence": "S0078",
+        "source_sentences": ["S0033", "S0077", "S0080"],
+    }]
+    validated = args_mod.validate(routes, source)
+    assert len(validated) == 1
+    assert validated[0]["source_sentences"] == ["S0033", "S0077", "S0078", "S0080"]
+    assert validated[0]["conclusion_sentence"] == "S0078"
+
+    # A hallucinated conclusion_sentence outside source_ids must still fail.
+    bad = [{**routes[0], "conclusion_sentence": "S9999"}]
+    with pytest.raises(ValueError, match="outside its source or lacks its conclusion anchor"):
+        args_mod.validate(bad, source)
+
+
+def test_argument_alignment_counts_evidence_step_anchors_for_claim_coverage():
+    """1 Tim (1) U11 regression: N2 read at S0003 is qualified by C006 via edge-10 at S0057-S0063;
+    when Slide 3 covers C006/N2, argument_alignment must NOT reject Slide 1 for missing N2."""
+    from backend.pipeline import chapter_slide_claims
+
+    ctx = {
+        "claims": [
+            {
+                "claim_id": "N2",
+                "statement": "讀出提前1:19：常存信心和無愧的良心",
+                "stated": "S0003",
+                "own_passages": [{"sentences": ["S0003", "S0004"]}],
+                "evidence_steps": [{
+                    "evidence_step_id": "edge-10",
+                    "step_type": "qualifies",
+                    "source_node_id": "C006",
+                    "statement": "和合本譯作無愧的良心，原文是良善的良心",
+                    "anchors": [{"sentences": ["S0003", "S0057", "S0063"]}],
+                }],
+            },
+            {
+                "claim_id": "C006",
+                "statement": "提前1:19是良善的良心，在信心上如同船破壞",
+                "stated": "S0060",
+                "own_passages": [{"sentences": ["S0057", "S0060", "S0063"]}],
+                "evidence_steps": [],
+            },
+        ]
+    }
+    slides = [
+        {"first": "S0001", "last": "S0034", "title": "託付與命令", "scriptures": [], "points": []},
+        {"first": "S0054", "last": "S0074", "title": "信心與良善的良心", "scriptures": [],
+         "points": [{"sentence": "S0060", "text": "原文是良善的良心", "source": "C006"},
+                    {"sentence": "S0063", "text": "丟棄良心是在信心上船破壞", "source": "N2"}]},
+    ]
+    assert chapter_slide_claims.argument_alignment(ctx, slides) == []
