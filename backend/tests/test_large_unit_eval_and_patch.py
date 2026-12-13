@@ -808,3 +808,39 @@ def test_argument_alignment_counts_evidence_step_anchors_for_claim_coverage():
                     {"sentence": "S0063", "text": "丟棄良心是在信心上船破壞", "source": "N2"}]},
     ]
     assert chapter_slide_claims.argument_alignment(ctx, slides) == []
+
+
+def test_point_timing_overrides_jev_hallucination_on_near_verbatim_anchor():
+    """1 Tim (4) U02 S0001 regression: when the anchored sentence S0001 is a near-verbatim match
+    (>=0.55 CJK bigram overlap) and Jev hallucinates an unrelated occupied sentence S0011 (0% overlap),
+    point timing must keep S0001 as correct instead of deadlocking."""
+    from backend.pipeline import chapter_slide_point_timing as pt
+
+    lines = [
+        {"id": "S0001", "start": 0.0, "text": "所以要看到聖經的可信度，從不同的來源來完全一樣完全一致。"},
+        {"id": "S0011", "start": 69.37, "text": "所以教會有犯罪的人，如果長老犯罪做不應該做的事，只要有足夠的證據，應該處理。"},
+    ]
+    slides = [{
+        "first": "S0001",
+        "last": "S0011",
+        "title": "控告長老的原則",
+        "points": [
+            {"sentence": "S0001", "text": "不同來源的內容完全一致，顯出聖經的可信度。"},
+            {"sentence": "S0011", "text": "為維護教會潔淨，長老犯罪若證據足夠，也應處理。"},
+        ],
+    }]
+
+    def fake_ask(state, questions):
+        # Jev hallucinates S0011 for point 0 and misses S0001.
+        out = {}
+        for k in questions:
+            if k == "0:whole:S0011" or k == "1:whole:S0011":
+                out[k] = "full"
+            else:
+                out[k] = "none"
+        return out
+
+    results = pt.evaluate_points({"slides": slides, "source": lines}, fake_ask, model="test", max_bytes=100000)
+    assert results[0]["status"] == "correct"
+    assert results[0]["expected_sentence"] == "S0001"
+    assert results[1]["status"] == "correct"
