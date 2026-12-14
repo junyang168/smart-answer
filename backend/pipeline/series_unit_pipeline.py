@@ -1443,6 +1443,57 @@ def run_series_themes(
     }
 
 
+def clean_incomplete_call_dirs(series_dir: Path) -> list[str]:
+    """Remove interrupted/failed call cache dirs so an explicit rerun can recover cleanly.
+
+    Never invoked silently; callers must opt in (e.g. --clean-incomplete-calls) so the
+    fail-closed subscription receipt invariant remains intact for normal runs.
+    """
+    series_dir = Path(series_dir)
+    if not series_dir.exists():
+        return []
+    removed: list[str] = []
+    # 1) Subscription CLI invocations missing exit.json or with non-zero returncode.
+    for inv in sorted(series_dir.rglob("invocation.json")):
+        if not inv.exists():
+            continue
+        inv_dir = inv.parent
+        receipt = inv_dir / "exit.json"
+        failed = not receipt.exists()
+        if not failed:
+            try:
+                failed = json.loads(receipt.read_text(encoding="utf-8")).get("returncode") != 0
+            except Exception:
+                failed = True
+        if not failed:
+            continue
+        target = inv_dir
+        if inv_dir.name == "transport":
+            parent = inv_dir.parent
+            if (parent / "request.json").exists() and not (parent / "response.json").exists():
+                target = parent
+            elif len(parent.name) == 64 and all(c in "0123456789abcdef" for c in parent.name):
+                target = parent
+        if target.exists():
+            shutil.rmtree(target)
+            removed.append(str(target.relative_to(series_dir)))
+    # 2) Direct API call dirs with request.json but no response.json.
+    for req in sorted(series_dir.rglob("request.json")):
+        if not req.exists():
+            continue
+        req_dir = req.parent
+        if (req_dir / "response.json").exists():
+            continue
+        is_call_dir = (
+            req_dir.parent.name in {"calls", "gpt", "claude", "gemini"}
+            or (len(req_dir.name) == 64 and all(c in "0123456789abcdef" for c in req_dir.name))
+        )
+        if is_call_dir and req_dir.exists():
+            shutil.rmtree(req_dir)
+            removed.append(str(req_dir.relative_to(series_dir)))
+    return sorted(set(removed))
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Two-phase series unit segmentation & argument pipeline")
     parser.add_argument("--series", required=True, help="Series ID, e.g. 2016-nysc-matthew-5")
@@ -1460,9 +1511,14 @@ def main(argv: Optional[list[str]] = None) -> int:
                         help="Subscription reviewer for Phase B / recheck (gemini-4-neon-high, claude-opus-5-5, or failover)")
     parser.add_argument("--load", action="store_true", help="Explicitly sync units into PostgreSQL after pipeline completes")
     parser.add_argument("--no-load", action="store_true", help="Disable automatic PostgreSQL write-back for clean units in Phase B")
+    parser.add_argument("--clean-incomplete-calls", action="store_true",
+                        help="Explicitly remove interrupted/failed call cache dirs under this series before running")
     args = parser.parse_args(argv)
 
     out: dict[str, Any] = {"series_id": args.series, "phase": args.phase}
+    if args.clean_incomplete_calls:
+        series_dir = Path(args.data_base_dir) / "unit_argument_series" / args.series
+        out["cleaned_incomplete_calls"] = clean_incomplete_call_dirs(series_dir)
     if args.phase == "triage":
         out["triage"] = series_review_triage(
             args.series,

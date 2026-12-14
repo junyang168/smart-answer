@@ -458,3 +458,47 @@ def test_series_review_triage_separates_systemic_patterns_from_one_offs_and_cli(
 
     # CLI --phase triage returns 0
     assert P.main(["--series", "demo-series", "--phase", "triage", "--data-base-dir", str(tmp_path)]) == 0
+
+
+def test_clean_incomplete_call_dirs_removes_only_interrupted_and_failed(tmp_path):
+    series_dir = tmp_path / "unit_argument_series" / "demo-series"
+    h_ok = "a" * 64
+    h_no_exit = "b" * 64
+    h_bad_exit = "c" * 64
+    h_req_only = "d" * 64
+
+    # Completed subscription call -> must survive
+    ok_dir = series_dir / "units" / "U01" / "gpt" / h_ok / "transport"
+    ok_dir.mkdir(parents=True)
+    (ok_dir / "invocation.json").write_text("{}", encoding="utf-8")
+    (ok_dir / "exit.json").write_text(json.dumps({"returncode": 0}), encoding="utf-8")
+    (ok_dir.parent / "request.json").write_text("{}", encoding="utf-8")
+    (ok_dir.parent / "response.json").write_text("{}", encoding="utf-8")
+
+    # Interrupted subscription call (no exit.json) -> whole hash dir removed
+    no_exit_dir = series_dir / "units" / "U01" / "gpt" / h_no_exit / "transport"
+    no_exit_dir.mkdir(parents=True)
+    (no_exit_dir / "invocation.json").write_text("{}", encoding="utf-8")
+    (no_exit_dir.parent / "request.json").write_text("{}", encoding="utf-8")
+
+    # Failed subscription call (returncode != 0) -> whole hash dir removed
+    bad_exit_dir = series_dir / "units" / "U02" / "gpt" / h_bad_exit / "transport"
+    bad_exit_dir.mkdir(parents=True)
+    (bad_exit_dir / "invocation.json").write_text("{}", encoding="utf-8")
+    (bad_exit_dir / "exit.json").write_text(json.dumps({"returncode": 1}), encoding="utf-8")
+
+    # Direct API call with request.json but no response.json -> removed
+    req_only_dir = series_dir / "units" / "U03" / "gpt" / h_req_only
+    req_only_dir.mkdir(parents=True)
+    (req_only_dir / "request.json").write_text("{}", encoding="utf-8")
+
+    removed = P.clean_incomplete_call_dirs(series_dir)
+    assert removed == [
+        f"units/U01/gpt/{h_no_exit}",
+        f"units/U02/gpt/{h_bad_exit}",
+        f"units/U03/gpt/{h_req_only}",
+    ]
+    assert ok_dir.exists()
+    assert not no_exit_dir.parent.exists()
+    assert not bad_exit_dir.parent.exists()
+    assert not req_only_dir.exists()

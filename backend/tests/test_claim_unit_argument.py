@@ -442,3 +442,14 @@ def test_post_connect_graph_audit_applies_patch_and_fails_safe(tmp_path):
     assert bad_slides.calls == 1
     assert bad_report["patch_error"] is not None
     assert safe_answer == answer
+
+
+def test_pastoral_postmortem_prompt_guards():
+    assert "單一經節" in argument.SPEAKER_RULE
+    assert "不可抽象泛化為普遍讀經通則" in argument.SPEAKER_RULE
+    assert "因果桥梁" in argument.GRAPH_PROMPT
+    assert "先决条件" in argument.GRAPH_PROMPT
+    import inspect
+    src = inspect.getsource(argument.extract_claims)
+    assert "语音辨识同音错字或口误" in src
+    assert "仅出现在投影片而讲员未口述的文法标注" in src
