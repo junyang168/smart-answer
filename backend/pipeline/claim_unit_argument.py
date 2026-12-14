@@ -328,10 +328,15 @@ def bind_graph(reading, claims, questions, answer, *, check_question_states=True
                 f"(missing={missing}, unexpected={unexpected}; only kind='question' IDs belong in question_states)"
             )
         for row in states:
-            if (row["state"] != "open") != (row["question_id"] in answered):
-                raise ValueError("question disposition disagrees with source-backed answer edges")
+            qid = row["question_id"]
+            if (row["state"] != "open") != (qid in answered):
+                has_edge = "has" if qid in answered else "lacks"
+                raise ValueError(
+                    f"question disposition disagrees with source-backed answer edges "
+                    f"({qid}: state={row['state']!r} but {has_edge} a non-editorial 'answers' edge)"
+                )
             if row["state"] != "answered" and not row["remaining"].strip():
-                raise ValueError("open question needs its unresolved part")
+                raise ValueError(f"open/partly_answered question needs its unresolved part ({qid})")
     for gap in answer["gaps"]:
         check_positions(gap["at"], len(sentences))
         if not gap["description"].strip():
