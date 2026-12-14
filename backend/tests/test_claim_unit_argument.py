@@ -449,6 +449,8 @@ def test_pastoral_postmortem_prompt_guards():
     assert "不可抽象泛化為普遍讀經通則" in argument.SPEAKER_RULE
     assert "因果桥梁" in argument.GRAPH_PROMPT
     assert "先决条件" in argument.GRAPH_PROMPT
+    assert "语音辨识同音错字或口误" in argument.GRAPH_PROMPT
+    assert "仅出现在投影片而讲员未口述的文法标注" in argument.GRAPH_PROMPT
     import inspect
     src = inspect.getsource(argument.extract_claims)
     assert "语音辨识同音错字或口误" in src
