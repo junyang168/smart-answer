@@ -514,7 +514,7 @@ def test_batched_connect_retries_on_validation_error(tmp_path, monkeypatch):
     result = argument.connect(tmp_path, context, claims, ports, slides=FakeSlides(), enable_graph_audit=False)
     assert calls == [
         ("connections-01", None),
-        ("connections-01-retry-01", "an answer must point to a question"),
+        ("connections-01-retry-01", "an answer must point to a question (C001 -> C002 is claim)"),
         ("connections-02", None),
     ]
     assert result["edges"] == 2

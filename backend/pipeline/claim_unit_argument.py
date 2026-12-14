@@ -313,7 +313,7 @@ def bind_graph(reading, claims, questions, answer, *, check_question_states=True
         edges.add(signature)
         if rel == "answers":
             if nodes[b]["kind"] != "question":
-                raise ValueError("an answer must point to a question")
+                raise ValueError(f"an answer must point to a question ({a} -> {b} is {nodes[b]['kind']})")
             if link["attribution"] != "editorial":
                 answered.add(b)
     if check_question_states:
@@ -849,9 +849,15 @@ def connect(root, context, claims, ports, slides=None, *, enable_graph_audit=Tru
                 except ValueError as exc:
                     if retry_idx == 3:
                         raise
-                    retry_content = {**cur_content, "previous_validation_error": str(exc)}
+                    retry_end = end
+                    retry_content = {**batch_content(retry_end), "previous_validation_error": str(exc)}
+                    while _request_bytes(ports, retry_content) > creation.f.GPT_BYTES and retry_end > start + 1:
+                        retry_end -= 1
+                        retry_content = {**batch_content(retry_end), "previous_validation_error": str(exc)}
                     if _request_bytes(ports, retry_content) > creation.f.GPT_BYTES:
                         raise
+                    end = retry_end
+                    is_final_batch = (end == len(rows))
                     part = slides.call(root / f"connections-{batch:02d}-retry-{retry_idx:02d}", ports,
                                        "creation_unit_connections", retry_content, GRAPH,
                                        CONNECTION_PROMPT, context.reading.verify)
