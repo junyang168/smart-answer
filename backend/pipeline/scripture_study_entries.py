@@ -234,7 +234,8 @@ def extract_entries(spec, graph, audio, verses, client, *, feedback=None, previo
             "嚴禁原封不動照抄 previous_entries；請逐項對照原句與經文確實修正所有指出的問題（包括補回遺漏段落、移除不符收錄條件的入口、"
             "合併過度切分的論證、修正經節與起訖邊界，或於全段確無目標章實質釋經時回傳空陣列 []；"
             "補回獨立專題段落（新經文或新子題）時應另立獨立延伸入口，勿將不同經文或主題硬併入相鄰入口成超長段；"
-            "但若遺漏的是同一入口的例證與回扣收束，應直接延展原入口的 positions[1]，不可把例證單獨切成新入口），"
+            "但若遺漏的是同一入口的例證與回扣收束，應直接延展原入口的 positions[1]，不可把例證單獨切成新入口；"
+            "若 minor_issues 明確指出某入口起訖句號差數句（即使該過渡／收尾句未掛論證節點），務必直接依指示調整該入口的 positions[0] 或 positions[1] 納入原句，不可原封不動保留舊句號），"
             "保留其餘已合格入口，並確保輸出嚴格滿足單一 source、節點在 positions 內及所有原話規則。"
         )
         payload = {"revision_feedback": feedback, **packet}
