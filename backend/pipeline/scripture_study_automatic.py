@@ -624,7 +624,10 @@ def _select_stage(data, prepared, generator, *, round_idx=0, feedback=None):
         try:
             repair_feedback = {
                 "previous_entries": selection["entries"],
-                "major_issues": [f"程式編譯檢核失敗（{compile_exc}）：請修正對應入口的節點、經節或起訖句號，使所有入口嚴格符合結構限制。"],
+                "major_issues": [
+                    f"程式編譯檢核失敗（{compile_exc}）：請修正對應入口的節點、經節或起訖句號，使所有入口嚴格符合結構限制；"
+                    "若某區間內完全沒有任何論證圖節點，則該區間不可單獨成題，應併入相鄰入口或移除該入口（切勿填入空白或不存在的節點 ID）。"
+                ],
                 "minor_issues": [],
             }
             selection = extract_entries(
