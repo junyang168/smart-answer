@@ -319,8 +319,14 @@ def bind_graph(reading, claims, questions, answer, *, check_question_states=True
     if check_question_states:
         states = answer["question_states"]
         wanted = {key for key, node in nodes.items() if node["kind"] == "question"}
-        if len(states) != len(wanted) or {r["question_id"] for r in states} != wanted:
-            raise ValueError("every unit question needs one disposition")
+        got = {r["question_id"] for r in states}
+        if len(states) != len(wanted) or got != wanted:
+            missing = sorted(wanted - got)
+            unexpected = sorted(got - wanted)
+            raise ValueError(
+                f"every unit question needs one disposition "
+                f"(missing={missing}, unexpected={unexpected}; only kind='question' IDs belong in question_states)"
+            )
         for row in states:
             if (row["state"] != "open") != (row["question_id"] in answered):
                 raise ValueError("question disposition disagrees with source-backed answer edges")
