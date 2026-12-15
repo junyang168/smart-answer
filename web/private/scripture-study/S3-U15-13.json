@@ -238,12 +238,7 @@
       "sentence_ids": [
         "S0009#284",
         "S0009#320"
-      ],
-      "reading_deck": {
-        "series": "notes-matthew-13-parables",
-        "slide": 13,
-        "slide_count": 2
-      }
+      ]
     },
     {
       "id": "why-parables",
@@ -329,31 +324,6 @@
       "sentence_ids": [
         "S0009#323",
         "S0011#393"
-      ],
-      "reading_deck": {
-        "series": "notes-matthew-13-parables",
-        "slide": 2,
-        "slide_count": 1
-      },
-      "also_covered_by": [
-        {
-          "source": "教授釋經筆記 · 馬太福音",
-          "label": "圖文精讀 · 七：耶穌的神性與比喻策略——為何用比",
-          "reading_deck": {
-            "series": "notes-matthew-13-parables",
-            "slide": 9,
-            "slide_count": 1
-          }
-        },
-        {
-          "source": "教授釋經筆記 · 馬太福音",
-          "label": "圖文精讀 · 九：耶穌用比喻的原因——馬太與馬可平",
-          "reading_deck": {
-            "series": "notes-matthew-13-parables",
-            "slide": 11,
-            "slide_count": 2
-          }
-        }
       ]
     },
     {
@@ -455,22 +425,6 @@
       "sentence_ids": [
         "S0003#007",
         "S0025#236"
-      ],
-      "reading_deck": {
-        "series": "notes-matthew-13-parables",
-        "slide": 5,
-        "slide_count": 1
-      },
-      "also_covered_by": [
-        {
-          "source": "教授釋經筆記 · 馬太福音",
-          "label": "圖文精讀 · 六：文法結構深度分析——虛擬式與記述",
-          "reading_deck": {
-            "series": "notes-matthew-13-parables",
-            "slide": 7,
-            "slide_count": 2
-          }
-        }
       ]
     },
     {
@@ -595,22 +549,6 @@
       "sentence_ids": [
         "S0026#237",
         "S0043#438"
-      ],
-      "reading_deck": {
-        "series": "notes-matthew-13-parables",
-        "slide": 3,
-        "slide_count": 2
-      },
-      "also_covered_by": [
-        {
-          "source": "教授釋經筆記 · 馬太福音",
-          "label": "圖文精讀 · 八：馬太福音13:13-15中比喻的",
-          "reading_deck": {
-            "series": "notes-matthew-13-parables",
-            "slide": 10,
-            "slide_count": 1
-          }
-        }
       ]
     },
     {

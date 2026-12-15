@@ -7,7 +7,7 @@
   "unit": "N09",
   "unit_revision": "notes-reading-deck-notes-matthew-09-authority",
   "slug": "matthew-9",
-  "title": "馬太福音第九章：權柄深化",
+  "title": "第 9 章（釋經筆記精讀）",
   "text": {
     "1": "耶穌上了船，渡過海，來到自己的城裏。",
     "2": "有人用褥子抬着一個癱子到耶穌跟前來。耶穌見他們的信心，就對癱子說：「小子，放心吧！你的罪赦了。」",
@@ -55,7 +55,7 @@
       "intro": "太 9:18 的「剛才死了」使用過去式，可 5:23 卻說「快要死了」。",
       "verses": [
         18,
-        18
+        26
       ],
       "extension_of": "",
       "source": "教授釋經筆記 · 馬太福音",
@@ -71,7 +71,7 @@
       "title": "五、信心的內容：照著你們的信",
       "intro": "太 9:29 的原文在這裡被解為「照著你們信心的內容」。",
       "verses": [
-        29,
+        27,
         29
       ],
       "extension_of": "",
@@ -80,23 +80,6 @@
       "reading_deck": {
         "series": "notes-matthew-09-authority",
         "slide": 9,
-        "slide_count": 2
-      }
-    },
-    {
-      "id": "N09E003",
-      "title": "六、耶穌的使命與人的誤解",
-      "intro": "太 9:34 的指控承認趕鬼事件發生，卻把耶穌能力的來源歸給鬼王。",
-      "verses": [
-        34,
-        34
-      ],
-      "extension_of": "",
-      "source": "教授釋經筆記 · 馬太福音",
-      "unit_label": "六、耶穌的使命與人的誤解",
-      "reading_deck": {
-        "series": "notes-matthew-09-authority",
-        "slide": 11,
         "slide_count": 2
       }
     }

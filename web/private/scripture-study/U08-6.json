@@ -158,22 +158,6 @@
       "sentence_ids": [
         "S0018#414",
         "S0018#442"
-      ],
-      "reading_deck": {
-        "series": "notes-matthew-06-sermon-on-mount-3",
-        "slide": 4,
-        "slide_count": 1
-      },
-      "also_covered_by": [
-        {
-          "source": "教授釋經筆記 · 馬太福音",
-          "label": "圖文精讀 · 五、願人尊你名為聖、願你的國降臨、願",
-          "reading_deck": {
-            "series": "notes-matthew-06-sermon-on-mount-3",
-            "slide": 5,
-            "slide_count": 1
-          }
-        }
       ]
     },
     {
@@ -241,12 +225,7 @@
       "sentence_ids": [
         "S0001#004",
         "S0008#040"
-      ],
-      "reading_deck": {
-        "series": "notes-matthew-06-sermon-on-mount-3",
-        "slide": 11,
-        "slide_count": 1
-      }
+      ]
     },
     {
       "id": "6-U08-07",
@@ -349,22 +328,6 @@
       "sentence_ids": [
         "S0010#092",
         "S0013#230"
-      ],
-      "reading_deck": {
-        "series": "notes-matthew-06-sermon-on-mount-3",
-        "slide": 7,
-        "slide_count": 1
-      },
-      "also_covered_by": [
-        {
-          "source": "教授釋經筆記 · 馬太福音",
-          "label": "圖文精讀 · 八、林前10:13是應許還是警告？",
-          "reading_deck": {
-            "series": "notes-matthew-06-sermon-on-mount-3",
-            "slide": 8,
-            "slide_count": 1
-          }
-        }
       ]
     }
   ]

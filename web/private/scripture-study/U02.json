@@ -75,12 +75,7 @@
       "sentence_ids": [
         "S0003#025",
         "S0003#082"
-      ],
-      "reading_deck": {
-        "series": "notes-matthew-05-beatitudes",
-        "slide": 1,
-        "slide_count": 1
-      }
+      ]
     },
     {
       "id": "beatitudes-4",
@@ -186,12 +181,7 @@
       "sentence_ids": [
         "S0004#134",
         "S0005#175"
-      ],
-      "reading_deck": {
-        "series": "notes-matthew-05-beatitudes",
-        "slide": 2,
-        "slide_count": 2
-      }
+      ]
     },
     {
       "id": "beatitudes-6",

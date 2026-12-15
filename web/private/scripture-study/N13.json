@@ -7,7 +7,7 @@
   "unit": "N13",
   "unit_revision": "notes-reading-deck-notes-matthew-13-parables",
   "slug": "matthew-13",
-  "title": "馬太福音十三章｜天國的比喻",
+  "title": "第 13 章（釋經筆記精讀）",
   "text": {
     "1": "當那一天，耶穌從房子裏出來，坐在海邊。",
     "2": "有許多人到他那裏聚集，他只得上船坐下，眾人都站在岸上。",
@@ -71,36 +71,19 @@
   "entries": [
     {
       "id": "N13E001",
-      "title": "一：馬太福音 13 章的結構",
-      "intro": "本章有前後呼應的安排，但不是嚴格的交叉結構。",
+      "title": "十：正確理解神的比喻",
+      "intro": "真正門徒的理解具有新舊整合的特徵。",
       "verses": [
-        34,
-        36
+        3,
+        52
       ],
       "extension_of": "",
       "source": "教授釋經筆記 · 馬太福音",
-      "unit_label": "一：馬太福音 13 章的結構",
+      "unit_label": "十：正確理解神的比喻",
       "reading_deck": {
         "series": "notes-matthew-13-parables",
-        "slide": 1,
-        "slide_count": 1
-      }
-    },
-    {
-      "id": "N13E002",
-      "title": "五：καὶ與μήποτε的上下文解讀",
-      "intro": "詞義須由上下文決定。",
-      "verses": [
-        13,
-        15
-      ],
-      "extension_of": "",
-      "source": "教授釋經筆記 · 馬太福音",
-      "unit_label": "五：καὶ與μήποτε的上下文解讀",
-      "reading_deck": {
-        "series": "notes-matthew-13-parables",
-        "slide": 6,
-        "slide_count": 1
+        "slide": 13,
+        "slide_count": 2
       }
     }
   ]

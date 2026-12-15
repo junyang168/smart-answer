@@ -7,7 +7,7 @@
   "unit": "N08",
   "unit_revision": "notes-reading-deck-notes-matthew-08-authority",
   "slug": "matthew-8",
-  "title": "馬太福音第8章｜權柄的顯明",
+  "title": "第 8 章（釋經筆記精讀）",
   "text": {
     "1": "耶穌下了山，有許多人跟着他。",
     "2": "有一個長大痲瘋的來拜他，說：「主若肯，必能叫我潔淨了。」",
@@ -145,6 +145,23 @@
         "series": "notes-matthew-08-authority",
         "slide": 11,
         "slide_count": 1
+      }
+    },
+    {
+      "id": "N08E007",
+      "title": "十、「人子」稱號的原文、但以理書背景與耶穌神性的論證",
+      "intro": "約5:27是所指出的無定冠詞例外；省略有文法解釋，其語境仍強調耶穌神性。",
+      "verses": [
+        20,
+        20
+      ],
+      "extension_of": "",
+      "source": "教授釋經筆記 · 馬太福音",
+      "unit_label": "十、「人子」稱號的原文、但以理書背景與耶穌神性的論證",
+      "reading_deck": {
+        "series": "notes-matthew-08-authority",
+        "slide": 13,
+        "slide_count": 2
       }
     }
   ]

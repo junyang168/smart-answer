@@ -96,5 +96,60 @@
       "entry": "U08-7-prayer-E001",
       "label": "「免我們的債」與「不要論斷」"
     }
-  ]
+  ],
+  "entry_attachments": {
+    "U08-6-6-U08-02": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 五、願人尊你名為聖、願你的國降臨、願",
+        "reading_deck": {
+          "series": "notes-matthew-06-sermon-on-mount-3",
+          "slide": 5,
+          "slide_count": 1
+        }
+      }
+    ],
+    "U08-6-6-U08-07": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 七、不叫我們遇見試探：試探與試煉的釋",
+        "reading_deck": {
+          "series": "notes-matthew-06-sermon-on-mount-3",
+          "slide": 7,
+          "slide_count": 1
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 八、林前10:13是應許還是警告？",
+        "reading_deck": {
+          "series": "notes-matthew-06-sermon-on-mount-3",
+          "slide": 8,
+          "slide_count": 1
+        }
+      }
+    ],
+    "U08-6-6-U08-03": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 十一、不要憂慮：先求神的國與神的義",
+        "reading_deck": {
+          "series": "notes-matthew-06-sermon-on-mount-3",
+          "slide": 11,
+          "slide_count": 1
+        }
+      }
+    ],
+    "U08-6-prayer-frame": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 十三、主禱文與行為的對應結構（Inc",
+        "reading_deck": {
+          "series": "notes-matthew-06-sermon-on-mount-3",
+          "slide": 13,
+          "slide_count": 1
+        }
+      }
+    ]
+  }
 }

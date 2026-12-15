@@ -92,6 +92,18 @@ async function loadStudyChapter(catalog, book, number, bundled, released, publis
         ...(unit.index_version ? {index_version: unit.index_version} : {}),
         ...(unit.audio_source ? {audio_source: unit.audio_source} : {}),
         ...(audioBook ? {audio_book: audioBook, audio_chapter: Number(audioChapter)} : {})};
+      const attached = chapter.entry_attachments?.[row.id];
+      if (Array.isArray(attached) && attached.length) {
+        const extras = [...(row.also_covered_by || [])];
+        for (const item of attached) {
+          if (!row.reading_deck && item.reading_deck) {
+            row.reading_deck = item.reading_deck;
+          } else {
+            extras.push(item);
+          }
+        }
+        if (extras.length) row.also_covered_by = extras;
+      }
       section.entries.push(row);
     }
   }
