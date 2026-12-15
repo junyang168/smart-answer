@@ -139,7 +139,9 @@ function validateChapterSections(sections, text) {
 export async function renderScriptureStudy(directory, publishedRoot) {
   const passages = await loadStudyPassages(directory, publishedRoot);
   const html = await readFile(path.join(directory, "scripture-study.html"), "utf8");
+  const t2sRaw = await readFile(path.join(directory, "scripture-study", "t2s.json"), "utf8").catch(() => '["",""]');
   const marker = '<script id="study-passages" type="application/json">[]</script>';
+  const t2sMarker = '<script id="study-t2s" type="application/json">["",""]</script>';
   const publicPassages = passages.map(passage => ({
     ...passage,
     entries: passage.entries.map(({
@@ -155,5 +157,7 @@ export async function renderScriptureStudy(directory, publishedRoot) {
     })),
   }));
   const data = JSON.stringify(publicPassages).replace(/</g, "\\u003c");
-  return html.replace(marker, () => '<script id="study-passages" type="application/json">' + data + "</script>");
+  return html
+    .replace(marker, () => '<script id="study-passages" type="application/json">' + data + "</script>")
+    .replace(t2sMarker, () => '<script id="study-t2s" type="application/json">' + t2sRaw.replace(/</g, "\\u003c") + "</script>");
 }
