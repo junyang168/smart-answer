@@ -105,13 +105,23 @@ button{cursor:pointer}
  </section>
 </main>
 <script id="study-passages" type="application/json">[]</script>
+<script id="study-t2s" type="application/json">["",""]</script>
 <script>
 (() => {
  const el = id => document.getElementById('sp-' + id);
  const passages = JSON.parse(document.getElementById('study-passages').textContent);
+ const [t2sTrad, t2sSimp] = JSON.parse(document.getElementById('study-t2s').textContent);
+ const t2sMap = new Map();
+ for (let i = 0; i < t2sTrad.length; i++) t2sMap.set(t2sTrad[i], t2sSimp[i]);
+ const toSimp = text => {
+  let out = '';
+  for (const ch of String(text || '')) out += t2sMap.get(ch) || ch;
+  return out;
+ };
  const books = [...new Map(passages.map(p => [p.book.slug, p.book])).values()];
  const query = el('query');
- const normalize = text => String(text || '').normalize('NFKC').toLowerCase().replace(/\s/g, '');
+ const normalize = text => toSimp(String(text || '').normalize('NFKC').toLowerCase()).replace(/\s/g, '');
+ const tokenizeQuery = text => String(text || '').trim().split(/\s+/).map(normalize).filter(Boolean);
  const range = (chapter, first, last) => chapter + ':' + first + (last === first ? '' : '–' + last);
  const chapterTitle = (book, number) => book.name + ' 第 ' + number + ' ' + book.chapterLabel;
  const chapterPath = (book, number) => '#chapter/' + book.slug + '/' + number;
@@ -124,18 +134,35 @@ button{cursor:pointer}
 
  const chapterStats = new Map();
  const allEntries = [];
+ const allOverviewDecks = [];
+ const seenDecks = new Set();
  for (const p of passages) {
   const key = p.book.slug + '/' + p.chapter;
   const cur = chapterStats.get(key) || {entries: 0, decks: 0};
   cur.entries += p.entries.length;
   cur.decks += (p.overview_decks || []).length;
   chapterStats.set(key, cur);
+  for (const deck of (p.overview_decks || [])) {
+   const dkey = p.book.slug + '/' + p.chapter + '/' + deck.series;
+   if (seenDecks.has(dkey)) continue;
+   seenDecks.add(dkey);
+   allOverviewDecks.push({
+    book: p.book,
+    chapter: p.chapter,
+    deck,
+    titleHaystack: normalize(deck.title),
+    bodyHaystack: normalize([deck.subtitle, p.book.name, '導讀', '結構'].join(' ')),
+   });
+  }
   for (const row of p.entries) {
+   const extraLabels = (row.also_covered_by || []).map(x => [x.label, x.source].filter(Boolean).join(' '));
    allEntries.push({
     book: p.book,
     chapter: p.chapter,
     row,
-    haystack: normalize([row.title, row.intro, row.source, p.book.name].join(' ')),
+    titleHaystack: normalize(row.title),
+    extraHaystack: normalize([row.unit_label, ...extraLabels].filter(Boolean).join(' ')),
+    bodyHaystack: normalize([row.intro, row.source, p.book.name].filter(Boolean).join(' ')),
    });
   }
  }
@@ -265,18 +292,62 @@ button{cursor:pointer}
    }
   }
 
-  if (!match && value.length >= 2) {
-   const entryMatches = allEntries.filter(item => item.haystack.includes(value)).slice(0, 20);
-   if (entryMatches.length) {
-    add(results, 'div', '相關查經主題（顯示前 ' + entryMatches.length + ' 筆）', 'search-heading');
-    for (const {book, chapter, row} of entryMatches) {
-     const btn = add(results, 'button', '', 'result-entry');
-     btn.type = 'button';
-     btn.onclick = () => { location.hash = chapterPath(book, chapter) + '/entry-' + row.id; };
-     add(btn, 'strong', row.title);
-     const ref = row.context_reference ?? book.name + ' ' + range(chapter, ...row.verses);
-     add(btn, 'small', ref + ' · ' + row.source);
-     if (row.intro) add(btn, 'p', row.intro);
+  const tokens = tokenizeQuery(query.value);
+  if (!match && value.length >= 2 && tokens.length) {
+   const scored = [];
+   for (const item of allOverviewDecks) {
+    const combined = item.titleHaystack + ' ' + item.bodyHaystack;
+    if (!tokens.every(tok => combined.includes(tok))) continue;
+    let score = 0;
+    if (item.titleHaystack.includes(value)) score += 35;
+    for (const tok of tokens) {
+     if (item.titleHaystack.includes(tok)) score += 20;
+     else if (item.bodyHaystack.includes(tok)) score += 6;
+    }
+    scored.push({kind: 'deck', score, item});
+   }
+   for (const item of allEntries) {
+    const combined = item.titleHaystack + ' ' + item.extraHaystack + ' ' + item.bodyHaystack;
+    if (!tokens.every(tok => combined.includes(tok))) continue;
+    let score = 0;
+    if (item.titleHaystack === value) score += 100;
+    else if (item.titleHaystack.startsWith(value)) score += 60;
+    else if (item.titleHaystack.includes(value)) score += 40;
+    else if (item.extraHaystack.includes(value)) score += 25;
+    for (const tok of tokens) {
+     if (item.titleHaystack.includes(tok)) score += 20;
+     else if (item.extraHaystack.includes(tok)) score += 12;
+     else if (item.bodyHaystack.includes(tok)) score += 5;
+    }
+    scored.push({kind: 'entry', score, item});
+   }
+   scored.sort((a, b) => b.score - a.score);
+   const top = scored.slice(0, 30);
+   if (top.length) {
+    add(results, 'div', '相關查經主題（依相關度顯示前 ' + top.length + ' 筆）', 'search-heading');
+    for (const hit of top) {
+     if (hit.kind === 'deck') {
+      const {book, chapter, deck} = hit.item;
+      const btn = add(results, 'button', '', 'result-entry');
+      btn.type = 'button';
+      btn.onclick = () => {
+       const url = new URL('/resources/wang-repository/reading-deck/' + encodeURIComponent(deck.series), document.baseURI);
+       url.search = new URLSearchParams({from: 'study', studyBook: book.slug, studyChapter: String(chapter)}).toString();
+       location.href = url.href;
+      };
+      add(btn, 'strong', '全書導讀 · ' + deck.title);
+      add(btn, 'small', chapterTitle(book, chapter) + ' · 圖文精讀導讀（' + (deck.slide_count || 1) + ' 頁）');
+      if (deck.subtitle) add(btn, 'p', deck.subtitle);
+     } else {
+      const {book, chapter, row} = hit.item;
+      const btn = add(results, 'button', '', 'result-entry');
+      btn.type = 'button';
+      btn.onclick = () => { location.hash = chapterPath(book, chapter) + '/entry-' + row.id; };
+      add(btn, 'strong', row.title);
+      const ref = row.context_reference ?? book.name + ' ' + range(chapter, ...row.verses);
+      add(btn, 'small', ref + ' · ' + row.source);
+      if (row.intro) add(btn, 'p', row.intro);
+     }
     }
     shownAny = true;
    }
