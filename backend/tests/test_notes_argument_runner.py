@@ -184,3 +184,25 @@ def test_maybe_auto_enqueue_slides_skips_notes_manuscript(tmp_path: Path):
     assert "reading_deck" in res["detail"]
 
 
+def test_safe_slides_status_reports_published_for_notes_reading_deck(tmp_path: Path):
+    from backend.pipeline import series_unit_reader as reader
+
+    series_dir = tmp_path / "unit_argument_series" / "notes-matthew-test"
+    (series_dir / "reading_deck").mkdir(parents=True)
+    (series_dir / "segmentation.json").write_text(
+        json.dumps({"source_type": "notes_manuscript", "units": [{"unit_id": "U01"}, {"unit_id": "U02"}]}),
+        encoding="utf-8",
+    )
+    (series_dir / "reading_deck" / "reading_deck.json").write_text(
+        json.dumps({"slides": [{"source_unit_id": "U01"}, {"source_unit_id": "U01"}, {"source_unit_id": "U02"}]}),
+        encoding="utf-8",
+    )
+    sp = reader._safe_slides_status(tmp_path, "notes-matthew-test")
+    assert sp is not None
+    assert sp["status"] == "published"
+    assert sp["published_count"] == 2
+    assert sp["unit_count"] == 2
+    assert sp["reading_deck"] is True
+    assert sp["slide_count"] == 3
+
+
