@@ -109,4 +109,100 @@ def test_default_notes_out_dir_and_prompt_guardrails(tmp_path: Path):
     assert "須保留關鍵史實、承重前提、反駁對象與推論橋梁" in R.NOTES_EXTRACT_PROMPT
     assert "由教授的反駁主張 from_id 以 refutes 連向被反駁立場 to_id" in R.NOTES_EXTRACT_PROMPT
     assert "不要為其單獨建立論證節點" in R.NOTES_EXTRACT_PROMPT
+    assert "須保留中間橋梁並確保因果方向不倒置" in R.NOTES_EXTRACT_PROMPT
+    assert "正反對照實例" in R.NOTES_EXTRACT_PROMPT
+    assert "具取信作用的學者背景條件" in R.NOTES_EXTRACT_PROMPT
+
+
+def test_extract_notes_unit_retries_on_schema_validation_errors(tmp_path: Path):
+    proj = tmp_path / "test_proj"
+    proj.mkdir()
+    (proj / "meta.json").write_text(
+        json.dumps({"id": "test_proj", "series_id": N.MATTHEW_NOTES_SERIES_ID, "project_type": "sermon_note"}),
+        encoding="utf-8",
+    )
+    (proj / "final.md").write_text(
+        "## 一、測試單元\n\n### 釋經\n\n為何基督必須受苦？因為舊約如此預言。\n",
+        encoding="utf-8",
+    )
+    pkg = N.build_notes_source_package(proj)
+    units = R.segment_notes_units(pkg)
+
+    calls: list[dict] = []
+
+    class RetryingGPT:
+        def generate_json(self, system_prompt, user_prompt, json_schema):
+            payload = json.loads(user_prompt)
+            calls.append(payload)
+            if len(calls) == 1:
+                # Bad attempt 1: answers points to claim instead of question, and question_states omits Q1.
+                return {
+                    "nodes": [
+                        {"id": "Q1", "kind": "question", "statement": "為何基督必須受苦？", "at": [1]},
+                        {"id": "C001", "kind": "claim", "statement": "因為舊約如此預言。", "at": [1]},
+                    ],
+                    "edges": [
+                        {"from_id": "Q1", "to_id": "C001", "relation": "answers", "reason": "wrong dir", "at": [1], "attribution": "explicit"},
+                    ],
+                    "question_states": [],
+                    "gaps": [],
+                }
+            # Good attempt 2: fixes direction and adds Q1 to question_states.
+            assert "previous_validation_error" in payload
+            assert "an answer must point to a question" in payload["previous_validation_error"]
+            return {
+                "nodes": [
+                    {"id": "Q1", "kind": "question", "statement": "為何基督必須受苦？", "at": [1]},
+                    {"id": "C001", "kind": "claim", "statement": "因為舊約如此預言。", "at": [1]},
+                ],
+                "edges": [
+                    {"from_id": "C001", "to_id": "Q1", "relation": "answers", "reason": "直接回答", "at": [1], "attribution": "explicit"},
+                ],
+                "question_states": [{"question_id": "Q1", "state": "answered", "remaining": ""}],
+                "gaps": [],
+            }
+
+    cand = R.extract_notes_unit(pkg, units[0], RetryingGPT())
+    assert len(calls) == 2
+    assert cand["edges"][0]["from_id"] == "C001"
+    assert cand["edges"][0]["to_id"] == "Q1"
+    assert cand["question_states"] == [{"question_id": "Q1", "state": "answered", "remaining": ""}]
+
+
+def test_maybe_auto_enqueue_slides_skips_notes_manuscript(tmp_path: Path):
+    from backend.pipeline import series_unit_pipeline as sup
+
+    series_dir = tmp_path / "unit_argument_series" / "notes-matthew-test"
+    series_dir.mkdir(parents=True)
+    (series_dir / "segmentation.json").write_text(
+        json.dumps({"source_type": "notes_manuscript", "units": []}),
+        encoding="utf-8",
+    )
+    res = sup.maybe_auto_enqueue_slides("notes-matthew-test", data_base_dir=tmp_path)
+    assert res is not None
+    assert res["status"] == "skipped"
+    assert "reading_deck" in res["detail"]
+
+
+def test_safe_slides_status_reports_published_for_notes_reading_deck(tmp_path: Path):
+    from backend.pipeline import series_unit_reader as reader
+
+    series_dir = tmp_path / "unit_argument_series" / "notes-matthew-test"
+    (series_dir / "reading_deck").mkdir(parents=True)
+    (series_dir / "segmentation.json").write_text(
+        json.dumps({"source_type": "notes_manuscript", "units": [{"unit_id": "U01"}, {"unit_id": "U02"}]}),
+        encoding="utf-8",
+    )
+    (series_dir / "reading_deck" / "reading_deck.json").write_text(
+        json.dumps({"slides": [{"source_unit_id": "U01"}, {"source_unit_id": "U01"}, {"source_unit_id": "U02"}]}),
+        encoding="utf-8",
+    )
+    sp = reader._safe_slides_status(tmp_path, "notes-matthew-test")
+    assert sp is not None
+    assert sp["status"] == "published"
+    assert sp["published_count"] == 2
+    assert sp["unit_count"] == 2
+    assert sp["reading_deck"] is True
+    assert sp["slide_count"] == 3
+
 

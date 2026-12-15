@@ -15,8 +15,10 @@ Pipeline stages:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -102,7 +104,7 @@ NOTES_EXTRACT_PROMPT = (
     "1. **核心高標聚焦『釋經』與『神學意義』，並補齊跨小節匯聚邊**：\n"
     "   - 釋經與神學意義是全單元的重中之重：必須精準、完整抽出每一條釋經判斷、希臘文／希伯來文原文詞義與文法分析（時態、語氣、連接詞、詞源、LXX 對照）、"
     "平行經文比較、被反駁的錯誤解經立場（kind='position'，邊方向務必由教授的反駁主張 from_id 以 refutes 連向被反駁立場 to_id，絕不可反向），以及神學結論與完整推論鏈（supports / answers / refutes / qualifies / contextualizes）。\n"
-    "   - 完整保留關鍵原文詞彙（希臘文／希伯來文）、經文章節出處與原斷言的限定條件（例如條件句、範圍限定），絕不簡化或省略關鍵前提；建立 supports 邊時須經由原文實際給出的中介前提（如文獻／抄本見證），不得跳步誤連。\n"
+    "   - 完整保留關鍵原文詞彙（希臘文／希伯來文）、經文章節出處與原斷言的限定條件（例如條件句、範圍限定），絕不簡化或省略關鍵前提；建立 supports 邊時須經由原文實際給出的中介前提（如文獻／抄本見證），不得跳步誤連；凡原文以明確承接詞或歷史演變脈絡連接前後論點、因果橋梁或先決條件時，須保留中間橋梁並確保因果方向不倒置（不可把現今結果反接為歷史前提）；針對單一經節或特定對象的讀法勿抽象泛化為無條件普遍規律。\n"
     "   - **釋經 → 神學意義 跨小節匯聚**：凡同一單元內『神學意義』小節總結、呼應或承接『釋經』小節的多條文本／文法／結構理據，或提出理解本單元主題的概念前提橋梁（如「要理解 X，必先釐清 Y」），必須保留該橋梁並建立由各承重釋經主張連向對應神學核心主張的 supports／contextualizes 邊，不可將釋經理據與神學結論拆成互不相連的孤立分量。\n"
     "2. **結構大綱與對照表原子保留，人工配圖不建節點，且不與展開文重複拆點**：\n"
     "   - block_kind='outline_block'（如整章結構大綱）與 'table'（如平行經文或成對比喻對照表）須作為整體結構證據（evidence 或 observation）連向對應主張，不可打散成無關碎片。\n"
@@ -112,8 +114,8 @@ NOTES_EXTRACT_PROMPT = (
     "   - heading_path 僅提供結構上下文，絕不因標題或小標題重複建立一條獨立 Claim。\n"
     "   - 純段落鋪陳、引入或過渡語（如「我們來看…」「這些問題指向一個核心任務…」）不升格為主 Claim。\n"
     "4. **『生活應用』不記故事細節；『附錄』論證保前提、掌故不展開細節**：\n"
-    "   - 對 section_category='生活應用' 的段落：若原文明確提出核心原則或概念界定（例如區分兩種形態並界定其定義），精簡保留該原則／界定本身並連回前文脈絡；**嚴禁記錄見證或應用故事的場景、經過、人物背景等細節**，不為應用故事拆出細部節點。\n"
-    "   - 對 section_category='附錄' 的段落：若屬釋經方法、語法背景、**聖經歷史／地理／文獻背景（如希律王生平史實、死海古卷、羅馬行省制度）**、聖經類比或護教／科學預設論證，**須保留關鍵史實、承重前提、反駁對象與推論橋梁**，並連向對應主張，絕不可只留抽象結論而省略支撐前提；"
+    "   - 對 section_category='生活應用' 的段落：若原文明確提出核心原則或概念界定（例如區分兩種形態並界定其定義），精簡保留該原則／界定本身並連回前文脈絡；若原文以**正反對照實例**界定原則邊界（例如「何時屬依靠神 vs 何時屬不盡本分試探神」），須精煉保留一兩句承重對照條件以支撐原則；**嚴禁記錄見證或應用故事的無關場景、經過、人物背景等花絮細節**，不為應用故事拆出細部節點。\n"
+    "   - 對 section_category='附錄' 的段落：若屬釋經方法、語法背景、**聖經歷史／地理／文獻背景（如希律王生平史實、死海古卷、羅馬行省制度）**、聖經類比或護教／科學預設論證（含具取信作用的學者背景條件，如原不信者因客觀機緣轉向考古而排除護教偏見），**須保留關鍵史實、承重前提、反駁對象與推論橋梁**，並連向對應主張，絕不可只留抽象結論而省略支撐前提；"
     "僅對現代人物掌故或教會見證故事省略經過細節，只留核心原則一句。\n"
     "5. **嚴格忠實零腦補與規範編號**：\n"
     "   - 嚴禁加入原文未寫的外部神學知識、未明說的推論或擴大原斷言強度；原文明確提出之釋經難題／反問以 kind='question' 記錄並在 question_states 標註狀態。\n"
@@ -199,6 +201,116 @@ def segment_notes_units(pkg: dict[str, Any]) -> list[dict[str, Any]]:
     return units
 
 
+def _validate_and_build_candidate(
+    pkg: dict[str, Any],
+    unit_spec: dict[str, Any],
+    sentences: list[dict[str, Any]],
+    raw: dict[str, Any],
+) -> dict[str, Any]:
+    max_pos = len(sentences)
+    nodes: dict[str, dict[str, Any]] = {}
+    claims: dict[str, dict[str, Any]] = {}
+    for item in raw.get("nodes") or []:
+        nid = item["id"].strip()
+        if not nid or nid in nodes:
+            raise ValueError(f"Duplicate or empty node id: {nid!r}")
+        at = sorted(set(int(x) for x in item["at"]))
+        if not at or at[0] < 1 or at[-1] > max_pos:
+            raise ValueError(f"Out-of-range sentence position in node {nid}: {at} (valid 1..{max_pos})")
+        primary_row = sentences[at[0] - 1]
+        node_block_ids = list(dict.fromkeys(sentences[pos - 1]["paragraph"] for pos in at))
+        node_categories = list(dict.fromkeys(sentences[pos - 1]["section_category"] for pos in at))
+        node_obj = {
+            "kind": item["kind"],
+            "statement": item["statement"].strip(),
+            "at": at,
+            "block_ids": node_block_ids,
+            "section_category": primary_row["section_category"],
+            "section_categories": node_categories,
+            "heading_path": list(primary_row["heading_path"]),
+        }
+        nodes[nid] = node_obj
+        if item["kind"] == "claim":
+            claims[nid] = {
+                "source_id": pkg["project_id"],
+                "statement": node_obj["statement"],
+                "at": at,
+                "block_ids": node_block_ids,
+                "section_category": node_obj["section_category"],
+                "heading_path": node_obj["heading_path"],
+            }
+
+    edges: list[dict[str, Any]] = []
+    seen_edges: set[tuple[str, str, str, str]] = set()
+    support_pairs: set[tuple[str, str]] = set()
+    for e in raw.get("edges") or []:
+        fid, tid = e["from_id"], e["to_id"]
+        rel = e["relation"]
+        if fid not in nodes or tid not in nodes or fid == tid:
+            raise ValueError(f"Invalid edge endpoints: {fid} -> {tid}")
+        if rel == "answers" and nodes[tid]["kind"] != "question":
+            raise ValueError(f"an answer must point to a question ({fid} -> {tid} is {nodes[tid]['kind']})")
+        if rel in {"supports", "illustrates"}:
+            if (tid, fid) in support_pairs:
+                raise ValueError(f"bidirectional conflicting {rel} edge between {fid} and {tid}")
+            support_pairs.add((fid, tid))
+        at = sorted(set(int(x) for x in e["at"]))
+        if not at or at[0] < 1 or at[-1] > max_pos:
+            raise ValueError(f"Out-of-range edge position: {at} (valid 1..{max_pos})")
+        key = (fid, tid, rel, e["reason"].strip())
+        if key in seen_edges:
+            continue
+        seen_edges.add(key)
+        edges.append(
+            {
+                "from_id": fid,
+                "to_id": tid,
+                "relation": rel,
+                "reason": e["reason"].strip(),
+                "at": at,
+                "attribution": e["attribution"],
+            }
+        )
+
+    wanted_q = {nid for nid, node in nodes.items() if node["kind"] == "question"}
+    q_states = list(raw.get("question_states") or [])
+    got_q = {r["question_id"] for r in q_states}
+    if wanted_q != got_q or len(q_states) != len(wanted_q):
+        missing = sorted(wanted_q - got_q)
+        unexpected = sorted(got_q - wanted_q)
+        raise ValueError(
+            f"every unit question needs one disposition "
+            f"(missing={missing}, unexpected={unexpected}; only kind='question' IDs belong in question_states)"
+        )
+
+    source_entry: dict[str, Any] = {
+        "source_id": pkg["project_id"],
+        "file": pkg["file"],
+        "file_sha256": pkg["file_sha256"],
+    }
+    if pkg.get("source_url"):
+        source_entry["source_url"] = pkg["source_url"]
+    if unit_spec.get("source_pages"):
+        source_entry["source_pages"] = unit_spec["source_pages"]
+
+    return {
+        "version": "unit_argument_candidate_v1",
+        "source_type": ns.SOURCE_TYPE,
+        "has_audio": False,
+        "status": "candidate_with_gaps" if raw.get("gaps") else "candidate",
+        "title": unit_spec["title"],
+        "passage": unit_spec["passage"],
+        "sources": [source_entry],
+        "sentences": sentences,
+        "claims": claims,
+        "nodes": nodes,
+        "edges": edges,
+        "question_states": q_states,
+        "gaps": list(raw.get("gaps") or []),
+        "production_writes": 0,
+    }
+
+
 def extract_notes_unit(
     pkg: dict[str, Any],
     unit_spec: dict[str, Any],
@@ -233,95 +345,20 @@ def extract_notes_unit(
         "categories": unit_spec["categories"],
         "sentences": model_rows,
     }
-    raw = gpt_client.generate_json(
-        system_prompt=NOTES_EXTRACT_PROMPT,
-        user_prompt=json.dumps(payload, ensure_ascii=False),
-        json_schema=NOTES_EXTRACT_SCHEMA,
-    )
-
-    max_pos = len(sentences)
-    nodes: dict[str, dict[str, Any]] = {}
-    claims: dict[str, dict[str, Any]] = {}
-    for item in raw.get("nodes") or []:
-        nid = item["id"].strip()
-        if not nid or nid in nodes:
-            raise ValueError(f"Duplicate or empty node id: {nid!r}")
-        at = sorted(set(int(x) for x in item["at"]))
-        if not at or at[0] < 1 or at[-1] > max_pos:
-            raise ValueError(f"Out-of-range sentence position in node {nid}: {at}")
-        primary_row = sentences[at[0] - 1]
-        node_block_ids = list(dict.fromkeys(sentences[pos - 1]["paragraph"] for pos in at))
-        node_categories = list(dict.fromkeys(sentences[pos - 1]["section_category"] for pos in at))
-        node_obj = {
-            "kind": item["kind"],
-            "statement": item["statement"].strip(),
-            "at": at,
-            "block_ids": node_block_ids,
-            "section_category": primary_row["section_category"],
-            "section_categories": node_categories,
-            "heading_path": list(primary_row["heading_path"]),
-        }
-        nodes[nid] = node_obj
-        if item["kind"] == "claim":
-            claims[nid] = {
-                "source_id": pkg["project_id"],
-                "statement": node_obj["statement"],
-                "at": at,
-                "block_ids": node_block_ids,
-                "section_category": node_obj["section_category"],
-                "heading_path": node_obj["heading_path"],
-            }
-
-    edges: list[dict[str, Any]] = []
-    seen_edges: set[tuple[str, str, str, str]] = set()
-    for e in raw.get("edges") or []:
-        fid, tid = e["from_id"], e["to_id"]
-        if fid not in nodes or tid not in nodes or fid == tid:
-            raise ValueError(f"Invalid edge endpoints: {fid} -> {tid}")
-        at = sorted(set(int(x) for x in e["at"]))
-        if not at or at[0] < 1 or at[-1] > max_pos:
-            raise ValueError(f"Out-of-range edge position: {at}")
-        key = (fid, tid, e["relation"], e["reason"].strip())
-        if key in seen_edges:
-            continue
-        seen_edges.add(key)
-        edges.append(
-            {
-                "from_id": fid,
-                "to_id": tid,
-                "relation": e["relation"],
-                "reason": e["reason"].strip(),
-                "at": at,
-                "attribution": e["attribution"],
-            }
+    cur_payload = payload
+    for attempt in (1, 2, 3):
+        raw = gpt_client.generate_json(
+            system_prompt=NOTES_EXTRACT_PROMPT,
+            user_prompt=json.dumps(cur_payload, ensure_ascii=False),
+            json_schema=NOTES_EXTRACT_SCHEMA,
         )
-
-    source_entry: dict[str, Any] = {
-        "source_id": pkg["project_id"],
-        "file": pkg["file"],
-        "file_sha256": pkg["file_sha256"],
-    }
-    if pkg.get("source_url"):
-        source_entry["source_url"] = pkg["source_url"]
-    if unit_spec.get("source_pages"):
-        source_entry["source_pages"] = unit_spec["source_pages"]
-
-    return {
-        "version": "unit_argument_candidate_v1",
-        "source_type": ns.SOURCE_TYPE,
-        "has_audio": False,
-        "status": "candidate_with_gaps" if raw.get("gaps") else "candidate",
-        "title": unit_spec["title"],
-        "passage": unit_spec["passage"],
-        "sources": [source_entry],
-        "sentences": sentences,
-        "claims": claims,
-        "nodes": nodes,
-        "edges": edges,
-        "question_states": list(raw.get("question_states") or []),
-        "gaps": list(raw.get("gaps") or []),
-        "production_writes": 0,
-    }
+        try:
+            return _validate_and_build_candidate(pkg, unit_spec, sentences, raw)
+        except ValueError as exc:
+            if attempt == 3:
+                raise
+            cur_payload = {**payload, "previous_validation_error": str(exc)}
+    raise AssertionError("unreachable")
 
 
 def run_notes_pipeline(
@@ -334,11 +371,21 @@ def run_notes_pipeline(
     only_units: Optional[set[str]] = None,
     skip_review: bool = False,
     force: bool = False,
+    workers: int = 1,
+    clean_incomplete_calls: bool = False,
+    auto_load: bool = False,
+    run_repair: bool = False,
+    run_themes: bool = False,
+    run_reading_deck: bool = False,
+    db_conn: Any = None,
 ) -> dict[str, Any]:
-    """Run full notes_manuscript argument pipeline (parse -> segment -> extract -> Fidelity + Round-trip)."""
+    """Run full notes_manuscript argument pipeline (parse -> segment -> extract -> Fidelity + Round-trip -> optional triage/load/repair/themes/deck)."""
     pkg = ns.build_notes_source_package(project_dir)
     out_series_dir = Path(out_series_dir)
     out_series_dir.mkdir(parents=True, exist_ok=True)
+    if clean_incomplete_calls:
+        sup.clean_incomplete_call_dirs(out_series_dir)
+
     _atomic_artifact_write(
         out_series_dir / "notes-source.json",
         json.dumps(pkg, ensure_ascii=False, indent=2).encode("utf-8"),
@@ -363,19 +410,36 @@ def run_notes_pipeline(
     }
     _atomic_artifact_write(seg_path, json.dumps(segmentation, ensure_ascii=False, indent=2).encode("utf-8"))
 
-    gpt = gpt_client or sup._build_gpt_client()
-    judge_client = attr_client = None
-    if not skip_review:
-        judge_client, attr_client = sup._build_review_clients(review_model)
-        if wait_on_quota:
-            judge_client = sup.QuotaWaitingClient(judge_client)
-            attr_client = sup.QuotaWaitingClient(attr_client)
+    series_id: Optional[str] = None
+    data_base_dir: Optional[Path] = None
+    if out_series_dir.parent.name == "unit_argument_series":
+        series_id = out_series_dir.name
+        data_base_dir = out_series_dir.parent.parent
 
-    unit_results: list[dict[str, Any]] = []
-    for u in units:
+    owned_conn = None
+    conn = db_conn
+    if auto_load and conn is None and not skip_review:
+        from backend.pipeline import argument_review
+
+        owned_conn = argument_review.connect()
+        conn = owned_conn
+    db_lock = threading.Lock()
+
+    target_units = [u for u in units if only_units is None or u["unit_id"] in only_units]
+
+    def _make_clients() -> tuple[Any, Any, Any]:
+        g = gpt_client if gpt_client is not None else sup._build_gpt_client()
+        jc = ac = None
+        if not skip_review:
+            jc, ac = sup._build_review_clients(review_model)
+            if wait_on_quota:
+                jc = sup.QuotaWaitingClient(jc)
+                ac = sup.QuotaWaitingClient(ac)
+        return g, jc, ac
+
+    def _process_unit(u: dict[str, Any]) -> dict[str, Any]:
         uid = u["unit_id"]
-        if only_units is not None and uid not in only_units:
-            continue
+        gpt, judge_client, attr_client = _make_clients()
         udir = out_series_dir / "units" / uid
         if force and udir.exists():
             shutil.rmtree(udir)
@@ -398,7 +462,6 @@ def run_notes_pipeline(
         }
 
         if not skip_review:
-            # Fidelity prefilter + independent judge
             fid_dir = udir / "fidelity"
             prefilter_path = fid_dir / "prefilter.json"
             if not prefilter_path.exists():
@@ -417,7 +480,6 @@ def run_notes_pipeline(
                 sup._write_fidelity_summary(udir, final_report, time.time() - t0)
             fid_summary = json.loads(fid_summary_path.read_text(encoding="utf-8"))
 
-            # Round-trip Stage 1-3
             rt_diff_path = udir / "roundtrip_diff.json"
             rt_attr_path = udir / "roundtrip_attribution.json"
             if not rt_diff_path.exists():
@@ -437,6 +499,25 @@ def run_notes_pipeline(
             rt_diff = json.loads(rt_diff_path.read_text(encoding="utf-8"))
 
             clean, reasons = sup.unit_is_clean(fid_summary, rt_diff)
+            db_sync: Optional[dict[str, Any]] = None
+            if auto_load and series_id and data_base_dir is not None and conn is not None:
+                if clean:
+                    from backend.pipeline import unit_argument_load as loader
+
+                    with db_lock:
+                        db_sync = loader.sync_unit(
+                            conn,
+                            udir,
+                            series_id=series_id,
+                            unit_id=uid,
+                            data_base_dir=data_base_dir,
+                            allow_unapproved=True,
+                        )
+                        if owned_conn is not None:
+                            owned_conn.commit()
+                else:
+                    db_sync = {"status": "skipped", "reasons": reasons}
+
             row_summary.update(
                 {
                     "fidelity_faithful": fid_summary.get("faithful"),
@@ -444,16 +525,77 @@ def run_notes_pipeline(
                     "fidelity_findings": len(fid_summary.get("findings") or []),
                     "clean": clean,
                     "gate_reasons": reasons,
+                    **({"db_sync": db_sync} if db_sync is not None else {}),
                 }
             )
 
-        unit_results.append(row_summary)
+        return row_summary
+
+    max_workers = max(1, int(workers))
+    try:
+        if max_workers == 1 or len(target_units) <= 1 or gpt_client is not None:
+            unit_results = [_process_unit(u) for u in target_units]
+        else:
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                unit_results = list(pool.map(_process_unit, target_units))
+    finally:
+        if owned_conn is not None:
+            owned_conn.close()
+
+    triage_res: Optional[dict[str, Any]] = None
+    repair_res: Optional[dict[str, Any]] = None
+    themes_res: Optional[dict[str, Any]] = None
+    deck_res: Optional[dict[str, Any]] = None
+
+    if not skip_review and series_id and data_base_dir is not None:
+        triage_res = sup.series_review_triage(
+            series_id,
+            data_base_dir=data_base_dir,
+            unit_ids=sorted(only_units) if only_units else None,
+            write_report=(only_units is None),
+        )
+        if run_repair and (triage_res.get("blocked_count") or 0) > 0:
+            from backend.pipeline import unit_argument_repair
+
+            repair_res = unit_argument_repair.repair_series_blocked(
+                series_id,
+                data_base_dir=data_base_dir,
+                unit_ids=sorted(only_units) if only_units else None,
+                review_model=review_model,
+                auto_load=auto_load,
+            )
+            triage_res = sup.series_review_triage(
+                series_id,
+                data_base_dir=data_base_dir,
+                unit_ids=sorted(only_units) if only_units else None,
+                write_report=(only_units is None),
+            )
+
+    if run_themes and series_id and data_base_dir is not None:
+        themes_res = sup.run_series_themes(
+            series_id,
+            data_base_dir=data_base_dir,
+            review_model=review_model,
+            auto_load=auto_load,
+        )
+
+    if run_reading_deck:
+        from backend.pipeline import notes_reading_deck_renderer
+
+        deck_res = notes_reading_deck_renderer.run_notes_reading_deck_pipeline(
+            out_series_dir,
+            gpt_client=gpt_client,
+        )
 
     summary = {
         "source_type": ns.SOURCE_TYPE,
         "project_id": pkg["project_id"],
         "out_dir": str(out_series_dir),
         "units": unit_results,
+        **({"triage": triage_res} if triage_res is not None else {}),
+        **({"repair": repair_res} if repair_res is not None else {}),
+        **({"themes": themes_res} if themes_res is not None else {}),
+        **({"reading_deck": deck_res} if deck_res is not None else {}),
     }
     _atomic_artifact_write(
         out_series_dir / "pipeline_summary.json",
@@ -482,6 +624,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--units", help="Comma-separated unit IDs to run (e.g. U04,U07)")
     parser.add_argument("--skip-review", action="store_true", help="Extract only, skip Fidelity and Round-trip")
     parser.add_argument("--force", action="store_true", help="Clear and re-run targeted unit directories")
+    parser.add_argument("--workers", type=int, default=1, help="Parallel unit workers (default: 1)")
+    parser.add_argument("--clean-incomplete-calls", action="store_true", help="Remove stale incomplete call dirs before running")
+    parser.add_argument("--auto-load", action="store_true", help="Auto-sync clean units (and repaired/themes) to PostgreSQL")
+    parser.add_argument("--repair", action="store_true", help="Auto-run unit_argument_repair on any blocked units after triage")
+    parser.add_argument("--themes", action="store_true", help="Run series theme synthesis after unit verification/repair")
+    parser.add_argument("--reading-deck", action="store_true", help="Render interactive HTML+PDF Reading Deck after verification")
     args = parser.parse_args(argv)
     if args.out_dir is not None:
         out_dir = args.out_dir
@@ -498,6 +646,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         only_units=only_units,
         skip_review=args.skip_review,
         force=args.force,
+        workers=args.workers,
+        clean_incomplete_calls=args.clean_incomplete_calls,
+        auto_load=args.auto_load,
+        run_repair=args.repair,
+        run_themes=args.themes,
+        run_reading_deck=args.reading_deck,
     )
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0

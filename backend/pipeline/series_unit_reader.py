@@ -457,6 +457,31 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
 
 def _safe_slides_status(data_base_dir: Path, series_id: str) -> dict[str, Any] | None:
     try:
+        folder = _series_root(data_base_dir) / series_id
+        deck_path = folder / "reading_deck" / "reading_deck.json"
+        if deck_path.is_file():
+            deck = json.loads(deck_path.read_text(encoding="utf-8"))
+            slides = deck.get("slides") or []
+            seg_path = folder / "segmentation.json"
+            unit_count = 0
+            if seg_path.is_file():
+                seg = json.loads(seg_path.read_text(encoding="utf-8"))
+                unit_count = len(seg.get("units") or [])
+            covered_units = len({s.get("source_unit_id") for s in slides if s.get("source_unit_id")})
+            total = unit_count or covered_units or len(slides)
+            done = min(total, covered_units or len(slides))
+            return {
+                "series_id": series_id,
+                "status": "published" if slides else "not_started",
+                "unit_count": total,
+                "passed_count": done,
+                "staged_count": done,
+                "published_count": done,
+                "stage_blocked_count": 0,
+                "needs_attention_count": 0,
+                "reading_deck": True,
+                "slide_count": len(slides),
+            }
         from backend.pipeline.series_slides_automatic import series_slides_status
 
         return series_slides_status(Path(data_base_dir), series_id)

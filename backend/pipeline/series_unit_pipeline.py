@@ -853,6 +853,8 @@ def maybe_auto_enqueue_slides(
         seg_path = series_dir / "segmentation.json"
         if seg_path.exists():
             seg = json.loads(seg_path.read_text(encoding="utf-8"))
+            if seg.get("source_type") == "notes_manuscript" or (series_dir / "notes-source.json").exists():
+                return {"status": "skipped", "detail": "notes_manuscript uses reading_deck rather than audio slides"}
             missing_or_corrupt: list[str] = []
             for u in seg.get("units") or []:
                 uid = u.get("unit_id")
