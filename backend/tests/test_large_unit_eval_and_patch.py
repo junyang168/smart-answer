@@ -844,3 +844,21 @@ def test_point_timing_overrides_jev_hallucination_on_near_verbatim_anchor():
     assert results[0]["status"] == "correct"
     assert results[0]["expected_sentence"] == "S0001"
     assert results[1]["status"] == "correct"
+
+
+def test_grammar_words_accepts_verb_and_noun_points_when_original_triggered():
+    """Ruxin John (14) U24 S0016 regression: _EXPLAINS_ORIGINAL triggers on 動詞/名詞+希臘文,
+    so _GRAMMAR_WORDS must also accept slides whose points explicitly explain 動詞/名詞/詞形."""
+    from backend.pipeline import chapter_slide_eval
+
+    kept = [{"id": "P1", "start": 0.0, "end": 5.0, "text": "那，第四個詞動詞名詞是這些啊有人談到希臘文有這個四個詞。"}]
+    slides = [{
+        "first": "S0001",
+        "last": "S0001",
+        "title": "四種愛詞與流行等級說",
+        "scriptures": [],
+        "inline_notes": [],
+        "points": [{"sentence": "S0001", "text": "動詞 agapao、名詞 agape，是同一愛詞的兩種詞形。"}],
+    }]
+    res = chapter_slide_eval.evaluate(slides, kept, candidates=())
+    assert res["problems"] == []
