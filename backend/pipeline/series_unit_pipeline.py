@@ -1453,44 +1453,48 @@ def clean_incomplete_call_dirs(series_dir: Path) -> list[str]:
     if not series_dir.exists():
         return []
     removed: list[str] = []
+    # Only scan Stage 1 argument-pipeline subtrees; never touch Stage 2 (slides-orchestrator/).
+    scan_roots = [p for p in (series_dir / "units", series_dir / "themes", series_dir / ".seg_cache") if p.exists()]
     # 1) Subscription CLI invocations missing exit.json or with non-zero returncode.
-    for inv in sorted(series_dir.rglob("invocation.json")):
-        if not inv.exists():
-            continue
-        inv_dir = inv.parent
-        receipt = inv_dir / "exit.json"
-        failed = not receipt.exists()
-        if not failed:
-            try:
-                failed = json.loads(receipt.read_text(encoding="utf-8")).get("returncode") != 0
-            except Exception:
-                failed = True
-        if not failed:
-            continue
-        target = inv_dir
-        if inv_dir.name == "transport":
-            parent = inv_dir.parent
-            if (parent / "request.json").exists() and not (parent / "response.json").exists():
-                target = parent
-            elif len(parent.name) == 64 and all(c in "0123456789abcdef" for c in parent.name):
-                target = parent
-        if target.exists():
-            shutil.rmtree(target)
-            removed.append(str(target.relative_to(series_dir)))
+    for scan_root in scan_roots:
+        for inv in sorted(scan_root.rglob("invocation.json")):
+            if not inv.exists():
+                continue
+            inv_dir = inv.parent
+            receipt = inv_dir / "exit.json"
+            failed = not receipt.exists()
+            if not failed:
+                try:
+                    failed = json.loads(receipt.read_text(encoding="utf-8")).get("returncode") != 0
+                except Exception:
+                    failed = True
+            if not failed:
+                continue
+            target = inv_dir
+            if inv_dir.name == "transport":
+                parent = inv_dir.parent
+                if (parent / "request.json").exists() and not (parent / "response.json").exists():
+                    target = parent
+                elif len(parent.name) == 64 and all(c in "0123456789abcdef" for c in parent.name):
+                    target = parent
+            if target.exists():
+                shutil.rmtree(target)
+                removed.append(str(target.relative_to(series_dir)))
     # 2) Direct API call dirs with request.json but no response.json.
-    for req in sorted(series_dir.rglob("request.json")):
-        if not req.exists():
-            continue
-        req_dir = req.parent
-        if (req_dir / "response.json").exists():
-            continue
-        is_call_dir = (
-            req_dir.parent.name in {"calls", "gpt", "claude", "gemini"}
-            or (len(req_dir.name) == 64 and all(c in "0123456789abcdef" for c in req_dir.name))
-        )
-        if is_call_dir and req_dir.exists():
-            shutil.rmtree(req_dir)
-            removed.append(str(req_dir.relative_to(series_dir)))
+    for scan_root in scan_roots:
+        for req in sorted(scan_root.rglob("request.json")):
+            if not req.exists():
+                continue
+            req_dir = req.parent
+            if (req_dir / "response.json").exists():
+                continue
+            is_call_dir = (
+                req_dir.parent.name in {"calls", "gpt", "claude", "gemini"}
+                or (len(req_dir.name) == 64 and all(c in "0123456789abcdef" for c in req_dir.name))
+            )
+            if is_call_dir and req_dir.exists():
+                shutil.rmtree(req_dir)
+                removed.append(str(req_dir.relative_to(series_dir)))
     return sorted(set(removed))
 
 

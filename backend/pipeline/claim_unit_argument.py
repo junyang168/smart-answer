@@ -284,7 +284,7 @@ def check_positions(values, length):
         raise ValueError(f"invalid unit evidence positions: {values}")
 
 
-def bind_graph(reading, claims, questions, answer):
+def bind_graph(reading, claims, questions, answer, *, check_question_states=True):
     sentences = reading.sentences
     nodes = {cid: {"kind": "claim", "statement": c["statement"], "at": c["at"]} for cid, c in claims.items()}
     nodes.update(questions)
@@ -313,18 +313,30 @@ def bind_graph(reading, claims, questions, answer):
         edges.add(signature)
         if rel == "answers":
             if nodes[b]["kind"] != "question":
-                raise ValueError("an answer must point to a question")
+                raise ValueError(f"an answer must point to a question ({a} -> {b} is {nodes[b]['kind']})")
             if link["attribution"] != "editorial":
                 answered.add(b)
-    states = answer["question_states"]
-    wanted = {key for key, node in nodes.items() if node["kind"] == "question"}
-    if len(states) != len(wanted) or {r["question_id"] for r in states} != wanted:
-        raise ValueError("every unit question needs one disposition")
-    for row in states:
-        if (row["state"] != "open") != (row["question_id"] in answered):
-            raise ValueError("question disposition disagrees with source-backed answer edges")
-        if row["state"] != "answered" and not row["remaining"].strip():
-            raise ValueError("open question needs its unresolved part")
+    if check_question_states:
+        states = answer["question_states"]
+        wanted = {key for key, node in nodes.items() if node["kind"] == "question"}
+        got = {r["question_id"] for r in states}
+        if len(states) != len(wanted) or got != wanted:
+            missing = sorted(wanted - got)
+            unexpected = sorted(got - wanted)
+            raise ValueError(
+                f"every unit question needs one disposition "
+                f"(missing={missing}, unexpected={unexpected}; only kind='question' IDs belong in question_states)"
+            )
+        for row in states:
+            qid = row["question_id"]
+            if (row["state"] != "open") != (qid in answered):
+                has_edge = "has" if qid in answered else "lacks"
+                raise ValueError(
+                    f"question disposition disagrees with source-backed answer edges "
+                    f"({qid}: state={row['state']!r} but {has_edge} a non-editorial 'answers' edge)"
+                )
+            if row["state"] != "answered" and not row["remaining"].strip():
+                raise ValueError(f"open/partly_answered question needs its unresolved part ({qid})")
     for gap in answer["gaps"]:
         check_positions(gap["at"], len(sentences))
         if not gap["description"].strip():
@@ -800,37 +812,67 @@ def connect(root, context, claims, ports, slides=None, *, enable_graph_audit=Tru
                 else:
                     high = mid - 1
             end = low
+            cur_content = batch_content(end)
             part = slides.call(root / f"connections-{batch:02d}", ports, "creation_unit_connections",
-                                 batch_content(end), GRAPH, CONNECTION_PROMPT, context.reading.verify)
-            for node in part["new_nodes"]:
-                nid = node["id"]
-                if nid in claims or nid in questions:
-                    raise ValueError(f"unit connections batch {batch} collided with fixed node {nid}")
-                if nid in merged_nodes:
-                    prev = merged_nodes[nid]
-                    if (prev.get("kind"), prev.get("statement"), sorted(prev.get("at") or ())) != (
-                        node.get("kind"), node.get("statement"), sorted(node.get("at") or ())
-                    ):
-                        raise ValueError(f"unit connections batch {batch} redefined existing node {nid}")
-                else:
-                    merged_nodes[nid] = node
-            for link in part["edges"]:
-                sig = (link["from_id"], link["to_id"], link["relation"],
-                       link["reason"].strip(), tuple(sorted(link["at"])))
-                if sig not in edge_sigs:
-                    edge_sigs.add(sig)
-                    merged_edges.append(link)
-            for row in part["question_states"]:
-                merged_states[row["question_id"]] = row
-            merged_gaps.extend(part["gaps"])
+                                 cur_content, GRAPH, CONNECTION_PROMPT, context.reading.verify)
+            is_final_batch = (end == len(rows))
+            for retry_idx in (1, 2, 3):
+                try:
+                    trial_nodes = dict(merged_nodes)
+                    trial_edges = list(merged_edges)
+                    trial_sigs = set(edge_sigs)
+                    trial_states = dict(merged_states)
+                    trial_gaps = list(merged_gaps)
+                    for node in part["new_nodes"]:
+                        nid = node["id"]
+                        if nid in claims or nid in questions:
+                            raise ValueError(f"unit connections batch {batch} collided with fixed node {nid}")
+                        if nid in trial_nodes:
+                            prev = trial_nodes[nid]
+                            if (prev.get("kind"), prev.get("statement"), sorted(prev.get("at") or ())) != (
+                                node.get("kind"), node.get("statement"), sorted(node.get("at") or ())
+                            ):
+                                raise ValueError(f"unit connections batch {batch} redefined existing node {nid}")
+                        else:
+                            trial_nodes[nid] = node
+                    for link in part["edges"]:
+                        sig = (link["from_id"], link["to_id"], link["relation"],
+                               link["reason"].strip(), tuple(sorted(link["at"])))
+                        if sig not in trial_sigs:
+                            trial_sigs.add(sig)
+                            trial_edges.append(link)
+                    for row in part["question_states"]:
+                        trial_states[row["question_id"]] = row
+                    trial_gaps.extend(part["gaps"])
+                    trial_answer = {
+                        "new_nodes": list(trial_nodes.values()),
+                        "edges": trial_edges,
+                        "question_states": list(trial_states.values()),
+                        "gaps": trial_gaps,
+                    }
+                    nodes = bind_graph(context.reading, claims, questions, trial_answer,
+                                       check_question_states=is_final_batch)
+                    merged_nodes, merged_edges, edge_sigs, merged_states, merged_gaps = (
+                        trial_nodes, trial_edges, trial_sigs, trial_states, trial_gaps
+                    )
+                    answer = trial_answer
+                    break
+                except ValueError as exc:
+                    if retry_idx == 3:
+                        raise
+                    retry_end = end
+                    retry_content = {**batch_content(retry_end), "previous_validation_error": str(exc)}
+                    while _request_bytes(ports, retry_content) > creation.f.GPT_BYTES and retry_end > start + 1:
+                        retry_end -= 1
+                        retry_content = {**batch_content(retry_end), "previous_validation_error": str(exc)}
+                    if _request_bytes(ports, retry_content) > creation.f.GPT_BYTES:
+                        raise
+                    end = retry_end
+                    is_final_batch = (end == len(rows))
+                    part = slides.call(root / f"connections-{batch:02d}-retry-{retry_idx:02d}", ports,
+                                       "creation_unit_connections", retry_content, GRAPH,
+                                       CONNECTION_PROMPT, context.reading.verify)
             start = end
-        answer = {
-            "new_nodes": list(merged_nodes.values()),
-            "edges": merged_edges,
-            "question_states": list(merged_states.values()),
-            "gaps": merged_gaps,
-        }
-        nodes = bind_graph(context.reading, claims, questions, answer)
     if enable_graph_audit:
         answer, nodes, _ = post_connect_graph_audit(
             root, context, claims, questions, answer, nodes, ports, slides

@@ -492,6 +492,11 @@ def test_clean_incomplete_call_dirs_removes_only_interrupted_and_failed(tmp_path
     req_only_dir.mkdir(parents=True)
     (req_only_dir / "request.json").write_text("{}", encoding="utf-8")
 
+    # Stage 2 slides-orchestrator dir must NEVER be touched
+    slides_dir = series_dir / "slides-orchestrator" / "U01" / "attempt-1" / "calls" / h_req_only
+    slides_dir.mkdir(parents=True)
+    (slides_dir / "request.json").write_text("{}", encoding="utf-8")
+
     removed = P.clean_incomplete_call_dirs(series_dir)
     assert removed == [
         f"units/U01/gpt/{h_no_exit}",
@@ -499,6 +504,7 @@ def test_clean_incomplete_call_dirs_removes_only_interrupted_and_failed(tmp_path
         f"units/U03/gpt/{h_req_only}",
     ]
     assert ok_dir.exists()
+    assert slides_dir.exists()
     assert not no_exit_dir.parent.exists()
     assert not bad_exit_dir.parent.exists()
     assert not req_only_dir.exists()

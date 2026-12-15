@@ -455,3 +455,66 @@ def test_pastoral_postmortem_prompt_guards():
     src = inspect.getsource(argument.extract_claims)
     assert "语音辨识同音错字或口误" in src
     assert "仅出现在投影片而讲员未口述的文法标注" in src
+
+
+def test_batched_connect_retries_on_validation_error(tmp_path, monkeypatch):
+    import types
+    sentences = [
+        {"source_id": "L1", "paragraph": "1", "time": "00:00", "sentence_id": f"S{i:04d}", "text": f"句子{i}", "modality": "spoken", "start": 0, "end": 4}
+        for i in range(1, 5)
+    ]
+    reading = types.SimpleNamespace(sentences=sentences, sources=["L1"], verify=lambda: None, native_slides={})
+    plan = {
+        "questions": [{"question": "為什麼？", "at": 1}],
+        "runs": [{"group": "G1", "start": 1, "end": 4}],
+    }
+    context = types.SimpleNamespace(reading=reading, plan=plan)
+    claims = {
+        "C001": {"statement": "甲主張", "group": "G1", "at": [2], "answers_question": "為什麼？", "support_hint": ""},
+        "C002": {"statement": "乙主張", "group": "G1", "at": [4], "answers_question": "為什麼？", "support_hint": ""},
+    }
+    ports = types.SimpleNamespace(identity={"gpt": "test-gpt"})
+
+    # Force batching: full_content (4 sentences) > GPT_BYTES, while <=2 sentences + retry fits
+    def fake_bytes(_ports, content):
+        return 1000 if len(content.get("sentences", [])) > 3 else 100
+
+    monkeypatch.setattr(argument, "_request_bytes", fake_bytes)
+    monkeypatch.setattr(argument.creation.f, "GPT_BYTES", 500)
+
+    calls = []
+
+    class FakeSlides:
+        def for_rows(self, _rows):
+            return {}
+
+        def call(self, root, _ports, _task, content, _schema, _prompt, _verify):
+            calls.append((root.name, content.get("previous_validation_error")))
+            if root.name == "connections-01":
+                return {
+                    "new_nodes": [],
+                    "edges": [{"from_id": "C001", "to_id": "C002", "relation": "answers", "reason": "bad", "at": [2], "attribution": "explicit"}],
+                    "question_states": [],
+                    "gaps": [],
+                }
+            if root.name == "connections-01-retry-01":
+                return {
+                    "new_nodes": [],
+                    "edges": [{"from_id": "C001", "to_id": "Q001", "relation": "answers", "reason": "ok", "at": [2], "attribution": "explicit"}],
+                    "question_states": [],
+                    "gaps": [],
+                }
+            return {
+                "new_nodes": [],
+                "edges": [{"from_id": "C002", "to_id": "C001", "relation": "supports", "reason": "s", "at": [4], "attribution": "explicit"}],
+                "question_states": [{"question_id": "Q001", "state": "answered", "remaining": ""}],
+                "gaps": [],
+            }
+
+    result = argument.connect(tmp_path, context, claims, ports, slides=FakeSlides(), enable_graph_audit=False)
+    assert calls == [
+        ("connections-01", None),
+        ("connections-01-retry-01", "an answer must point to a question (C001 -> C002 is claim)"),
+        ("connections-02", None),
+    ]
+    assert result["edges"] == 2
