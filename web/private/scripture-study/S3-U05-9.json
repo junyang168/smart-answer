@@ -127,6 +127,22 @@
       "sentence_ids": [
         "S0008#217",
         "S0008#229"
+      ],
+      "reading_deck": {
+        "series": "notes-matthew-09-authority",
+        "slide": 3,
+        "slide_count": 2
+      },
+      "also_covered_by": [
+        {
+          "source": "教授釋經筆記 · 馬太福音",
+          "label": "圖文精讀 · 三、新郎已來：禁食與新舊約轉換的意義",
+          "reading_deck": {
+            "series": "notes-matthew-09-authority",
+            "slide": 5,
+            "slide_count": 2
+          }
+        }
       ]
     }
   ],

@@ -471,6 +471,10 @@ class JevPort:
         for attempt in range(2):
             try:
                 response = urllib.request.urlopen(req, timeout=60)
+            except TimeoutError:
+                if attempt:
+                    raise
+                logging.getLogger(__name__).warning('Jev socket read timed out; retrying once')
             except URLError as exc:
                 reason = exc.reason
                 handshake_timeout = isinstance(reason, TimeoutError) and any(

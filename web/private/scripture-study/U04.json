@@ -75,7 +75,12 @@
       "sentence_ids": [
         "S0017#431",
         "S0017#443"
-      ]
+      ],
+      "reading_deck": {
+        "series": "notes-matthew-05-beatitudes",
+        "slide": 14,
+        "slide_count": 1
+      }
     },
     {
       "id": "E002",
@@ -138,7 +143,12 @@
       "sentence_ids": [
         "S0017#444",
         "S0018#495"
-      ]
+      ],
+      "reading_deck": {
+        "series": "notes-matthew-05-righteousness",
+        "slide": 1,
+        "slide_count": 1
+      }
     },
     {
       "id": "E004",
@@ -264,7 +274,12 @@
       "sentence_ids": [
         "S0002#001",
         "S0036#566"
-      ]
+      ],
+      "reading_deck": {
+        "series": "notes-matthew-05-righteousness",
+        "slide": 2,
+        "slide_count": 2
+      }
     },
     {
       "id": "E003",

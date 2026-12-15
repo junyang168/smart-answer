@@ -674,7 +674,12 @@
       "sentence_ids": [
         "S0003#055",
         "S0005#135"
-      ]
+      ],
+      "reading_deck": {
+        "series": "notes-matthew-10-mission",
+        "slide": 3,
+        "slide_count": 2
+      }
     },
     {
       "id": "son-of-man",
@@ -828,6 +833,22 @@
       "sentence_ids": [
         "S0006#140",
         "S0006#154"
+      ],
+      "reading_deck": {
+        "series": "notes-matthew-10-mission",
+        "slide": 1,
+        "slide_count": 2
+      },
+      "also_covered_by": [
+        {
+          "source": "教授釋經筆記 · 馬太福音",
+          "label": "圖文精讀 · 三、太10:23 原文解析與史懷哲詮",
+          "reading_deck": {
+            "series": "notes-matthew-10-mission",
+            "slide": 5,
+            "slide_count": 2
+          }
+        }
       ]
     }
   ],

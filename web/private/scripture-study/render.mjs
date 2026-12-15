@@ -133,12 +133,13 @@ export async function renderScriptureStudy(directory, publishedRoot) {
     entries: passage.entries.map(({
       id, title, intro, verses, context_reference, extension_of, source, unit_label,
       section, recording, at, end, segments, index_version, audio_book, audio_chapter, audio_source,
-      reading_deck,
+      reading_deck, also_covered_by,
     }) => ({
       id, title, intro, verses, context_reference, extension_of, source, unit_label,
       section, recording, at, end, segments, index_version, audio_book, audio_chapter,
       ...(audio_source ? {audio_source} : {}),
       ...(reading_deck ? {reading_deck} : {}),
+      ...(Array.isArray(also_covered_by) && also_covered_by.length ? {also_covered_by} : {}),
     })),
   }));
   const data = JSON.stringify(publicPassages).replace(/</g, "\\u003c");

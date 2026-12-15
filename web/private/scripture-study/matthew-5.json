@@ -9,7 +9,8 @@
     "U05",
     "U06",
     "U07",
-    "S3-U01-5"
+    "S3-U01-5",
+    "N05"
   ],
   "sections": [
     [
@@ -116,6 +117,20 @@
       "first_verse": 13,
       "entry": "U01-E001",
       "label": "鹽和光在登山寶訓中的位置（總覽）"
+    }
+  ],
+  "overview_decks": [
+    {
+      "title": "引言：登山寶訓的結構",
+      "subtitle": "從彌賽亞的身份，到門徒的使命",
+      "series": "notes-matthew-05-structure",
+      "slide_count": 10
+    },
+    {
+      "title": "登山寶訓的文學結構",
+      "subtitle": "從彌賽亞的身份、門徒的使命，到兩個結論與敘事收束",
+      "series": "notes-matthew-07-structure",
+      "slide_count": 10
     }
   ]
 }

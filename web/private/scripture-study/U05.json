@@ -360,6 +360,22 @@
       "sentence_ids": [
         "S0010#346",
         "S0010#368"
+      ],
+      "reading_deck": {
+        "series": "notes-matthew-05-righteousness",
+        "slide": 4,
+        "slide_count": 2
+      },
+      "also_covered_by": [
+        {
+          "source": "教授釋經筆記 · 馬太福音",
+          "label": "圖文精讀 · 四、離婚後的處境、選擇小惡原則與再婚",
+          "reading_deck": {
+            "series": "notes-matthew-05-righteousness",
+            "slide": 6,
+            "slide_count": 2
+          }
+        }
       ]
     },
     {

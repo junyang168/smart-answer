@@ -60,7 +60,12 @@
       "sentence_ids": [
         "S0021#294",
         "S0021#303"
-      ]
+      ],
+      "reading_deck": {
+        "series": "notes-matthew-12-sabbath",
+        "slide": 5,
+        "slide_count": 2
+      }
     },
     {
       "extension_of": "",

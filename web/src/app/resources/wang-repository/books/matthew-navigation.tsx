@@ -19,6 +19,7 @@ export type ChapterPage = {
   ai_voice?: boolean;
   published_slides?: boolean;
   reading_deck?: ReadingDeckLink;
+  reading_decks?: ReadingDeckLink[];
 };
 
 export type BookChapter = {
@@ -286,11 +287,25 @@ export function MatthewBook({
                                 >
                                   {!source && <p className="font-medium">{sourceNames[item.name] ?? item.name}</p>}
                                   <div className="col-start-2 row-start-1 flex flex-wrap justify-end gap-2">
-                                    {page?.reading_deck && (
-                                      <Link href={page.reading_deck.href} className={primaryAction} prefetch={false}>
-                                        圖文精讀
-                                      </Link>
-                                    )}
+                                    {page?.reading_decks && page.reading_decks.length > 1
+                                      ? page.reading_decks.map((dk, dkIdx) => (
+                                          <Link
+                                            key={dk.series}
+                                            href={dk.href}
+                                            className={primaryAction}
+                                            prefetch={false}
+                                            title={dk.title || undefined}
+                                          >
+                                            {dk.title
+                                              ? `圖文精讀 · ${dk.title.length > 10 ? dk.title.slice(0, 10) + "…" : dk.title}`
+                                              : `圖文精讀 (${dkIdx + 1})`}
+                                          </Link>
+                                        ))
+                                      : page?.reading_deck && (
+                                          <Link href={page.reading_deck.href} className={primaryAction} prefetch={false}>
+                                            圖文精讀
+                                          </Link>
+                                        )}
                                     {page && !page.ai_voice && !page.reading_deck && (
                                       <Link href={href} className={action} prefetch={false}>
                                         {page.kind === "passages"

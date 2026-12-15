@@ -116,7 +116,12 @@
       "sentence_ids": [
         "S0017#164",
         "S0019#268"
-      ]
+      ],
+      "reading_deck": {
+        "series": "notes-matthew-12-sabbath",
+        "slide": 1,
+        "slide_count": 4
+      }
     },
     {
       "extension_of": "",

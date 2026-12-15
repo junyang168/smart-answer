@@ -90,7 +90,12 @@
       "sentence_ids": [
         "S0004#039",
         "S0005#103"
-      ]
+      ],
+      "reading_deck": {
+        "series": "notes-matthew-08-authority",
+        "slide": 1,
+        "slide_count": 2
+      }
     },
     {
       "extension_of": "",
@@ -145,7 +150,12 @@
       "sentence_ids": [
         "S0004#046",
         "S0005#069"
-      ]
+      ],
+      "reading_deck": {
+        "series": "notes-matthew-08-authority",
+        "slide": 10,
+        "slide_count": 1
+      }
     },
     {
       "extension_of": "",
@@ -195,6 +205,22 @@
       "sentence_ids": [
         "S0005#081",
         "S0005#103"
+      ],
+      "reading_deck": {
+        "series": "notes-matthew-08-authority",
+        "slide": 12,
+        "slide_count": 1
+      },
+      "also_covered_by": [
+        {
+          "source": "教授釋經筆記 · 馬太福音",
+          "label": "圖文精讀 · 十、「人子」稱號的原文、但以理書背景",
+          "reading_deck": {
+            "series": "notes-matthew-08-authority",
+            "slide": 13,
+            "slide_count": 2
+          }
+        }
       ]
     }
   ],
