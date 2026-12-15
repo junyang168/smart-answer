@@ -9,7 +9,8 @@
     "U05",
     "U06",
     "U07",
-    "S3-U01-5"
+    "S3-U01-5",
+    "N05"
   ],
   "sections": [
     [
@@ -117,5 +118,321 @@
       "entry": "U01-E001",
       "label": "鹽和光在登山寶訓中的位置（總覽）"
     }
-  ]
+  ],
+  "overview_decks": [
+    {
+      "title": "引言：登山寶訓的結構",
+      "subtitle": "從彌賽亞的身份，到門徒的使命",
+      "series": "notes-matthew-05-structure",
+      "slide_count": 10
+    },
+    {
+      "title": "登山寶訓的文學結構",
+      "subtitle": "從彌賽亞的身份、門徒的使命，到兩個結論與敘事收束",
+      "series": "notes-matthew-07-structure",
+      "slide_count": 10
+    }
+  ],
+  "entry_attachments": {
+    "U02-beatitudes-2": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 一、八福的結構與彌賽亞身分",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 1,
+          "slide_count": 1
+        }
+      }
+    ],
+    "U02-beatitudes-4": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 一、八福的結構與彌賽亞身分",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 1,
+          "slide_count": 1
+        }
+      }
+    ],
+    "U01-E001": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 一、八福的結構與彌賽亞身分",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 1,
+          "slide_count": 1
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 三、使人和睦、為義受逼迫與彌賽亞身分",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 6,
+          "slide_count": 2
+        }
+      }
+    ],
+    "U02-beatitudes-1": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 二、八福第一至三福與賽61的對應",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 2,
+          "slide_count": 2
+        }
+      }
+    ],
+    "U02-beatitudes-6": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 二、八福第一至三福與賽61的對應",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 2,
+          "slide_count": 2
+        }
+      }
+    ],
+    "U02-beatitudes-9": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 三、使人和睦、為義受逼迫與彌賽亞身分",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 6,
+          "slide_count": 2
+        }
+      }
+    ],
+    "U03-law-promise": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 五、耶穌成全律法的意義與方式",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 10,
+          "slide_count": 2
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 六、潔淨食物與贖罪祭的成全",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 12,
+          "slide_count": 2
+        }
+      }
+    ],
+    "2017-nysc-matthew-6-U08-U08-law-fulfillment": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 五、耶穌成全律法的意義與方式",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 10,
+          "slide_count": 2
+        }
+      }
+    ],
+    "2017-nysc-matthew-6-U10-U10-law-fulfillment": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 五、耶穌成全律法的意義與方式",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 10,
+          "slide_count": 2
+        }
+      }
+    ],
+    "U03-law-covenant": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 六、潔淨食物與贖罪祭的成全",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 12,
+          "slide_count": 2
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 七、太5:19–20：誡命遵行與真義",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 14,
+          "slide_count": 1
+        }
+      }
+    ],
+    "U04-E001": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 七、太5:19–20：誡命遵行與真義",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 14,
+          "slide_count": 1
+        }
+      }
+    ],
+    "U04-E002": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 七、太5:19–20：誡命遵行與真義",
+        "reading_deck": {
+          "series": "notes-matthew-05-beatitudes",
+          "slide": 14,
+          "slide_count": 1
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 一、論殺人：從行為到動機的釋經分析",
+        "reading_deck": {
+          "series": "notes-matthew-05-righteousness",
+          "slide": 1,
+          "slide_count": 1
+        }
+      }
+    ],
+    "U04-E004": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 二、論姦淫：欲望、意志與罪的演變",
+        "reading_deck": {
+          "series": "notes-matthew-05-righteousness",
+          "slide": 2,
+          "slide_count": 2
+        }
+      }
+    ],
+    "U04-E003": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 二、論姦淫：欲望、意志與罪的演變",
+        "reading_deck": {
+          "series": "notes-matthew-05-righteousness",
+          "slide": 2,
+          "slide_count": 2
+        }
+      }
+    ],
+    "U05-E01": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 二、論姦淫：欲望、意志與罪的演變",
+        "reading_deck": {
+          "series": "notes-matthew-05-righteousness",
+          "slide": 2,
+          "slide_count": 2
+        }
+      }
+    ],
+    "U05-E03": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 三、離婚的釋經：從合法手續到盟約忠誠",
+        "reading_deck": {
+          "series": "notes-matthew-05-righteousness",
+          "slide": 4,
+          "slide_count": 2
+        }
+      }
+    ],
+    "2017-nysc-matthew-6-U12-U12-01": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 三、離婚的釋經：從合法手續到盟約忠誠",
+        "reading_deck": {
+          "series": "notes-matthew-05-righteousness",
+          "slide": 4,
+          "slide_count": 2
+        }
+      }
+    ],
+    "2017-nysc-matthew-6-U04-mat-5-32-woman-responsibility": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 三、離婚的釋經：從合法手續到盟約忠誠",
+        "reading_deck": {
+          "series": "notes-matthew-05-righteousness",
+          "slide": 4,
+          "slide_count": 2
+        }
+      }
+    ],
+    "U05-E07": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 四、離婚後的處境、選擇小惡原則與再婚",
+        "reading_deck": {
+          "series": "notes-matthew-05-righteousness",
+          "slide": 6,
+          "slide_count": 2
+        }
+      }
+    ],
+    "2017-nysc-matthew-6-U13-U13-remarriage-recognition": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 四、離婚後的處境、選擇小惡原則與再婚",
+        "reading_deck": {
+          "series": "notes-matthew-05-righteousness",
+          "slide": 6,
+          "slide_count": 2
+        }
+      }
+    ],
+    "2017-nysc-matthew-6-U14-U14-remarriage": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 四、離婚後的處境、選擇小惡原則與再婚",
+        "reading_deck": {
+          "series": "notes-matthew-05-righteousness",
+          "slide": 6,
+          "slide_count": 2
+        }
+      }
+    ],
+    "U06-oath-meaning": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 五、起誓的釋經：誠實原則與法利賽人的",
+        "reading_deck": {
+          "series": "notes-matthew-05-righteousness",
+          "slide": 8,
+          "slide_count": 1
+        }
+      }
+    ],
+    "U07-U07-01": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 六、以眼還眼的正確理解：社會倫理與個",
+        "reading_deck": {
+          "series": "notes-matthew-05-righteousness",
+          "slide": 9,
+          "slide_count": 2
+        }
+      }
+    ],
+    "U07-U07-02": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 六、以眼還眼的正確理解：社會倫理與個",
+        "reading_deck": {
+          "series": "notes-matthew-05-righteousness",
+          "slide": 9,
+          "slide_count": 2
+        }
+      }
+    ]
+  }
 }

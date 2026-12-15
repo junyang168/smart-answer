@@ -92,6 +92,18 @@ async function loadStudyChapter(catalog, book, number, bundled, released, publis
         ...(unit.index_version ? {index_version: unit.index_version} : {}),
         ...(unit.audio_source ? {audio_source: unit.audio_source} : {}),
         ...(audioBook ? {audio_book: audioBook, audio_chapter: Number(audioChapter)} : {})};
+      const attached = chapter.entry_attachments?.[row.id];
+      if (Array.isArray(attached) && attached.length) {
+        const extras = [...(row.also_covered_by || [])];
+        for (const item of attached) {
+          if (!row.reading_deck && item.reading_deck) {
+            row.reading_deck = item.reading_deck;
+          } else {
+            extras.push(item);
+          }
+        }
+        if (extras.length) row.also_covered_by = extras;
+      }
       section.entries.push(row);
     }
   }
@@ -133,12 +145,13 @@ export async function renderScriptureStudy(directory, publishedRoot) {
     entries: passage.entries.map(({
       id, title, intro, verses, context_reference, extension_of, source, unit_label,
       section, recording, at, end, segments, index_version, audio_book, audio_chapter, audio_source,
-      reading_deck,
+      reading_deck, also_covered_by,
     }) => ({
       id, title, intro, verses, context_reference, extension_of, source, unit_label,
       section, recording, at, end, segments, index_version, audio_book, audio_chapter,
       ...(audio_source ? {audio_source} : {}),
       ...(reading_deck ? {reading_deck} : {}),
+      ...(Array.isArray(also_covered_by) && also_covered_by.length ? {also_covered_by} : {}),
     })),
   }));
   const data = JSON.stringify(publicPassages).replace(/</g, "\\u003c");

@@ -3,7 +3,8 @@
   "chapter": 8,
   "units": [
     "S3-U02-8",
-    "S3-U03-8"
+    "S3-U03-8",
+    "N08"
   ],
   "sections": [
     [
@@ -74,5 +75,60 @@
       "entry": "S3-U01-5-teaching-healing-frame",
       "label": "登山寶訓與醫治敘事的整體脈絡"
     }
-  ]
+  ],
+  "entry_attachments": {
+    "S3-U02-8-E01": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 一、馬太8至9章的敘事結構與編排邏輯",
+        "reading_deck": {
+          "series": "notes-matthew-08-authority",
+          "slide": 1,
+          "slide_count": 2
+        }
+      }
+    ],
+    "S3-U03-8-E01": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 一、馬太8至9章的敘事結構與編排邏輯",
+        "reading_deck": {
+          "series": "notes-matthew-08-authority",
+          "slide": 1,
+          "slide_count": 2
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 七、跟從耶穌的代價與門徒呼召的優先次",
+        "reading_deck": {
+          "series": "notes-matthew-08-authority",
+          "slide": 10,
+          "slide_count": 1
+        }
+      }
+    ],
+    "S3-U03-8-E02": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 七、跟從耶穌的代價與門徒呼召的優先次",
+        "reading_deck": {
+          "series": "notes-matthew-08-authority",
+          "slide": 10,
+          "slide_count": 1
+        }
+      }
+    ],
+    "S3-U03-8-E04": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 九、加大拉趕鬼事件與人對耶穌的拒絕",
+        "reading_deck": {
+          "series": "notes-matthew-08-authority",
+          "slide": 12,
+          "slide_count": 1
+        }
+      }
+    ]
+  }
 }

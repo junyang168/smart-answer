@@ -194,14 +194,15 @@ def chapter_pages() -> dict[tuple[str, int], dict[str, Any]]:
     return pages
 
 
-_NOTES_PASSAGE_CHAPTER_RE = re.compile(r"^(?:馬太福音|马太福音|太)\s*(\d+)$")
+_NOTES_PASSAGE_CHAPTER_RE = re.compile(r"^(?:馬太福音|马太福音|太)\s*(\d+)(?:\s*[:：]|$)")
+_NOTES_SLUG_CHAPTER_RE = re.compile(r"^notes-matthew-(\d+)(?:-|$)")
 
 
-def notes_reading_decks() -> tuple[dict[tuple[str, int], dict[str, Any]], dict[str, dict[str, Any]]]:
+def notes_reading_decks() -> tuple[dict[tuple[str, int], list[dict[str, Any]]], dict[str, dict[str, Any]]]:
     """Scan staged ``notes-*`` Visual Reading Decks, indexed by ``(book_slug, chapter)`` and ``project_id``."""
     from backend.api.config import DATA_BASE_PATH
 
-    by_chapter: dict[tuple[str, int], dict[str, Any]] = {}
+    by_chapter: dict[tuple[str, int], list[dict[str, Any]]] = {}
     by_project: dict[str, dict[str, Any]] = {}
     root = Path(DATA_BASE_PATH) / "unit_argument_series"
     if not root.is_dir():
@@ -236,8 +237,13 @@ def notes_reading_decks() -> tuple[dict[tuple[str, int], dict[str, Any]], dict[s
                 pass
         passage = str(deck.get("passage") or "").strip()
         match = _NOTES_PASSAGE_CHAPTER_RE.match(passage)
-        if match:
-            by_chapter[("mat", int(match.group(1)))] = info
+        chap_num: int | None = int(match.group(1)) if match else None
+        if chap_num is None:
+            sm = _NOTES_SLUG_CHAPTER_RE.match(series_dir.name)
+            if sm and int(sm.group(1)) > 0:
+                chap_num = int(sm.group(1))
+        if chap_num is not None and chap_num > 0:
+            by_chapter.setdefault(("mat", chap_num), []).append(info)
     return by_chapter, by_project
 
 
@@ -263,16 +269,18 @@ def notes_pages() -> dict[tuple[str, int], dict[str, Any]]:
             "ai_voice": True,
         }
         if key in decks_by_chapter:
-            entry["reading_deck"] = decks_by_chapter[key]
+            entry["reading_deck"] = decks_by_chapter[key][0]
+            entry["reading_decks"] = decks_by_chapter[key]
         pages[key] = entry
-    for key, deck_info in decks_by_chapter.items():
+    for key, deck_list in decks_by_chapter.items():
         if key not in pages:
             pages[key] = {
                 "kind": "chapter",
                 "source": NOTES,
                 "passage": f"{key[0]}-{key[1]}",
-                "title": deck_info["title"],
-                "reading_deck": deck_info,
+                "title": " · ".join(d["title"] for d in deck_list if d.get("title")),
+                "reading_deck": deck_list[0],
+                "reading_decks": deck_list,
             }
     return pages
 

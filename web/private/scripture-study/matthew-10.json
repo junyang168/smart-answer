@@ -2,7 +2,8 @@
   "book": "MAT",
   "chapter": 10,
   "units": [
-    "S3-U07-10"
+    "S3-U07-10",
+    "N10"
   ],
   "sections": [
     [
@@ -68,5 +69,58 @@
     "41": "人因為先知的名接待先知，必得先知所得的賞賜；人因為義人的名接待義人，必得義人所得的賞賜。",
     "42": "無論何人，因為門徒的名，只把一杯涼水給這小子裏的一個喝，我實在告訴你們，這人不能不得賞賜。」"
   },
-  "context_links": []
+  "context_links": [],
+  "entry_attachments": {
+    "S3-U07-10-U07-01": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 一、史懷哲對太10:23的誤讀與背景",
+        "reading_deck": {
+          "series": "notes-matthew-10-mission",
+          "slide": 1,
+          "slide_count": 2
+        }
+      }
+    ],
+    "S3-U07-10-two-missions": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 一、史懷哲對太10:23的誤讀與背景",
+        "reading_deck": {
+          "series": "notes-matthew-10-mission",
+          "slide": 1,
+          "slide_count": 2
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 二、太10:5~23 的兩段結構與共",
+        "reading_deck": {
+          "series": "notes-matthew-10-mission",
+          "slide": 3,
+          "slide_count": 2
+        }
+      }
+    ],
+    "S3-U07-10-son-of-man": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 一、史懷哲對太10:23的誤讀與背景",
+        "reading_deck": {
+          "series": "notes-matthew-10-mission",
+          "slide": 1,
+          "slide_count": 2
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 三、太10:23 原文解析與史懷哲詮",
+        "reading_deck": {
+          "series": "notes-matthew-10-mission",
+          "slide": 5,
+          "slide_count": 2
+        }
+      }
+    ]
+  }
 }

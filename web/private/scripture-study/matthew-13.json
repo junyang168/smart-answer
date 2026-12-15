@@ -3,7 +3,8 @@
   "chapter": 13,
   "units": [
     "S3-U15-13",
-    "S3-U16-13"
+    "S3-U16-13",
+    "N13"
   ],
   "sections": [
     [
@@ -103,5 +104,152 @@
     "57": "他們就厭棄他〔厭棄他：原文作因他跌倒〕。耶穌對他們說：「大凡先知，除了本地本家之外，沒有不被人尊敬的。」",
     "58": "耶穌因為他們不信，就在那裏不多行異能了。"
   },
-  "context_links": []
+  "context_links": [],
+  "entry_attachments": {
+    "S3-U15-13-structure": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 一：馬太福音 13 章的結構",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 1,
+          "slide_count": 1
+        }
+      }
+    ],
+    "S3-U15-13-why-parables": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 二. 比喻目的的悖論——馬太福音13",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 2,
+          "slide_count": 1
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 七：耶穌的神性與比喻策略——為何用比",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 9,
+          "slide_count": 1
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 八：馬太福音13:13-15中比喻的",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 10,
+          "slide_count": 1
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 九：耶穌用比喻的原因——馬太與馬可平",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 11,
+          "slide_count": 2
+        }
+      }
+    ],
+    "S3-U15-13-mark-parallel": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 二. 比喻目的的悖論——馬太福音13",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 2,
+          "slide_count": 1
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 三. 馬可福音第四章的結構分析——「",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 3,
+          "slide_count": 2
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 五：καὶ與μήποτε的上下文解讀",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 6,
+          "slide_count": 1
+        }
+      }
+    ],
+    "S3-U15-13-mark-purpose": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 三. 馬可福音第四章的結構分析——「",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 3,
+          "slide_count": 2
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 四：βλέποντες的亞蘭文影響—",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 5,
+          "slide_count": 1
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 五：καὶ與μήποτε的上下文解讀",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 6,
+          "slide_count": 1
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 七：耶穌的神性與比喻策略——為何用比",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 9,
+          "slide_count": 1
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 九：耶穌用比喻的原因——馬太與馬可平",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 11,
+          "slide_count": 2
+        }
+      }
+    ],
+    "S3-U15-13-matthew-grammar": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 六：文法結構深度分析——虛擬式與記述",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 7,
+          "slide_count": 2
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 八：馬太福音13:13-15中比喻的",
+        "reading_deck": {
+          "series": "notes-matthew-13-parables",
+          "slide": 10,
+          "slide_count": 1
+        }
+      }
+    ]
+  }
 }

@@ -4,7 +4,8 @@
   "units": [
     "S3-U04-9",
     "S3-U05-9",
-    "S3-U06-9"
+    "S3-U06-9",
+    "N09"
   ],
   "sections": [
     [
@@ -72,5 +73,71 @@
     "37": "於是對門徒說：「要收的莊稼多，作工的人少。",
     "38": "所以，你們當求莊稼的主打發工人出去收他的莊稼。」"
   },
-  "context_links": []
+  "context_links": [],
+  "entry_attachments": {
+    "S3-U04-9-U04-1": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 一、人子在地上赦罪的權柄",
+        "reading_deck": {
+          "series": "notes-matthew-09-authority",
+          "slide": 1,
+          "slide_count": 2
+        }
+      }
+    ],
+    "S3-U05-9-table": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 二、憐恤與召罪人：耶穌與稅吏同席的意",
+        "reading_deck": {
+          "series": "notes-matthew-09-authority",
+          "slide": 3,
+          "slide_count": 2
+        }
+      }
+    ],
+    "S3-U05-9-fasting": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 二、憐恤與召罪人：耶穌與稅吏同席的意",
+        "reading_deck": {
+          "series": "notes-matthew-09-authority",
+          "slide": 3,
+          "slide_count": 2
+        }
+      },
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 三、新郎已來：禁食與新舊約轉換的意義",
+        "reading_deck": {
+          "series": "notes-matthew-09-authority",
+          "slide": 5,
+          "slide_count": 2
+        }
+      }
+    ],
+    "S3-U06-9-E02": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 六、耶穌的使命與人的誤解",
+        "reading_deck": {
+          "series": "notes-matthew-09-authority",
+          "slide": 11,
+          "slide_count": 2
+        }
+      }
+    ],
+    "S3-U06-9-E01": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 六、耶穌的使命與人的誤解",
+        "reading_deck": {
+          "series": "notes-matthew-09-authority",
+          "slide": 11,
+          "slide_count": 2
+        }
+      }
+    ]
+  }
 }

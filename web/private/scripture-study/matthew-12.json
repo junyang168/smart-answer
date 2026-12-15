@@ -4,7 +4,8 @@
   "units": [
     "S3-U12-12",
     "S3-U13-12",
-    "S3-U14-12"
+    "S3-U14-12",
+    "N12"
   ],
   "sections": [
     [
@@ -90,5 +91,73 @@
     "49": "就伸手指着門徒，說：「看哪，我的母親，我的弟兄。",
     "50": "凡遵行我天父旨意的人，就是我的弟兄姐妹和母親了。」"
   },
-  "context_links": []
+  "context_links": [],
+  "entry_attachments": {
+    "S3-U12-12-U12-1": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 一、由安息日來見證耶穌就是神，有權柄",
+        "reading_deck": {
+          "series": "notes-matthew-12-sabbath",
+          "slide": 1,
+          "slide_count": 4
+        }
+      }
+    ],
+    "S3-U12-12-U12-2": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 一、由安息日來見證耶穌就是神，有權柄",
+        "reading_deck": {
+          "series": "notes-matthew-12-sabbath",
+          "slide": 1,
+          "slide_count": 4
+        }
+      }
+    ],
+    "S3-U13-12-U13-01": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 二、神國的顯明与立場分化（12:22",
+        "reading_deck": {
+          "series": "notes-matthew-12-sabbath",
+          "slide": 5,
+          "slide_count": 2
+        }
+      }
+    ],
+    "S3-U13-12-U13-02": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 三、人心的顯露（12:31-37）",
+        "reading_deck": {
+          "series": "notes-matthew-12-sabbath",
+          "slide": 7,
+          "slide_count": 2
+        }
+      }
+    ],
+    "S3-U14-12-U14-1": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 四、面對耶穌，人站在哪邊（12:38",
+        "reading_deck": {
+          "series": "notes-matthew-12-sabbath",
+          "slide": 9,
+          "slide_count": 4
+        }
+      }
+    ],
+    "S3-U14-12-U14-2": [
+      {
+        "source": "教授釋經筆記 · 馬太福音",
+        "label": "圖文精讀 · 四、面對耶穌，人站在哪邊（12:38",
+        "reading_deck": {
+          "series": "notes-matthew-12-sabbath",
+          "slide": 9,
+          "slide_count": 4
+        }
+      }
+    ]
+  }
 }
