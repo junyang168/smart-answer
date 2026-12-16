@@ -198,7 +198,12 @@ def time_corrections(series_dir: Path, source_id: str) -> dict:
     return found
 
 
-def list_cases(argument: dict, positions: dict) -> list[dict]:
+def list_cases(
+    argument: dict,
+    positions: dict,
+    *,
+    sentence_times: dict[str, tuple[float, float]] | None = None,
+) -> list[dict]:
     """Slide structure from the argument tree, not from rules for particular shapes.
 
     A node's children are the nodes linked to it (its reasons, examples, background,
@@ -248,8 +253,12 @@ def list_cases(argument: dict, positions: dict) -> list[dict]:
             last = max(max(span) for _, span in leaves.values())
             s0 = sentences[first - 1]
             s1 = sentences[last - 1]
-            t0 = s0.get("start")
-            t1 = s1.get("end")
+            if sentence_times is not None and positions[first] in sentence_times and positions[last] in sentence_times:
+                t0 = sentence_times[positions[first]][0]
+                t1 = sentence_times[positions[last]][1]
+            else:
+                t0 = s0.get("start")
+                t1 = s1.get("end")
             listed = len(set(leaves) & examples) >= 2
             different_source = bool(
                 s0.get("source_id") and s1.get("source_id") and s0.get("source_id") != s1.get("source_id")
@@ -547,8 +556,17 @@ def compile_unit(series_dir: Path, unit_id: str, passage: str, *,
                 continue
             prof_notes.append(note)
 
+    sentence_times: dict[str, tuple[float, float]] = {}
+    sid_counter = 0
+    for piece in selection.get("pieces") or []:
+        for sent in piece.get("sentences") or []:
+            sid_counter += 1
+            st, en = sent.get("start"), sent.get("end")
+            if isinstance(st, (int, float)) and isinstance(en, (int, float)):
+                sentence_times[f"S{sid_counter:04d}"] = (float(st), float(en))
+
     context = {
-        "argument_cases": list_cases(argument, positions),
+        "argument_cases": list_cases(argument, positions, sentence_times=sentence_times),
         **({"unit_chapters": chapters} if len(chapters := unit_chapters(unit["passage"], verses, default_passage=passage)) > 1 else {}),
         # A unit that spans several recordings is cut at each recording's edge: a node whose text
         # sits in another lecture is not in this lecture's claims. Keep the whole unit's links
