@@ -400,6 +400,34 @@ def test_compile_recording_skips_backward_contained_asr_duplicate_paragraph():
     assert 3 not in positions and 4 in positions
 
 
+def test_list_cases_uses_compiled_audio_seconds_not_paragraph_char_offsets():
+    """Ruxin 專題（2013春）U07 N9: argument['sentences'] start/end are paragraph char offsets (0..25),
+    not audio seconds. Passing compiled sentence_times enforces the 300s cap on S0036..S0071 (380.5s)."""
+    from backend.pipeline.chapter_series_slide_input import list_cases
+
+    argument = {
+        "sentences": [
+            {"sentence_id": "s1", "text": "在人生中神陪伴。", "start": 0, "end": 8, "source_id": "L1"},
+            {"sentence_id": "s2", "text": "神有獨特安排。", "start": 0, "end": 7, "source_id": "L1"},
+        ],
+        "nodes": {
+            "N9": {"kind": "claim", "statement": "神引導", "at": [1]},
+            "N10": {"kind": "example", "statement": "賭博", "at": [1]},
+            "N11": {"kind": "example", "statement": "工作", "at": [2]},
+        },
+        "edges": [
+            {"from_id": "N10", "to_id": "N9", "relation": "illustrates", "at": [1], "reason": ""},
+            {"from_id": "N11", "to_id": "N9", "relation": "illustrates", "at": [2], "reason": ""},
+        ],
+    }
+    positions = {1: "S0036", 2: "S0071"}
+    # Without sentence_times, char offsets (0..7) look like 7s -> emits one_slide
+    assert any(c["kind"] == "one_slide" for c in list_cases(argument, positions))
+    # With real compiled audio seconds (875.6..1256.1 = 380.5s > 300s) -> skips impossible one_slide
+    cases = list_cases(argument, positions, sentence_times={"S0036": (875.6, 886.6), "S0071": (1244.8, 1256.1)})
+    assert not any(c["kind"] == "one_slide" for c in cases)
+
+
 def test_context_survives_a_json_round_trip_for_a_resumed_run():
     """A resumed run compares the saved outline with a fresh compile; tuples would never match."""
     import json
