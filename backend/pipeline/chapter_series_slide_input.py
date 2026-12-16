@@ -129,23 +129,41 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
 
 def unit_chapters(passage: str, first_segment_verses: list[str], *, default_passage: str = "") -> list[int]:
     """Chapters of the unit's own book named in its passage (「太13:53–58；太14；太15:21–28；可1」
-    → 13, 14, 15). Other books are labelled through scriptures, not the slide's verse field."""
+    → 13, 14, 15, and cross-chapter ranges like 「以弗所書5:18–6:9」 → 5, 6). Other books are
+    labelled through scriptures, not the slide's verse field."""
     from backend.api.scripture import reference_slugs
 
     default_parts = default_passage.split("-") if default_passage else []
     book = default_parts[0] if len(default_parts) >= 2 and default_parts[1].isdigit() else first_segment_verses[0].split("-")[0]
-    parts = passage.replace("–", "-").split("；")
+    normalized = re.sub(r"[–—−~～]", "-", passage)
+    parts = re.split(r"[；;]", normalized)
     name = re.match(r"\D+", parts[0].strip())
     chapters: set[int] = set()
     if len(default_parts) >= 2 and default_parts[1].isdigit():
         chapters.add(int(default_parts[1]))
     for part in parts:
-        for slug in reference_slugs(part) or []:
+        stripped = part.strip()
+        slugs = reference_slugs(stripped) or []
+        part_belongs_to_book = False
+        for slug in slugs:
             if slug.split("-")[0] == book:
                 chapters.add(int(slug.split("-")[1]))
-        # A bare chapter of the same book (「太14」) names the whole chapter.
-        if name and (bare := re.fullmatch(rf"{re.escape(name.group())}\s*(\d+)", part.strip())):
-            chapters.add(int(bare[1]))
+                part_belongs_to_book = True
+        # Cross-chapter range of the same book (e.g. 「以弗所書5:18-6:9」 or 「太5-7」):
+        # reference_slugs() only returns the start chapter, so expand the chapter span explicitly.
+        if part_belongs_to_book:
+            for m in re.finditer(r"(\d+)\s*:\s*\d+\s*-\s*(\d+)\s*:\s*\d+", stripped):
+                c1, c2 = int(m[1]), int(m[2])
+                if c1 < c2 and c2 - c1 <= 20:
+                    chapters.update(range(c1, c2 + 1))
+        # A bare chapter or bare chapter range of the same book (「太14」 or 「太13-15」).
+        if name:
+            if (bare := re.fullmatch(rf"{re.escape(name.group())}\s*(\d+)", stripped)):
+                chapters.add(int(bare[1]))
+            elif (bare_rng := re.fullmatch(rf"{re.escape(name.group())}\s*(\d+)\s*-\s*(\d+)", stripped)):
+                c1, c2 = int(bare_rng[1]), int(bare_rng[2])
+                if c1 < c2 and c2 - c1 <= 20:
+                    chapters.update(range(c1, c2 + 1))
     return sorted(chapters)
 
 
