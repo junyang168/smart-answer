@@ -360,6 +360,17 @@ def test_compile_recording_skips_out_of_order_legacy_duplicate_paragraph():
     assert 2 not in positions and 4 in positions
 
 
+def test_unit_chapters_expands_cross_chapter_verse_ranges():
+    """專題講論：聖靈充滿 U01/U02: 「以弗所書5:18–6:9；歌羅西書3:16–17」 must yield [5, 6]
+    without pulling in chapters from other books (Colossians 3)."""
+    from backend.pipeline.chapter_series_slide_input import unit_chapters
+
+    assert unit_chapters("以弗所書5:18–6:9；歌羅西書3:16–17", ["eph-5-18"], default_passage="eph-5-1-33") == [5, 6]
+    assert unit_chapters("以弗所書5:22—6:9；彼得前書3:7；提摩太前書5:14", ["eph-5-22"], default_passage="eph-5-1-33") == [5, 6]
+    assert unit_chapters("太13:53–58；太14；太15:21–28；可1", ["mat-13-53"], default_passage="mat-13-1-58") == [13, 14, 15]
+    assert unit_chapters("太5–7；路6:20–49", ["mat-5-1"], default_passage="mat-5-1-48") == [5, 6, 7]
+
+
 def test_context_survives_a_json_round_trip_for_a_resumed_run():
     """A resumed run compares the saved outline with a fresh compile; tuples would never match."""
     import json
