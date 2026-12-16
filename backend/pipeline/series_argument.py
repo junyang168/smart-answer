@@ -244,8 +244,17 @@ def _own_words(x, sentences, claims, name):
 def check_answers(a, question, sentences, claims):
     parts = [p["id"] for p in question["parts"]]
     got = [x["part"] for x in a["answers"]]
-    if set(got) != set(parts) or any(got.count(p) > 2 for p in parts):
-        raise ValueError(f"need one answer per part {parts}, two at most when he states it in two places")
+    gap_text = " ".join(str(g.get("description") or "") for g in a.get("gaps") or [])
+    unexplained_missing = [p for p in parts if p not in set(got) and p not in gap_text]
+    if (
+        not got
+        or not set(got).issubset(set(parts))
+        or unexplained_missing
+        or any(got.count(p) > 2 for p in parts)
+    ):
+        raise ValueError(
+            f"need one answer per part {parts} (or record an explicit gap mentioning any unanswered part), two at most when he states it in two places"
+        )
     used = [x["existing_claim"] for x in a["answers"] if x["existing_claim"]]
     if len(used) != len(set(used)):
         raise ValueError("two answers reuse the same Claim")

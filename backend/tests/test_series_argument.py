@@ -65,6 +65,16 @@ def test_only_top_level_claims_not_already_series_nodes_are_placed():
     assert s.to_place(CLAIMS, nodes, QUESTION) == ["U01/C002", "U02/C002", "U03/C001"]
 
 
+def test_check_answers_allows_unanswered_part_when_documented_in_gaps():
+    partial = {
+        "answers": [ANSWERS["answers"][1]],
+        "gaps": [{"at": ["U01#1"], "description": "P1：講員未歸結此分句。"}],
+    }
+    s.check_answers(partial, QUESTION, SENT, CLAIMS)
+    with pytest.raises(ValueError, match="need one answer per part"):
+        s.check_answers({"answers": [ANSWERS["answers"][1]], "gaps": []}, QUESTION, SENT, CLAIMS)
+
+
 def test_a_place_is_one_of_its_own_candidates_or_a_reason_to_stay():
     s.check_places(places(), CANDS, SENT)
     with pytest.raises(ValueError, match="needs one place"):
