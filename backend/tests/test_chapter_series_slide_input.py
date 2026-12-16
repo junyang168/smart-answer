@@ -332,6 +332,34 @@ def test_compile_recording_clamps_small_asr_boundary_overlap():
         _compile_recording(rows, proj_bad, "L1", "rom-13-1-14", "U01", "T", "sha", ["13:1-7"])
 
 
+def test_compile_recording_skips_out_of_order_legacy_duplicate_paragraph():
+    """專題講論：聖靈充滿 L1 S0011 (legacy-11-1_95): force-aligned to 428.1-479.2s before S0012 (399-427s)
+    and duplicates S0013 (427-479s). Skipping S0011 preserves monotonic audio order without losing S0013."""
+    from backend.pipeline.chapter_series_slide_input import _compile_recording
+    from backend.pipeline.source_projection import project_script
+
+    dup_text = "更好的例子是什麼？哥林多前書十一章三十三節。老老實實講，在哥林多教會聚會的時候，他們常常聚餐吃飯。"
+    real_text = "更好的例子是什麼？哥林多前書十一章三十三節。保羅講，在哥林多教會聚會的時候，他們常常聚餐吃飯。"
+    s1_text = "為什麼保羅特別強調這一點？"
+    s3_text = "這不是一家人彼此擔當。"
+    proj = project_script([
+        {"index": 1, "start_time": 391.0, "end_time": 399.0, "text": s1_text},
+        {"index": 2, "start_time": 428.1, "end_time": 479.2, "text": dup_text},
+        {"index": 3, "start_time": 399.0, "end_time": 427.0, "text": s3_text},
+        {"index": 4, "start_time": 427.0, "end_time": 479.0, "text": real_text},
+    ])
+    rows = [
+        (1, {"paragraph": "S0001", "start": 0, "end": len(s1_text), "text": s1_text, "sentence_id": "s1"}),
+        (2, {"paragraph": "S0002", "start": 0, "end": len(dup_text), "text": dup_text, "sentence_id": "s2"}),
+        (3, {"paragraph": "S0003", "start": 0, "end": len(s3_text), "text": s3_text, "sentence_id": "s3"}),
+        (4, {"paragraph": "S0004", "start": 0, "end": len(real_text), "text": real_text, "sentence_id": "s4"}),
+    ]
+    selection, positions = _compile_recording(rows, proj, "2019-05-12 圣灵充满", "eph-5-18", "U01", "T", "sha", ["5:18"])
+    assert [p["source_paragraph_key"] for p in selection["pieces"]] == ["S0001", "S0003", "S0004"]
+    assert [p["start"] for p in selection["pieces"]] == [391.0, 399.0, 427.0]
+    assert 2 not in positions and 4 in positions
+
+
 def test_context_survives_a_json_round_trip_for_a_resumed_run():
     """A resumed run compares the saved outline with a fresh compile; tuples would never match."""
     import json

@@ -12,6 +12,47 @@ from pathlib import Path
 from backend.pipeline.source_projection import project_script
 
 
+def _cjk_bigrams(text: str) -> set[str]:
+    chars = [c for c in text if "\u4e00" <= c <= "\u9fff"]
+    return {chars[i] + chars[i + 1] for i in range(len(chars) - 1)}
+
+
+def _is_out_of_order_duplicate(
+    start: float,
+    end: float,
+    text: str,
+    prev_end: float,
+    later_rows: list[dict],
+) -> bool:
+    """Detect a legacy duplicate paragraph whose force-aligned audio jumped past the next paragraph
+    and duplicates a later canonical paragraph covering the same audio span and text."""
+    if not later_rows or end <= start:
+        return False
+    nxt = later_rows[0]
+    nxt_start, nxt_end = nxt.get("start_time"), nxt.get("end_time")
+    if not (
+        isinstance(nxt_start, (int, float))
+        and isinstance(nxt_end, (int, float))
+        and prev_end <= nxt_start < nxt_end <= start
+    ):
+        return False
+    dur = end - start
+    own_bg = _cjk_bigrams(text)
+    if not own_bg:
+        return False
+    for cand in later_rows[1:]:
+        cs, ce = cand.get("start_time"), cand.get("end_time")
+        if not (isinstance(cs, (int, float)) and isinstance(ce, (int, float)) and cs < ce):
+            continue
+        overlap = max(0.0, min(end, ce) - max(start, cs))
+        if overlap / dur < 0.8:
+            continue
+        cand_bg = _cjk_bigrams(cand.get("text") or "")
+        if cand_bg and len(own_bg & cand_bg) / len(own_bg) >= 0.5:
+            return True
+    return False
+
+
 def _compile_recording(rows, projection, source_id, passage, unit_id, title, source_sha, verses, corrections=None):
     pieces = []
     positions = {}
@@ -21,7 +62,8 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
         non_empty = [r for r in spoken_rows if r.get("text")]
         if non_empty:
             spoken_rows = non_empty
-    for paragraph, entries in groupby(rows, key=lambda item: item[1]["paragraph"]):
+    grouped = [(paragraph, list(entries)) for paragraph, entries in groupby(rows, key=lambda item: item[1]["paragraph"])]
+    for group_idx, (paragraph, entries) in enumerate(grouped):
         match = re.fullmatch(r"S(\d{4,})", paragraph)
         index = int(match[1]) if match else 0
         if not 1 <= index <= len(spoken_rows) or index <= previous[0]:
@@ -34,6 +76,15 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
             end = fix["end_time"]
         if not all(isinstance(t, (int, float)) and math.isfinite(t) for t in (start, end)) or not 0 <= start < end:
             raise ValueError(f"Missing source timing: {source_id}/{paragraph}")
+        later_raws = []
+        for next_para, _ in grouped[group_idx + 1:]:
+            nm = re.fullmatch(r"S(\d{4,})", next_para)
+            nidx = int(nm[1]) if nm else 0
+            if 1 <= nidx <= len(spoken_rows):
+                later_raws.append(spoken_rows[nidx - 1])
+        if _is_out_of_order_duplicate(start, end, raw["text"], previous[1], later_raws):
+            previous = index, previous[1]
+            continue
         if start < previous[1]:
             if previous[1] - start <= 60.0 and end > previous[1]:
                 start = previous[1]
