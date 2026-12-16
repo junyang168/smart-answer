@@ -613,29 +613,49 @@ def parse_unit_verses(
     chapters: tuple[int, ...],
     *,
     chapter_books: dict[int, str] | None = None,
+    shown_refs: list[dict[str, Any] | None] | None = None,
 ) -> list[str] | None:
     """Verse labels of a series unit that spans chapters (U16: 太13:53–58, 太14, 太15:21–28);
-    each label must fall in one of the unit's own chapters.
+    each label must fall in one of the unit's own chapters, or (for explicit cross-book
+    references in topical/multi-book units) match a book+chapter actually shown in the
+    slide's `scriptures`.
 
-    If `text` explicitly names a book (e.g. `馬太福音 5:17-18` or `太 5:17-18`), preserves that
+    If `text` explicitly names a book (e.g. `馬太福音 5:17-18` or `可 14:25`), preserves that
     book. For bare `chapter:verse` (e.g. `5:17-18`), prefers `chapter_books[chapter_num]` when
     the slide's displayed scriptures unambiguously identify a cross-book chapter (e.g. Ruxin
     Romans 9 U10 expounding Matt 5:17-18 under a rom-7 chapter).
     """
+    default_book = chapter_material.verse_range(chapter.passage)[0]
     raw_text = str(text or "").strip()
     if raw_text:
         from backend.api.scripture import parse_reference, slide_reference_slugs
 
         explicit_slugs = slide_reference_slugs(raw_text)
+        if not explicit_slugs and re.search(r"[;；,，、]", raw_text):
+            pieces = [p.strip() for p in re.split(r"[;；,，、]", raw_text) if p.strip()]
+            parsed_pieces = [slide_reference_slugs(p) for p in pieces]
+            if pieces and all(parsed_pieces):
+                explicit_slugs = [slug for group in parsed_pieces for slug in group]
         if explicit_slugs:
+            shown_pairs = (
+                {(r["slug_book"].lower(), r["chapter"]) for r in shown_refs if r is not None}
+                if shown_refs is not None else None
+            )
             valid = []
             for slug in explicit_slugs:
                 ref = parse_reference(slug)
-                if ref is None or ref["chapter"] not in chapters:
+                if ref is None:
                     return None
+                ref_book = ref["slug_book"].lower()
+                if ref_book == default_book.lower():
+                    if ref["chapter"] not in chapters:
+                        return None
+                else:
+                    in_shown = shown_pairs is not None and (ref_book, ref["chapter"]) in shown_pairs
+                    if not in_shown and ref["chapter"] not in chapters:
+                        return None
                 valid.append(slug)
             return valid
-    default_book = chapter_material.verse_range(chapter.passage)[0]
     out: list[str] = []
     for match in chapter_exposition._VERSE.finditer(raw_text):
         first_chapter, first, second_chapter, last = match.groups()
@@ -819,7 +839,7 @@ def check(
         chapter_books = {**unit_chapter_books, **slide_chapter_books}
         verse_field = str(slide.get("verses") or "")
         verses = ([] if allow_no_chapter_verses and not verse_field.strip()
-                  else parse_unit_verses(verse_field, chapter, unit_chapters, chapter_books=chapter_books) if unit_chapters
+                  else parse_unit_verses(verse_field, chapter, unit_chapters, chapter_books=chapter_books, shown_refs=shown) if unit_chapters
                   else parse_slide_verses(verse_field, chapter))
         if verses is None:
             problems.append(f"{title}: 經節讀不出來或不在這一章（{slide.get('verses')}）")
