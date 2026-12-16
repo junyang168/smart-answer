@@ -155,16 +155,21 @@ def _infer_unit_chapters(units: list[dict[str, Any]], *, series_title: str = "")
     preferred_book = _detect_series_book(series_title, units)
     resolved: list[str | None] = []
     for u in units:
+        passage_text = str(u.get("passage") or "")
+        ch: str | None = None
         try:
-            resolved.append(_chapter_for_passage(str(u.get("passage") or ""), preferred_book=preferred_book))
+            ch = _chapter_for_passage(passage_text, preferred_book=preferred_book)
         except ValueError:
-            resolved.append(None)
-    if preferred_book and all(ch is None for ch in resolved):
-        for idx, u in enumerate(units):
+            ch = None
+        if ch is None and preferred_book:
+            # Explicit cross-book unit in a topical/multi-book series (e.g. Ruxin 2013秋 U01
+            # expounding 歌羅西書1:15–20 in a series whose preferred_book is jhn) must keep its
+            # own book/chapter instead of inheriting an unrelated neighbor's chapter.
             try:
-                resolved[idx] = _chapter_for_passage(str(u.get("passage") or ""))
+                ch = _chapter_for_passage(passage_text)
             except ValueError:
-                pass
+                ch = None
+        resolved.append(ch)
     last: str | None = None
     for idx, ch in enumerate(resolved):
         if ch is not None:
@@ -343,9 +348,19 @@ def plan_series(
         if only_units and uid not in only_units:
             continue
         override = unit_overrides.get(uid) or {}
+        saved_unit_state = (state.get("units") or {}).get(uid) or {}
+        saved_recs = saved_unit_state.get("recordings") or {}
+        saved_passed_chapter = (
+            str(saved_unit_state.get("as_chapter") or "")
+            if saved_recs and all((r or {}).get("status") == "passed" for r in saved_recs.values())
+            else ""
+        )
         if override.get("chapter"):
             as_chapter = str(override["chapter"])
             passage = str(override.get("run_passage") or as_chapter)
+        elif saved_passed_chapter:
+            as_chapter = saved_passed_chapter
+            passage = str(override.get("run_passage") or saved_unit_state.get("passage") or saved_passed_chapter)
         elif inferred_chapter:
             as_chapter = inferred_chapter
             passage = str(override.get("run_passage") or inferred_chapter)
