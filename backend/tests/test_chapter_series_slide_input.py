@@ -371,6 +371,35 @@ def test_unit_chapters_expands_cross_chapter_verse_ranges():
     assert unit_chapters("太5–7；路6:20–49", ["mat-5-1"], default_passage="mat-5-1-48") == [5, 6, 7]
 
 
+def test_compile_recording_skips_backward_contained_asr_duplicate_paragraph():
+    """專題講論：比喻 L3 S0027 (1200-1207s) falls inside already-emitted S0025 (1201-1209s)
+    after S0026 (1209-1227s) and must be skipped without breaking monotonic audio order."""
+    from backend.pipeline.chapter_series_slide_input import _compile_recording
+    from backend.pipeline.source_projection import project_script
+
+    t1 = "能夠回轉過來，來得醫治。"
+    t2 = "講的是什麼？耶穌講比喻的最後的目的。"
+    t3 = "（能够真的听明白，能够回转过来，来得医治。）"
+    t4 = "我再講一次，所以這裡面講的是什麼？"
+    proj = project_script([
+        {"index": 1, "start_time": 1201.0, "end_time": 1209.0, "text": t1},
+        {"index": 2, "start_time": 1209.0, "end_time": 1227.0, "text": t2},
+        {"index": 3, "start_time": 1200.0, "end_time": 1207.0, "text": t3},
+        {"index": 4, "start_time": 1207.0, "end_time": 1247.0, "text": t4},
+    ])
+    rows = [
+        (1, {"paragraph": "S0001", "start": 0, "end": len(t1), "text": t1, "sentence_id": "s1"}),
+        (2, {"paragraph": "S0002", "start": 0, "end": len(t2), "text": t2, "sentence_id": "s2"}),
+        (3, {"paragraph": "S0003", "start": 0, "end": len(t3), "text": t3, "sentence_id": "s3"}),
+        (4, {"paragraph": "S0004", "start": 0, "end": len(t4), "text": t4, "sentence_id": "s4"}),
+    ]
+    selection, positions = _compile_recording(rows, proj, "L3", "mat-13-1-58", "U04", "T", "sha", ["13:10-17"])
+    assert [p["source_paragraph_key"] for p in selection["pieces"]] == ["S0001", "S0002", "S0004"]
+    assert selection["pieces"][2]["start"] == 1227.0
+    assert selection["pieces"][2]["end"] == 1247.0
+    assert 3 not in positions and 4 in positions
+
+
 def test_context_survives_a_json_round_trip_for_a_resumed_run():
     """A resumed run compares the saved outline with a fresh compile; tuples would never match."""
     import json
