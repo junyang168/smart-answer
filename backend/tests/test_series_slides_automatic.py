@@ -439,6 +439,21 @@ def test_infer_unit_chapters_supports_non_matthew_books_and_intro_inheritance():
         "rom-3-1-31",
     ]
 
+    # Topical/multi-book series (Ruxin 2013秋 U01): explicit cross-book passage keeps its own chapter
+    # instead of inheriting a neighbor's chapter from the series's most-frequent book.
+    topical = [
+        {"unit_id": "U01", "passage": "歌羅西書1:15–20"},
+        {"unit_id": "U02", "passage": "約翰福音1:1"},
+        {"unit_id": "U03", "passage": "未指定主解經文"},
+        {"unit_id": "U04", "passage": "約翰福音3:1–16"},
+    ]
+    assert orch._infer_unit_chapters(topical, series_title="Ruxin 專題（2013秋）：基督論護教與解經應用") == [
+        "col-1-1-29",
+        "jhn-1-1-51",
+        "jhn-1-1-51",
+        "jhn-3-1-36",
+    ]
+
 
 def test_resolve_chapter_supports_non_matthew_books():
     from backend.pipeline.chapter_material import resolve_chapter
