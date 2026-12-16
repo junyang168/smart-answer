@@ -525,6 +525,26 @@ def test_parse_unit_verses_preserves_cross_book_reference_from_text_or_slide_scr
     ) == ["1co-6-9-10", "gal-5-19-21"]
     # Unshown cross-book chapter outside unit_chapters stays rejected (fail-closed)
     assert chapter_slides.parse_unit_verses("馬可福音 14:25", mat7, (7,), shown_refs=[]) is None
+    # Explicit cross-book verse in single-chapter subunit (Ruxin 2013秋 U01: col-1-15-20 under jhn-1)
+    jhn1 = resolve_chapter("jhn-1-1-51")
+    kept = [{
+        "id": "U001", "start": 0.0, "end": 10.0, "text": "歌羅西書一章十六節說萬有是靠他造的。這是重點。",
+        "sentences": [
+            {"start": 0.0, "end": 6.0, "text": "歌羅西書一章十六節說萬有是靠他造的。"},
+            {"start": 6.0, "end": 10.0, "text": "這是重點。"},
+        ],
+    }]
+    raw = [{
+        "first": "S0001", "title": "基督是創造主", "verses": "歌羅西書 1:15-20",
+        "points": [
+            {"sentence": "S0001", "text": "萬有都是靠基督造的"},
+            {"sentence": "S0002", "text": "基督在萬有之上"},
+        ],
+        "scriptures": [{"sentence": "S0001", "ref": "歌羅西書 1:16"}],
+    }]
+    problems, _, normalized = chapter_slides.check(raw, kept, jhn1, allow_no_chapter_verses=True)
+    assert problems == []
+    assert normalized[0]["verses"] == ["col-1-15-20"]
     # Bare 5:17-18 disambiguated by the slide's own displayed scriptures ({5: "mat"})
     assert chapter_slides.parse_unit_verses("5:17-18", rom7, (5, 7, 11), chapter_books={5: "mat"}) == ["mat-5-17-18"]
     # Without cross-book hint, falls back to chapter's own book
