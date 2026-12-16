@@ -511,6 +511,20 @@ def test_parse_unit_verses_preserves_cross_book_reference_from_text_or_slide_scr
     rom7 = resolve_chapter("rom-7-1-25")
     # Explicit book name in verses field
     assert chapter_slides.parse_unit_verses("馬太福音 5:17-18", rom7, (5, 7, 11)) == ["mat-5-17-18"]
+    # Explicit cross-book verse in a topical/multi-book unit (e.g. 專題講論：神的國與永生 U04 under mat-7)
+    from backend.api.scripture import parse_reference
+    mat7 = resolve_chapter("mat-7-1-29")
+    assert chapter_slides.parse_unit_verses(
+        "馬可福音 14:25", mat7, (7,), shown_refs=[parse_reference("mrk-14-25")]
+    ) == ["mrk-14-25"]
+    assert chapter_slides.parse_unit_verses(
+        "林前 6:9-10; 加 5:19-21",
+        mat7,
+        (7,),
+        shown_refs=[parse_reference("1co-6-9-10"), parse_reference("gal-5-19-21")],
+    ) == ["1co-6-9-10", "gal-5-19-21"]
+    # Unshown cross-book chapter outside unit_chapters stays rejected (fail-closed)
+    assert chapter_slides.parse_unit_verses("馬可福音 14:25", mat7, (7,), shown_refs=[]) is None
     # Bare 5:17-18 disambiguated by the slide's own displayed scriptures ({5: "mat"})
     assert chapter_slides.parse_unit_verses("5:17-18", rom7, (5, 7, 11), chapter_books={5: "mat"}) == ["mat-5-17-18"]
     # Without cross-book hint, falls back to chapter's own book
