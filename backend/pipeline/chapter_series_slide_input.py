@@ -88,6 +88,18 @@ def _compile_recording(rows, projection, source_id, passage, unit_id, title, sou
         if start < previous[1]:
             if previous[1] - start <= 60.0 and end > previous[1]:
                 start = previous[1]
+            elif (
+                previous[1] - start <= 60.0
+                and end <= previous[1]
+                and any(
+                    max(0.0, min(end, p["end"]) - max(start, p["start"])) / (end - start) >= 0.75
+                    for p in pieces[-5:]
+                )
+            ):
+                # Backward-contained ASR duplicate whose audio span was already emitted within 60s
+                # (e.g. 專題講論：比喻 L3 S0027 1200-1207s inside S0025 1201-1209s).
+                previous = index, previous[1]
+                continue
             else:
                 raise ValueError(f"Overlapping source times: {source_id}/{paragraph}")
         text = raw["text"]
