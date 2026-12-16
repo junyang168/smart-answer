@@ -491,6 +491,7 @@ def test_locate_cuv_span_handles_variants_and_translator_brackets_fail_closed():
     assert loc("這義是本於信，以致於信。", "以至於信") == "以致於信"
     assert loc("記念你們因信心所作的工夫", "因信心所做的工夫") == "因信心所作的工夫"
     assert loc("凡你在地上所捆綁的，在天上也要捆綁", "在天上也要綑綁") == "在天上也要捆綁"
+    assert loc("只是沒有人明明的講論他，因為怕猶太人。", "明明地") == "明明的"
     # CUV inline translator brackets splitting an exact phrase (2 Cor 5:21, 3 real failures)
     v2co = "神使那無罪〔無罪：原文作不知罪〕的，替我們成為罪，好叫我們在他裏面成為神的義。"
     resolved = loc(v2co, "那無罪的")
