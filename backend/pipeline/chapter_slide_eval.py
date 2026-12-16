@@ -326,6 +326,9 @@ def candidate_chapters(slides: list[dict[str, Any]], context: dict[str, Any] | N
     return chapters
 
 
+_PUBLISHED_SUBUNIT_SCRIPTURE_V1 = (
+    "核對成品實際顯示的經文。每一節讀出或幾乎逐字引用的經文都應顯示，只有提及範圍的經節不作逐字讀出。"
+)
 SEMANTIC_SCHEMA_VERSION = "chapter-slide-semantic-eval.v1"
 SEMANTIC_CRITERIA = {
     "faithfulness": "標題與要點保留原文的說話者、否定、限定及因果。每個實質意思必須有原文支持。標題是整張的摘要，可概括本張稍後才講出的答案、結論或故事結果；核對本張全部原文。這是口語講課，不是法律條文：只有改變了他的判斷才算不忠實；措辭、語氣或「很多人／有人」這類程度差異不算錯。",
@@ -335,7 +338,10 @@ SEMANTIC_CRITERIA = {
           "不通過要指出原文句號、漏掉的推理關係，以及它支持哪個結論。跨張接續查一次，在應承接結論的張報告。"
     ),
     "timing": "核對定時要點的過早和過晚。他已開始講某一點卻等幾句才出現，報出應移到哪一句。要點的全部意思須在錨點已講出。按原文檢查故事結果、限定語及複合要點。標題概括整張，以忠實和完整兩項檢查。",
-    "scripture": "核對成品實際顯示的經文。每一節讀出或幾乎逐字引用的經文都應顯示，只有提及範圍的經節不作逐字讀出。",
+    "scripture": (
+        _PUBLISHED_SUBUNIT_SCRIPTURE_V1
+        + "核對節號與經文內容時，以 scripture_texts 附載的本地和合本經文為準，勿憑記憶改判節號。"
+    ),
 }
 
 
@@ -378,6 +384,54 @@ _PUBLISHED_SUBUNIT_FAITHFULNESS_V1 = (chapter_slide_arguments.BOUNDARY
               "口語若省略主語、對象或範圍，核對成品有沒有把不明確的指涉寫成定論。"
               "說明哪一句及哪個詞的範圍不清，不用別段代替本張原話，也不要求作者改成相反的定論。"
               "保留本張明確說到的解釋或限制，可以通過；未覆蓋的確定內容另由完整度檢查。")
+
+def _scripture_texts(slides: list[dict], bible: Bible | None = None) -> dict[str, str]:
+    """Resolve the local CUV text actually rendered for every scripture slug on `slides`."""
+    from backend.api.scripture import parse_reference
+
+    slugs: list[str] = []
+    seen: set[str] = set()
+    for slide in slides:
+        for item in slide.get("scriptures", []):
+            slug = item.get("slug") if isinstance(item, dict) else None
+            if isinstance(slug, str) and slug and slug not in seen:
+                seen.add(slug)
+                slugs.append(slug)
+    if not slugs:
+        return {}
+    bible = bible or Bible()
+    texts: dict[str, str] = {}
+    for slug in slugs:
+        ref = parse_reference(slug)
+        if not ref:
+            continue
+        chapter = bible.chapter(ref["slug_book"], ref["chapter"])
+        if ref["start"] == ref["end"]:
+            verse = chapter.get(str(ref["start"]), "").strip()
+            if verse:
+                texts[slug] = verse
+        else:
+            lines = [
+                f"{n} {chapter.get(str(n), '').strip()}"
+                for n in range(ref["start"], ref["end"] + 1)
+                if chapter.get(str(n), "").strip()
+            ]
+            if lines:
+                texts[slug] = "\n".join(lines)
+    return texts
+
+
+def _scoped_scripture_texts(all_texts: dict[str, str] | None, slides: list[dict]) -> dict[str, str]:
+    if not all_texts:
+        return {}
+    needed = {
+        item.get("slug")
+        for slide in slides
+        for item in slide.get("scriptures", [])
+        if isinstance(item, dict) and item.get("slug")
+    }
+    return {slug: text for slug, text in all_texts.items() if slug in needed}
+
 
 def semantic_packet(slide_record: dict, selection: dict) -> dict:
     """Send the displayed slides, the exact source, the argument context and the owner's rulings together."""
@@ -430,6 +484,7 @@ def semantic_packet(slide_record: dict, selection: dict) -> dict:
               "保留本張明確說到的解釋或限制，可以通過；未覆蓋的確定內容另由完整度檢查。")
     required_points = [{"slide_containing_sentence": case["at"], "requirement": case["why"]}
                        for case in rulings if case["kind"] == "required_point"]
+    scripture_texts = _scripture_texts(slides)
     return {
         "lecture": slide_record["lecture"],
         "criteria": criteria,
@@ -446,6 +501,7 @@ def semantic_packet(slide_record: dict, selection: dict) -> dict:
             {**claim, "diagrams": [{k: v for k, v in d.items() if k != "svg"} for d in claim.get("diagrams", [])]}
             for claim in (slide_record.get("claim_context") or {}).get("claims", [])
         ],
+        **({"scripture_texts": scripture_texts} if scripture_texts else {}),
         "slides": slides,
     }
 
@@ -504,11 +560,13 @@ def _build_window(
                 for step in claim.get("evidence_steps", [])
             )
         ]
+    window_scripture_texts = _scoped_scripture_texts(packet.get("scripture_texts"), shown)
     return {
         **{key: value for key, value in packet.items()
-           if key not in ("argument_requirements", "source", "slides", *(() if not scope_claims else ("claims",)))},
+           if key not in ("argument_requirements", "source", "slides", "scripture_texts", *(() if not scope_claims else ("claims",)))},
         **({"claims": window_claims} if window_claims is not None else {}),
         **({"argument_requirements": routes} if routes else {}),
+        **({"scripture_texts": window_scripture_texts} if window_scripture_texts else {}),
         "source": window_source,
         "slides": window,
         "context_slides": reference,
@@ -747,7 +805,11 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
             source = chapter_slides.sentences(chapter_slides.kept_pieces(selection))
             plan = chapter_slide_point_timing.verified_plan(record, source)
             packet = semantic_packet(record, selection)
-            variants = [packet]
+            base_packets = [packet]
+            if allow_published_policy and "scripture_texts" in packet:
+                # Receipts written before scripture_texts was attached to the packet still verify.
+                base_packets.append({k: v for k, v in packet.items() if k != "scripture_texts"})
+            variants = list(base_packets)
             if allow_published_policy and context.get("scope") == "subunit":
                 # A policy wording change does not invalidate reviewed content.
                 # The rest of the packet and the raw verdicts still have to match.
@@ -757,13 +819,14 @@ def semantic_eval_problems(slide_path: Path, selection_path: Path, receipt_path:
                 else:
                     # Written before the criteria were stored in the run: judge it against the wording
                     # it was written under (the 12-01 faithfulness wording changed; published decks
-                    # of 太5–6 must keep opening), with the older coverage wording as a last resort.
+                    # of 太5–6 must keep opening), with the older coverage/scripture wordings as a last resort.
                     faithfulness = (SEMANTIC_CRITERIA["faithfulness"] + _PUBLISHED_SUBUNIT_FAITHFULNESS_V1,
                                     packet["criteria"]["faithfulness"])
                     coverage = (packet["criteria"]["coverage"], _PUBLISHED_SUBUNIT_COVERAGE_V1)
-                    options = [{**packet["criteria"], "faithfulness": f, "coverage": c}
-                               for f in faithfulness for c in coverage]
-                variants += [{**packet, "criteria": criteria} for criteria in options
+                    scripture = (packet["criteria"]["scripture"], _PUBLISHED_SUBUNIT_SCRIPTURE_V1)
+                    options = [{**packet["criteria"], "faithfulness": f, "coverage": c, "scripture": s}
+                               for f in faithfulness for c in coverage for s in scripture]
+                variants += [{**base, "criteria": criteria} for base in base_packets for criteria in options
                              if isinstance(criteria, dict) and criteria.keys() == packet["criteria"].keys()
                              and all(isinstance(value, str) and value.strip() for value in criteria.values())]
             if timing != plan or run.get("packet_sha256") not in {_raw_sha256(v) for v in variants}:
@@ -1098,11 +1161,13 @@ def _build_delta_window(
                 for step in claim.get("evidence_steps", [])
             )
         ]
+    window_scripture_texts = _scoped_scripture_texts(packet.get("scripture_texts"), shown)
     return {
         **{key: value for key, value in base_window.items()
-           if key not in ("argument_requirements", "source", "slides", "context_slides", "claims")},
+           if key not in ("argument_requirements", "source", "slides", "context_slides", "claims", "scripture_texts")},
         **({"claims": window_claims} if window_claims is not None else {}),
         **({"argument_requirements": eval_args} if eval_args else {}),
+        **({"scripture_texts": window_scripture_texts} if window_scripture_texts else {}),
         "source": window_source,
         "slides": eval_slides,
         "context_slides": context_slides,

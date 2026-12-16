@@ -913,3 +913,131 @@ def test_locate_readings_honors_explicit_writer_sentence_anchor():
     placed, problems = locate_readings(raw, lines, [], fail_if_called, bible=Bible())
     assert problems == []
     assert {"sentence": "S0108", "slug": "act-8-1"} in placed
+
+
+def test_semantic_packet_attaches_local_cuv_scripture_texts_and_scopes_windows():
+    """聖經與解經（二）U10 S0151: CUV splits Mark 9:43-44 and 9:45-46 differently from NIV/ESV;
+    semantic_packet must attach local CUV scripture_texts so the reviewer does not reject CUV verse numbers."""
+    from backend.pipeline import chapter_slide_eval as ev
+
+    selection = {
+        "decisions": [{"id": "P001", "keep": True}],
+        "pieces": [{
+            "id": "P001",
+            "start": 0.0,
+            "end": 9.0,
+            "text": "倘若你一隻手叫你跌倒，就把它砍下來。你缺了肢體進入永生，強如有兩隻手落到地獄，入那不滅的火裏去。",
+        }],
+    }
+    record = {
+        "lecture": "test-lecture",
+        "claim_context": {"scope": "subunit", "claims": []},
+        "slides": [{
+            "first": "S0001",
+            "last": "S0002",
+            "title": "平行法與詞義的關係",
+            "points": [{"sentence": "S0002", "text": "進入永生與下地獄對照"}],
+            "scriptures": [
+                {"sentence": "S0001", "slug": "mrk-9-43"},
+                {"sentence": "S0002", "slug": "mrk-9-44"},
+            ],
+        }],
+    }
+    packet = ev.semantic_packet(record, selection)
+    assert "scripture_texts" in packet
+    assert "倘若你一隻手叫你跌倒" in packet["scripture_texts"]["mrk-9-43"]
+    assert "你缺了肢體進入永生" in packet["scripture_texts"]["mrk-9-44"]
+    assert "scripture_texts" in packet["criteria"]["scripture"]
+
+    # Window scoping keeps only slugs referenced in that window + context slides.
+    slides = [
+        {"first": f"S{i * 2 + 1:04d}", "last": f"S{i * 2 + 2:04d}", "title": f"t{i}", "points": [],
+         "scriptures": [{"sentence": f"S{i * 2 + 1:04d}", "slug": "mrk-9-44"}] if i == 0 else
+                       [{"sentence": f"S{i * 2 + 1:04d}", "slug": "mrk-9-47"}] if i == 9 else []}
+        for i in range(10)
+    ]
+    win_packet = {
+        **packet,
+        "slides": slides,
+        "source": [{"id": f"S{n:04d}", "text": "x"} for n in range(1, 21)],
+        "scripture_texts": {"mrk-9-44": "你缺了肢體進入永生", "mrk-9-47": "倘若你一隻眼叫你跌倒"},
+    }
+    windows = ev.review_windows(win_packet, size=5)
+    assert len(windows) == 2
+    assert set(windows[0]["scripture_texts"]) == {"mrk-9-44"}
+    assert set(windows[1]["scripture_texts"]) == {"mrk-9-47"}
+
+
+def test_legacy_published_receipt_without_scripture_texts_still_verifies(tmp_path):
+    """Published decks whose semantic-eval receipt predates scripture_texts must keep verifying."""
+    import hashlib
+    import json
+    from backend.pipeline import chapter_slide_eval as ev
+
+    selection = {
+        "decisions": [{"id": "P001", "keep": True}],
+        "pieces": [{
+            "id": "P001",
+            "start": 0.0,
+            "end": 4.0,
+            "text": "倘若你一隻手叫你跌倒，就把它砍下來。",
+        }],
+    }
+    sel_path = tmp_path / "sel.json"
+    sel_path.write_text(json.dumps(selection, ensure_ascii=False))
+    from backend.pipeline import chapter_slide_point_timing, chapter_slides
+
+    record = {
+        "lecture": "legacy-lecture",
+        "model": "gemini-3-pro",
+        "decisions_sha256": hashlib.sha256(sel_path.read_bytes()).hexdigest(),
+        "claim_context": {"scope": "subunit", "claims": []},
+        "slides": [{
+            "first": "S0001",
+            "last": "S0001",
+            "title": "舊版測試",
+            "points": [{"sentence": "S0001", "text": "要點"}],
+            "scriptures": [{"sentence": "S0001", "slug": "mrk-9-43"}],
+        }],
+    }
+    source = chapter_slides.sentences(chapter_slides.kept_pieces(selection))
+    plan = chapter_slide_point_timing.make_plan(
+        record,
+        source,
+        [{"slide": "S0001", "point": 0, "sentence": "S0001", "status": "correct", "evidence": "ok"}],
+        "gemini-2.5-flash",
+    )
+    record[chapter_slide_point_timing.PLAN_KEY] = plan
+    record["point_timing_adjustments"] = plan["adjustments"]
+    slide_path = tmp_path / "slides.json"
+    slide_path.write_text(json.dumps(record, ensure_ascii=False))
+
+    # Build a legacy packet without scripture_texts and with the V1 scripture wording.
+    current_packet = ev.semantic_packet(record, selection)
+    assert "scripture_texts" in current_packet
+    legacy_criteria = {**current_packet["criteria"], "scripture": ev._PUBLISHED_SUBUNIT_SCRIPTURE_V1}
+    legacy_packet = {k: v for k, v in current_packet.items() if k != "scripture_texts"}
+    legacy_packet["criteria"] = legacy_criteria
+
+    raw_checks = [{"slide": "S0001", "criterion": k, "passed": True, "severity": "none", "evidence": "ok"}
+                  for k in legacy_criteria]
+    raw_response = {"checks": raw_checks}
+    receipt = {
+        "schema_version": ev.SEMANTIC_SCHEMA_VERSION,
+        "slides_sha256": ev.semantic_slide_sha256(slide_path),
+        "selection_sha256": hashlib.sha256(sel_path.read_bytes()).hexdigest(),
+        "point_timing": plan,
+        "checks": ev._assemble_checks(record["slides"], raw_checks, plan),
+        "run": {
+            "model": "claude-opus-4-6",
+            "packet_sha256": ev._raw_sha256(legacy_packet),
+            "criteria": legacy_criteria,
+            "raw_response": raw_response,
+            "raw_sha256": ev._raw_sha256(raw_response),
+        },
+    }
+    receipt_path = tmp_path / "receipt.json"
+    receipt_path.write_text(json.dumps(receipt, ensure_ascii=False))
+
+    assert ev.semantic_eval_problems(slide_path, sel_path, receipt_path, allow_published_policy=True) == []
+    assert ev.semantic_eval_problems(slide_path, sel_path, receipt_path, allow_published_policy=False) != []
