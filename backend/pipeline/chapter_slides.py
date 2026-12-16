@@ -839,7 +839,13 @@ def check(
         chapter_books = {**unit_chapter_books, **slide_chapter_books}
         verse_field = str(slide.get("verses") or "")
         verses = ([] if allow_no_chapter_verses and not verse_field.strip()
-                  else parse_unit_verses(verse_field, chapter, unit_chapters, chapter_books=chapter_books, shown_refs=shown) if unit_chapters
+                  else parse_unit_verses(
+                      verse_field,
+                      chapter,
+                      unit_chapters or (default_chapter,),
+                      chapter_books=chapter_books,
+                      shown_refs=shown,
+                  ) if (unit_chapters or allow_no_chapter_verses)
                   else parse_slide_verses(verse_field, chapter))
         if verses is None:
             problems.append(f"{title}: 經節讀不出來或不在這一章（{slide.get('verses')}）")
