@@ -72,6 +72,9 @@ function Books() {
         )}
 
         <nav className="flex flex-wrap gap-x-5" aria-label="其他入口">
+          <Link href="/resources/wang-repository/topics" className="inline-flex min-h-11 items-center text-sm font-medium text-amber-900 underline underline-offset-4">
+            專題講論導覽（三級脈絡）
+          </Link>
           <Link href="/resources/wang-repository/library?view=topic" className="inline-flex min-h-11 items-center text-sm text-amber-900 underline underline-offset-4">
             按講論主題
           </Link>
