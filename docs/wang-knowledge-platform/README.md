@@ -87,6 +87,7 @@
 | [CVP 特殊案例索引](./90-ops/cvp_special_cases_20261007.md) | #357 實際 special cases 如何改變流程；歷史特批不等於永久授權（記錄） |
 | [来源修订 → Claim → CVP 更新流程](./20-knowledge/source_reconciliation_workflow_v1.md) | 已授權來源變更及 deferred Claim 修訂，如何傳遞到完整受影響範圍 |
 | [Claim 设计](./20-knowledge/claim_design.md) | 单篇之内的主张：结构、怎样产生、与证据步骤的关系 |
+| [问题的提问者标记 `asked_by` 设计与 Eval](./20-knowledge/question_asked_by_design_v1.md) | 教授自问、会众发问、转述他人的问题怎样区分（草案，Eval Key 待签认）；第 0 轮基线见 [记录](./20-knowledge/question_asked_by_eval_round0_20261217.md) |
 | [跨讲道主张比较与双模型归并流程 v1](./20-knowledge/cross_sermon_relation_workflow_v1.md) | 不同讲道的主张怎样比较成关系 |
 | [母题—子专题—篇章段落自动发现与双模型复核 v1](./20-knowledge/topic_structure_discovery_workflow_v1.md) | 主题层级怎样从主张与关系里长出来 |
 | [PostgreSQL 共享知识主库 v1](./20-knowledge/postgresql_authoring_store_v1.md) | 谁是编辑权威，ChangeSet 怎么写入 |
