@@ -224,6 +224,12 @@ def evaluate(
             parts = v_slug.split("-")
             if len(parts) >= 2:
                 shown_by_chapter.setdefault(f"{parts[0]}-{parts[1]}", set()).update(v_pairs)
+        next_shown_ranges = [
+            set().union(*(v_pairs for _, v_pairs in vs))
+            for item in slide.get("scriptures", [])
+            if order.get(item["sentence"], 10 ** 9) == i + 1
+            and (vs := bible.verses(item["slug"]))
+        ]
         missing = set()
         for pairs in _reading_samples(line["text"]):
             best = max((v for v in pool if _is_reading(pairs, v[1])),
@@ -231,6 +237,7 @@ def evaluate(
             if best and not (
                 any(_share(pairs, verse) >= SHOWN_SHARE for _, verse in shown)
                 or any(_share(pairs, ch_pairs) >= SHOWN_SHARE for ch_pairs in shown_by_chapter.values())
+                or any(_share(pairs, nxt_pairs) > _share(pairs, best[1]) for nxt_pairs in next_shown_ranges)
             ):
                 missing.add(best[0])
         for slug in sorted(missing):

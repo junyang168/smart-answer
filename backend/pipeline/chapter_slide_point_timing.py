@@ -115,14 +115,16 @@ def evaluate_points(packet, ask, *, model, max_bytes, locks=None):
             supported = [sid for sid in source if answers.get(f"{index}:whole:{sid}") == "full"]
             if not supported:
                 supported = [sid for sid in source if answers.get(f"{index}:whole:{sid}") == "partial"]
-            # Avoid deadlocking a point onto a sentence already owned by another point on
-            # the same slide (timing_adjustments requires distinct destinations, so picking
-            # an occupied neighbor makes the timing error unfixable across all attempts,
-            # e.g. 1 Cor (3) U04 S0187 point 5 at S0198 vs point 4 at S0197).
-            other_sentences = {p["sentence"] for j, p in enumerate(slide["points"]) if j != index}
-            pool = [sid for sid in supported if sid not in other_sentences] or supported
-            expected = (min(pool, key=lambda sid: abs(lines[sid]["start"] - lines[current]["start"]))
-                        if pool and current in source else None)
+            # Keep a point on its own Jev-confirmed sentence even when a long compound sentence
+            # hosts multiple points (e.g. 專題講論：雜題 U08 S0034/S0035). Only avoid occupied
+            # sentences when actually moving a point off an unsupported anchor (1 Cor (3) U04).
+            if current in source and current in supported:
+                expected = current
+            else:
+                other_sentences = {p["sentence"] for j, p in enumerate(slide["points"]) if j != index}
+                pool = [sid for sid in supported if sid not in other_sentences] or supported
+                expected = (min(pool, key=lambda sid: abs(lines[sid]["start"] - lines[current]["start"]))
+                            if pool and current in source else None)
             if current in source and (expected is None or expected != current):
                 # Fallback when Jev returns "none" — or hallucinates an unrelated / already-occupied
                 # sentence (e.g. 1 Tim (4) U02 S0001: "不同來源的內容完全一致，顯出聖經的可信度" vs
