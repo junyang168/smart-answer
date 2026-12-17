@@ -1041,3 +1041,46 @@ def test_legacy_published_receipt_without_scripture_texts_still_verifies(tmp_pat
 
     assert ev.semantic_eval_problems(slide_path, sel_path, receipt_path, allow_published_policy=True) == []
     assert ev.semantic_eval_problems(slide_path, sel_path, receipt_path, allow_published_policy=False) != []
+
+
+def test_evaluate_points_keeps_jev_confirmed_shared_compound_sentence():
+    """專題講論：雜題 U08 S0034/S0035: multiple points anchored on one long compound sentence
+    must NOT be evicted to earlier unrelated sentences when Jev confirms their current sentence."""
+    from backend.pipeline import chapter_slide_point_timing as pt
+
+    lines = [
+        {"id": "S0033", "start": 3576.0, "end": 3582.8, "text": "乃是要把自己的百姓從罪惡裏救出來，使你能夠脫離罪的捆綁。"},
+        {"id": "S0034", "start": 3582.8, "end": 3616.0, "text": "再看羅馬書六章十八節一樣你們既從罪裡得了釋放；羅馬書六章二十二節一樣你們既從罪裡得了釋放。"},
+    ]
+    slides = [{
+        "first": "S0033", "last": "S0034", "title": "從罪得釋放",
+        "points": [
+            {"sentence": "S0034", "text": "羅馬六章十八節是使被罪捆住的人得釋放，並非宣告無罪。"},
+            {"sentence": "S0034", "text": "羅馬六章二十二節同樣指實際脫離罪。"},
+        ],
+    }]
+
+    def fake_ask(_state, questions):
+        # Jev confirms BOTH S0033 and S0034 for both points.
+        return {k: "full" for k in questions}
+
+    results = pt.evaluate_points({"slides": slides, "source": lines}, fake_ask, model="test", max_bytes=100_000)
+    assert all(r["status"] == "correct" and r["expected_sentence"] == "S0034" for r in results)
+
+
+def test_evaluate_does_not_false_trigger_boilerplate_verse_before_next_sentence_quote():
+    """專題講論：雜題 U11 S0003->S0004: lead-in summary matching next sentence's lev-17-10-12 (0.818)
+    more strongly than lev-17-13 (0.727) must NOT falsely report unshown lev-17-13."""
+    from backend.pipeline import chapter_slide_eval as ev
+
+    slides = [{
+        "first": "S0001", "last": "S0002", "title": "吃血問題與聖經應用",
+        "points": [{"sentence": "S0001", "text": "神吩咐不可吃血"}],
+        "scriptures": [{"sentence": "S0002", "slug": "lev-17-10-12"}],
+    }]
+    lines = [
+        {"id": "U001", "start": 0.0, "end": 10.0, "text": "神吩咐以色列人或是寄居在他們中間的外人，不可吃血。"},
+        {"id": "U002", "start": 10.0, "end": 25.0, "text": "利未記十七章第十節到第十二節這麼說：凡以色列家中的人，或是寄居在他們中間的外人，若吃什麼血，我必向那吃血的人變臉，把他從民中剪除。"},
+    ]
+    result = ev.evaluate(slides, lines, candidates=["lev-17-1-16"])
+    assert not any("lev-17-13" in p for p in result["problems"])
