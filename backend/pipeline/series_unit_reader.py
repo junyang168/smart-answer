@@ -291,6 +291,17 @@ def _norm_series_key(text: str) -> str:
     return (text or "").strip("\u200b ")
 
 
+def _non_argument_unit_ids(folder: Path) -> set[str]:
+    triage_file = folder / "review_triage.json"
+    if not triage_file.is_file():
+        return set()
+    try:
+        triage = json.loads(triage_file.read_text(encoding="utf-8"))
+        return {str(uid) for uid in (triage.get("non_argument_units") or []) if uid}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
     root = _series_root(data_base_dir)
     loaded_keys = _loaded_unit_keys()
@@ -302,7 +313,8 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
             if not folder.is_dir() or not seg_file.exists():
                 continue
             seg = json.loads(seg_file.read_text(encoding="utf-8"))
-            units = seg.get("units", [])
+            non_arg_ids = _non_argument_unit_ids(folder)
+            units = [u for u in seg.get("units", []) if u.get("unit_id") not in non_arg_ids]
             ready = sum(1 for u in units if (folder / "units" / u["unit_id"] / "unit-argument.json").exists())
             loaded = sum(1 for u in units if (folder.name, u["unit_id"]) in loaded_keys)
             rulings = _latest_rulings(data_base_dir, folder.name)
@@ -319,6 +331,7 @@ def list_series(data_base_dir: Path) -> list[dict[str, Any]]:
                 "title": seg.get("series") or folder.name,
                 "lecture_count": len(seg.get("sources", [])),
                 "unit_count": unit_count,
+                "non_argument_count": len(non_arg_ids),
                 "ready_count": ready,
                 "loaded_count": loaded,
                 "approved_count": approved,
@@ -571,6 +584,7 @@ def get_series(data_base_dir: Path, series_id: str) -> dict[str, Any]:
                 "lectures": [_short_lecture_label(src_by_lec.get(l, {}).get("source_id", l), l) for l in lectures_in_unit],
                 "ready": ready,
                 "loaded_in_db": (series_id, uid) in loaded_keys,
+                "non_argument": uid in _non_argument_unit_ids(folder),
                 "node_count": node_count,
                 "edge_count": edge_count,
                 "claim_count": claim_count,

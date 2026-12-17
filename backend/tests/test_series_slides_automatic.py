@@ -688,3 +688,23 @@ def test_skip_slides_flag_prevents_auto_enqueue(tmp_path):
     res = sup.maybe_auto_enqueue_slides("Ruxin 問答", data_base_dir=data)
     assert res is not None and res["status"] == "skipped"
     assert not (sdir / "slides-orchestrator" / "queue.json").exists()
+
+
+def test_non_argument_units_excluded_from_series_counts_and_slides(tmp_path):
+    from backend.pipeline import series_unit_reader as reader
+
+    data = tmp_path / "data"
+    sdir = data / "unit_argument_series" / "test-series"
+    (sdir / "units" / "U01").mkdir(parents=True)
+    (sdir / "units" / "U01" / "unit-argument.json").write_text(json.dumps({"nodes": {}}), encoding="utf-8")
+    (sdir / "segmentation.json").write_text(
+        json.dumps({"series": "Test", "sources": [], "units": [{"unit_id": "U01"}, {"unit_id": "U02"}]}),
+        encoding="utf-8",
+    )
+    (sdir / "review_triage.json").write_text(
+        json.dumps({"non_argument_units": ["U02"]}),
+        encoding="utf-8",
+    )
+    st = auto.series_slides_status(data, "test-series")
+    assert st["unit_count"] == 1
+    assert reader._non_argument_unit_ids(sdir) == {"U02"}

@@ -143,7 +143,10 @@ def series_slides_status(data: Path, series_id: str) -> dict[str, Any]:
     unit_ids: list[str] = []
     if seg_path.is_file():
         seg = json.loads(seg_path.read_text(encoding="utf-8"))
-        unit_ids = [str(u["unit_id"]) for u in seg.get("units") or []]
+        from backend.pipeline.series_unit_reader import _non_argument_unit_ids
+
+        non_arg_ids = _non_argument_unit_ids(sdir)
+        unit_ids = [str(u["unit_id"]) for u in seg.get("units") or [] if str(u["unit_id"]) not in non_arg_ids]
     if _is_slides_skipped(Path(data), series_id):
         return {
             "series_id": series_id,
@@ -274,6 +277,8 @@ def _default_unready_units(data: Path, series_id: str) -> list[str]:
     detail = series_unit_reader.get_series(Path(data), series_id)
     unready: list[str] = []
     for u in detail.get("units") or []:
+        if u.get("non_argument"):
+            continue
         if not u.get("ready") or not u.get("loaded_in_db"):
             unready.append(str(u["unit_id"]))
     return unready
