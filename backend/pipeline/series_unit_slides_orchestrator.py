@@ -337,6 +337,9 @@ def plan_series(
     existing_runs: dict[str, list[str]] = config.get("existing_runs") or {}
 
     seg_data = json.loads((series_dir / "segmentation.json").read_text(encoding="utf-8"))
+    from backend.pipeline.series_unit_reader import _non_argument_unit_ids
+
+    non_arg_ids = _non_argument_unit_ids(series_dir)
     inferred_chapters = _infer_unit_chapters(seg_data["units"], series_title=series_id)
     planned_units: list[dict[str, Any]] = []
     skip_count = 0
@@ -345,6 +348,8 @@ def plan_series(
 
     for u, inferred_chapter in zip(seg_data["units"], inferred_chapters, strict=True):
         uid = u["unit_id"]
+        if uid in non_arg_ids:
+            continue
         if only_units and uid not in only_units:
             continue
         override = unit_overrides.get(uid) or {}
