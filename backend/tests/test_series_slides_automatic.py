@@ -666,3 +666,25 @@ def test_wake_uses_explicit_module_name_not_dunder_main(tmp_path, monkeypatch):
     study_auto.wake(data)
     assert spawned[0][1:3] == ["-m", "backend.pipeline.series_slides_automatic"]
     assert spawned[1][1:3] == ["-m", "backend.pipeline.scripture_study_automatic"]
+
+
+def test_skip_slides_flag_prevents_auto_enqueue(tmp_path):
+    from backend.pipeline import series_unit_pipeline as sup
+
+    data = tmp_path / "data"
+    (data / "config").mkdir(parents=True)
+    (data / "config" / "sermon_series.json").write_text(
+        json.dumps([{"id": "Ruxin 問答", "skip_slides": True}], ensure_ascii=False),
+        encoding="utf-8",
+    )
+    sdir = data / "unit_argument_series" / "Ruxin 問答"
+    sdir.mkdir(parents=True)
+    (sdir / "segmentation.json").write_text(json.dumps({"units": [{"unit_id": "U001"}]}), encoding="utf-8")
+
+    st = auto.series_slides_status(data, "Ruxin 問答")
+    assert st["status"] == "skipped"
+    assert st["skip_slides"] is True
+
+    res = sup.maybe_auto_enqueue_slides("Ruxin 問答", data_base_dir=data)
+    assert res is not None and res["status"] == "skipped"
+    assert not (sdir / "slides-orchestrator" / "queue.json").exists()

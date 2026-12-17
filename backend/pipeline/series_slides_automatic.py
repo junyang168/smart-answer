@@ -121,6 +121,21 @@ def _summarize_unit_state(u_state: dict[str, Any], published_ver: str | None) ->
     }
 
 
+def _is_slides_skipped(data: Path, series_id: str) -> bool:
+    catalog_path = Path(data) / "config" / "sermon_series.json"
+    if not catalog_path.is_file():
+        return False
+    try:
+        entries = json.loads(catalog_path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return False
+    target = series_id.strip("\u200b ")
+    for entry in entries:
+        if isinstance(entry, dict) and str(entry.get("id") or "").strip("\u200b ") == target:
+            return bool(entry.get("skip_slides"))
+    return False
+
+
 def series_slides_status(data: Path, series_id: str) -> dict[str, Any]:
     """Read-only status summary of a series's slide generation queue and unit progress."""
     sdir = series_dir_for(data, series_id)
@@ -129,6 +144,18 @@ def series_slides_status(data: Path, series_id: str) -> dict[str, Any]:
     if seg_path.is_file():
         seg = json.loads(seg_path.read_text(encoding="utf-8"))
         unit_ids = [str(u["unit_id"]) for u in seg.get("units") or []]
+    if _is_slides_skipped(Path(data), series_id):
+        return {
+            "series_id": series_id,
+            "status": "skipped",
+            "unit_count": len(unit_ids),
+            "passed_count": 0,
+            "staged_count": 0,
+            "published_count": 0,
+            "stage_blocked_count": 0,
+            "needs_attention_count": 0,
+            "skip_slides": True,
+        }
     current_fp = argument_fingerprint(sdir) if seg_path.is_file() else None
 
     qpath = queue_path(data, series_id)
@@ -295,6 +322,8 @@ def approve_and_enqueue(
 ) -> dict[str, Any]:
     """Record human approval for a completed series and enqueue its unit-mode slide run."""
     data = Path(data)
+    if approved_by == "auto_all_units_loaded" and _is_slides_skipped(data, series_id):
+        return series_slides_status(data, series_id)
     sdir = series_dir_for(data, series_id)
     if not (sdir / "segmentation.json").is_file():
         raise FileNotFoundError(f"Unknown series: {series_id}")

@@ -847,6 +847,10 @@ def maybe_auto_enqueue_slides(
     try:
         from backend.pipeline import series_slides_automatic as ssa
 
+        cat_entry = _catalog_series_entry(series_id, Path(data_base_dir))
+        if cat_entry and cat_entry.get("skip_slides"):
+            return {"status": "skipped", "detail": "skip_slides=true in sermon_series.json"}
+
         # End-to-end pre-check: every unit in segmentation.json must have a readable, non-empty
         # unit-argument.json before handing off to Stage 2 (fail-closed).
         series_dir = Path(data_base_dir) / "unit_argument_series" / series_id
