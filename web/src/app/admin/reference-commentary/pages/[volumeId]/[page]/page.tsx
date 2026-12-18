@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { ReferenceMarkdown } from "../../../ReferenceMarkdown";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { API, chapterHref, getJson, pageHref, type PageDetail } from "../../../types";
 
 /**
@@ -121,7 +120,7 @@ export default function PageView() {
           ) : (
             <>
               <article className="prose max-w-none font-serif prose-headings:font-sans">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{page.text}</ReactMarkdown>
+                <ReferenceMarkdown>{page.text}</ReferenceMarkdown>
               </article>
               <button
                 onClick={() => {

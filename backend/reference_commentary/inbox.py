@@ -100,6 +100,7 @@ def process_scan(
     *,
     scan: Callable[[Path], list[PageImage]],
     ocr: Callable[[bytes], OcrPage],
+    source_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     volume, chapter = resolve_folder(book, chapter_folder)
     store = VolumeStore(paths.volume(volume.volume_id), volume.volume_id)
@@ -115,7 +116,7 @@ def process_scan(
     }
     for index, image in enumerate(scan(path), start=1):
         result = ocr(image.jpeg)
-        source = {"inbox_file": entry["file"], "inbox_sha256": digest, "pdf_page": image.pdf_page}
+        source = {**(source_metadata or {}), "inbox_file": entry["file"], "inbox_sha256": digest, "pdf_page": image.pdf_page}
         if result.printed_page is None:
             # Kept aside, not guessed: the owner confirms the page number.
             stem = f"{digest[:12]}-{index:03d}"
